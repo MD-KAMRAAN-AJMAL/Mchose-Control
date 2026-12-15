@@ -1,0 +1,34 @@
+use crate::{device, services::KeyboardService, ui};
+
+pub(crate) fn run() {
+    if std::env::args().any(|arg| arg == "--test-brightness") {
+        let result = KeyboardService::brightness_write_test().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-control-brightness-test.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--probe-wired") {
+        let result = KeyboardService::probe().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-control-probe-result.txt", &result);
+        println!("{result}");
+        return;
+    }
+    let devices = device::scan_devices();
+    if std::env::args().any(|arg| arg == "--list-devices") {
+        for device in &devices {
+            println!(
+                "{} | {} | VID:PID {:04X}:{:04X} | serial: {} | {} HID usage entries [{}] | {}",
+                device.manufacturer,
+                device.product,
+                device.vendor_id,
+                device.product_id,
+                device.serial,
+                device.collections,
+                device.usages,
+                device.permission
+            );
+        }
+        return;
+    }
+    ui::launch(devices);
+}

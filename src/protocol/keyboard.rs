@@ -1,0 +1,65 @@
+pub(crate) fn read_vendor_block(
+    device: &hidapi::HidDevice,
+    header: [u8; 7],
+    length: usize,
+) -> Result<Vec<u8>, String> {
+    use std::{thread::sleep, time::Duration};
+    let mut previous: Option<Vec<u8>> = None;
+    for _ in 0..6 {
+        let mut request = vec![0u8; 520];
+        request[0] = 0x06;
+        request[1..8].copy_from_slice(&header);
+        device
+            .send_feature_report(&request)
+            .map_err(|error| format!("query send failed: {error}"))?;
+        sleep(Duration::from_millis(160));
+        let mut response = vec![0u8; 520];
+        response[0] = 0x06;
+        let n = device
+            .get_feature_report(&mut response)
+            .map_err(|error| format!("query read failed: {error}"))?;
+        if n < 8 + length || response[1..8] != header {
+            continue;
+        }
+        let data = response[8..8 + length].to_vec();
+        let stale = data.len() >= 4 && data[..4] == header[..4];
+        if stale {
+            continue;
+        }
+        if previous.as_ref() == Some(&data) {
+            return Ok(data);
+        }
+        previous = Some(data);
+    }
+    Err("no matching stable reply after 6 read attempts".into())
+}
+
+pub(crate) fn send_performance_block(
+    device: &hidapi::HidDevice,
+    block: &[u8],
+) -> Result<(), String> {
+    if block.len() != 128 {
+        return Err(format!(
+            "refusing to write unexpected block size {}",
+            block.len()
+        ));
+    }
+    let mut payload = vec![0x04, 0x00, 0x00, 0x01, 0x00, 0x80, 0x00];
+    payload.extend_from_slice(block);
+    payload.resize(519, 0);
+    let mut report = vec![0u8; 520];
+    report[0] = 0x06;
+    report[1..].copy_from_slice(&payload);
+    static LAST_WRITE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST_WRITE.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(previous) = *last {
+        let since = previous.elapsed();
+        if since < std::time::Duration::from_millis(1200) {
+            std::thread::sleep(std::time::Duration::from_millis(1200) - since);
+        }
+    }
+    *last = Some(std::time::Instant::now());
+    device
+        .send_feature_report(&report)
+        .map_err(|error| format!("performance write failed: {error}"))
+}

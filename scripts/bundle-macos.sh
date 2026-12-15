@@ -22,5 +22,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --deep --sign - "$app"
+signing_identity="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development:/ { sub(/^[[:space:]]*[0-9]+\) [A-Fa-f0-9]+ /, ""); gsub(/^"|"$/, ""); print; exit }')"
+if [[ -n "$signing_identity" ]]; then
+  codesign --force --deep --sign "$signing_identity" "$app"
+  echo "Signed with stable local identity: $signing_identity"
+else
+  codesign --force --deep --sign - "$app"
+  echo "No Apple Development identity found; signed ad hoc"
+fi
 echo "Built $app"

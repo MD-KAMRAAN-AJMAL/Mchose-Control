@@ -1,0 +1,6 @@
+mod keyboard;
+
+pub(crate) use keyboard::{read_vendor_block, send_performance_block};
+
+pub(crate) const PERFORMANCE_READ: [u8; 7] = [0x84, 0, 0, 1, 0, 0x80, 0];
+pub(crate) const LIGHTING_READ: [u8; 7] = [0x8a, 0, 0, 1, 0, 0, 2];

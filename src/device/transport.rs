@@ -1,0 +1,22 @@
+use hidapi::HidApi;
+
+pub(crate) fn open_wired_device() -> Result<(HidApi, hidapi::HidDevice, String), String> {
+    let api = HidApi::new().map_err(|e| e.to_string())?;
+    let info = api
+        .device_list()
+        .find(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00)
+        .ok_or("No 258A:010C vendor HID collection (FF00) found".to_string())?;
+    let label = format!(
+        "Target: {} / {} / {:04X}:{:04X}, usage {:04X}:{:04X}",
+        info.manufacturer_string().unwrap_or("unknown"),
+        info.product_string().unwrap_or("unknown"),
+        info.vendor_id(),
+        info.product_id(),
+        info.usage_page(),
+        info.usage()
+    );
+    let device = api
+        .open_path(info.path())
+        .map_err(|e| format!("{label}\nOpen failed: {e}"))?;
+    Ok((api, device, label))
+}

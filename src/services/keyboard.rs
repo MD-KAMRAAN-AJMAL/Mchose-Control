@@ -1,0 +1,203 @@
+use crate::{
+    device::open_wired_device,
+    protocol::{LIGHTING_READ, PERFORMANCE_READ, read_vendor_block, send_performance_block},
+};
+
+pub(crate) struct KeyboardService;
+
+fn validate_performance_block(block: &[u8]) -> Result<(), String> {
+    if block.len() != 128 || block[126..128] != [0x5a, 0xa5] {
+        return Err(
+            "This keyboard did not return the verified performance-block signature.".into(),
+        );
+    }
+    if block[58] > 100 {
+        return Err(format!(
+            "Brightness value {} is outside the verified 0–100 range.",
+            block[58]
+        ));
+    }
+    Ok(())
+}
+
+impl KeyboardService {
+    pub(crate) fn probe() -> Result<String, String> {
+        probe()
+    }
+    pub(crate) fn read_steady_brightness() -> Result<u8, String> {
+        current_steady_brightness()
+    }
+    pub(crate) fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
+        adjust_steady_brightness(delta)
+    }
+    pub(crate) fn brightness_write_test() -> Result<String, String> {
+        brightness_write_test()
+    }
+}
+
+fn probe() -> Result<String, String> {
+    let (_api, device, label) = open_wired_device()?;
+
+    let mut output = vec![
+        label,
+        "Read-only queries; no configuration writes sent.".into(),
+    ];
+    let mut queries = vec![
+        ("battery", [0x87, 0, 0, 1, 0, 2, 0], 2usize),
+        ("performance", [0x84, 0, 0, 1, 0, 0x80, 0], 128usize),
+        ("lighting colors", [0x8a, 0, 0, 1, 0, 0, 2], 490usize),
+    ];
+    for layer in 0..3 {
+        queries.push((
+            match layer {
+                0 => "Default key layer",
+                1 => "Fn key layer",
+                _ => "Fn2 key layer",
+            },
+            [0x83, layer, 0, 1, 0, 0xf8, 1],
+            452,
+        ));
+    }
+    queries.push(("per-key RGB", [0x86, 0, 0, 1, 0, 0x7a, 1], 378));
+    for (name, header, length) in queries {
+        match read_vendor_block(&device, header, length) {
+            Ok(data) => output.push(format!(
+                "{name}: stable {length}-byte reply; first 16 bytes {:02x?}; final bytes {:02x?}",
+                &data[..data.len().min(16)],
+                &data[data.len().saturating_sub(4)..]
+            )),
+            Err(error) => output.push(format!("{name}: {error}")),
+        }
+    }
+    Ok(output.join("\n"))
+}
+
+fn current_steady_brightness() -> Result<u8, String> {
+    let (_api, device, _) = open_wired_device()?;
+    let data = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+    validate_performance_block(&data)?;
+    if data[10] != 1 {
+        return Err(format!(
+            "Current lighting mode is {}; only steady mode brightness is exposed yet.",
+            data[10]
+        ));
+    }
+    Ok(data[58])
+}
+
+fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
+    use std::{thread::sleep, time::Duration};
+    let (_api, device, _) = open_wired_device()?;
+    let original = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+    validate_performance_block(&original)?;
+    if original[10] != 1 {
+        return Err(format!(
+            "Brightness write stopped: current mode {} is not verified steady mode 1.",
+            original[10]
+        ));
+    }
+    let old = original[58];
+    let value = (i16::from(old) + delta).clamp(0, 100) as u8;
+    if value == old {
+        return Ok(old);
+    }
+    let mut updated = original.clone();
+    updated[58] = value;
+    let write_result = send_performance_block(&device, &updated);
+    if write_result.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let outcome = match write_result {
+        Ok(()) => read_vendor_block(&device, PERFORMANCE_READ, 128),
+        Err(error) => Err(error),
+    };
+    if matches!(&outcome, Ok(readback) if readback == &updated) {
+        return Ok(value);
+    }
+
+    // Even a failed send can be ambiguous, so restore the saved block and verify it.
+    let restore = send_performance_block(&device, &original);
+    if restore.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let restored = restore.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, 128));
+    match restored {
+        Ok(block) if block == original => Err(format!(
+            "Brightness readback failed ({outcome:?}); original settings restored."
+        )),
+        Ok(_) => Err(format!(
+            "Brightness readback failed ({outcome:?}); restore did not match the saved block."
+        )),
+        Err(error) => Err(format!(
+            "Brightness readback failed ({outcome:?}); restore could not be confirmed: {error}"
+        )),
+    }
+}
+
+fn brightness_write_test() -> Result<String, String> {
+    use std::{thread::sleep, time::Duration};
+    let (_api, device, label) = open_wired_device()?;
+    let original = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+    validate_performance_block(&original)?;
+    let _lighting_backup = read_vendor_block(&device, LIGHTING_READ, 490)?;
+    if original[10] != 1 || original[58] != 2 {
+        return Err(format!(
+            "Safety check stopped before writing: expected steady mode 1 with brightness 2; observed mode {} brightness {}",
+            original[10], original[58]
+        ));
+    }
+    let mut changed = original.clone();
+    changed[58] = 3;
+    let mut result = vec![
+        label,
+        "Brightness test: 2 → 3 → 2; full 128-byte original performance block retained in memory."
+            .to_string(),
+    ];
+
+    let first_write = send_performance_block(&device, &changed);
+    if first_write.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let changed_readback = if first_write.is_ok() {
+        read_vendor_block(&device, PERFORMANCE_READ, 128)
+    } else {
+        Err(first_write.as_ref().unwrap_err().clone())
+    };
+    let changed_verified = matches!(&changed_readback, Ok(readback) if readback == &changed);
+    result.push(match &changed_readback {
+        Ok(readback) if changed_verified => {
+            "Temporary brightness 3 verified by full-block readback.".to_string()
+        }
+        Ok(readback) => format!(
+            "Temporary write readback differed (brightness byte {}, expected 3); restoring snapshot.",
+            readback[58]
+        ),
+        Err(error) => format!("Temporary write/readback failed ({error}); restoring snapshot."),
+    });
+
+    sleep(Duration::from_millis(1200));
+    let restore_write = send_performance_block(&device, &original);
+    if restore_write.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let restored = if restore_write.is_ok() {
+        read_vendor_block(&device, PERFORMANCE_READ, 128)
+    } else {
+        Err(restore_write.as_ref().unwrap_err().clone())
+    };
+    match &restored {
+        Ok(readback) if readback == &original => {
+            result.push("Original 128-byte performance block restored and verified.".to_string())
+        }
+        Ok(readback) => result.push(format!(
+            "RESTORE NOT CONFIRMED: readback differs from original (brightness byte {}).",
+            readback[58]
+        )),
+        Err(error) => result.push(format!("RESTORE NOT CONFIRMED: {error}")),
+    }
+    let restore_verified = matches!(&restored, Ok(readback) if readback == &original);
+    if !changed_verified || !restore_verified {
+        return Err(result.join("\n"));
+    }
+    Ok(result.join("\n"))
+}
