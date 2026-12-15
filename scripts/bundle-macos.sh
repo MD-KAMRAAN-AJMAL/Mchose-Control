@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+cargo build --release
+app="$root/dist/MCHOSE Control.app"
+mkdir -p "$app/Contents/MacOS"
+cp "$root/target/release/mchose-control" "$app/Contents/MacOS/mchose-control"
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>MCHOSE Control</string>
+<key>CFBundleDisplayName</key><string>MCHOSE Control</string>
+<key>CFBundleIdentifier</key><string>dev.local.mchose-control</string>
+<key>CFBundleVersion</key><string>0.1.0</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleExecutable</key><string>mchose-control</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+codesign --force --deep --sign - "$app"
+echo "Built $app"

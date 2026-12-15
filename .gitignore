@@ -1,0 +1,11 @@
+/target/
+/dist/
+/research/installer-files/
+/research/M_HUB_installer.exe
+/research/web-driver/
+/research/community-mchosebar/
+/research/community-mchose-linux/
+/research/hub-asar-analysis.json
+/research/hub-asar-inventory.json
+/research/hub-asar-extract-evidence.json
+/research/web-driver-analysis.json
