@@ -46,6 +46,13 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--test-receiver-key-slot") {
+        let result = crate::services::test_receiver_key_slot()
+            .unwrap_or_else(|error| format!("Receiver key-slot test failed safely: {error}"));
+        let _ = std::fs::write("/tmp/mchose-receiver-slot-test.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--probe-wired") {
         let result = KeyboardService::probe().unwrap_or_else(|error| error);
         let _ = std::fs::write("/tmp/mchose-control-probe-result.txt", &result);

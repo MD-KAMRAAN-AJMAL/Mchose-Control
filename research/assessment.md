@@ -26,7 +26,7 @@ Checked 2026-12-15. This assessment separates direct observations from model inf
 
 ## Conclusion
 
-The attached keyboard's descriptor does not identify the retail model, though the user identifies it as a G75 Pro. The current official web catalog does not list G75 Pro by name. The attached device answers stable battery, performance, lighting-color, three key-layer, and per-key RGB reads using K99-style wired report framing. A temporary steady-mode brightness change was verified and the original full performance block was restored and verified. This confirms that one lighting write path works on the connected keyboard. Exact model identity and some field semantics remain partly inferred; key remapping, profiles, and macros have not been write-tested.
+The attached keyboard's descriptor does not identify the retail model, though the user identifies it as a G75 Pro. The current official web catalog does not list G75 Pro by name. The attached device answers stable battery, performance, lighting-color, three key-layer, and per-key RGB reads using K99-style wired report framing. A temporary steady-mode brightness change was verified and the original full performance block was restored and verified. Receiver macro data and raw key-layer assignment bytes also round-trip, but temporary raw slot 9 remapping did not alter physical A; macro execution and physical key ordering remain unverified. Exact model identity and some field semantics remain partly inferred; wired key remapping and onboard profiles have not been behaviorally verified.
 
 ## App scope
 

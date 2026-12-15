@@ -109,7 +109,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     div()
                         .text_sm()
                         .text_color(gpui::rgb(MUTED))
-                        .child("Select a layer and slot, then assign a supported key. Writes preserve and verify the full layer, but this keyboard’s model and key-map write compatibility are not confirmed."),
+                        .child("Select a layer and raw protocol slot, then assign a supported key. Writes read back correctly, but G75 Pro physical slot ordering and live key-map behavior are not confirmed."),
                 ),
         )
         .child(
@@ -136,7 +136,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(Dashboard::section_label("KEY SLOTS · COMMUNITY K99 V2 ORDER"))
+                .child(Dashboard::section_label("RAW KEY SLOTS · K99 V2 LABEL ORDER (G75 PRO UNVERIFIED)"))
                 .child(div().flex().flex_wrap().gap_1().children(key_slots)),
         )
         .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(this.control_message.clone()))

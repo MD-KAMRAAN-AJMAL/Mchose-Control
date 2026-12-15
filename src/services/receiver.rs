@@ -191,10 +191,21 @@ pub(crate) fn write_macros_and_assign(
                 .iter()
                 .any(|byte| *byte != 0)
         {
+            let first_difference = macro_readback
+                .iter()
+                .zip(updated_macros.iter().chain(std::iter::repeat(&0)))
+                .position(|(actual, expected)| actual != expected);
+            let (offset, expected, actual) = first_difference
+                .map(|offset| {
+                    (
+                        offset,
+                        updated_macros.get(offset).copied().unwrap_or(0),
+                        macro_readback.get(offset).copied().unwrap_or(0),
+                    )
+                })
+                .unwrap_or((usize::MAX, 0, 0));
             return Err(format!(
-                "Macro table readback differed. Expected {:02x?}, received {:02x?}.",
-                updated_macros.get(..20).unwrap_or(&updated_macros),
-                macro_readback.get(..20).unwrap_or(&macro_readback)
+                "Macro table readback differed at offset {offset}: expected 0x{expected:02X}, received 0x{actual:02X}."
             ));
         }
 
@@ -323,7 +334,7 @@ fn hid_usage(label: &str) -> Option<u8> {
 }
 
 /// Temporarily bind a B-tap macro to the existing A key, observe only A/B
-/// receiver key usages for 30 seconds, then restore both captured tables.
+/// receiver key usages for 60 seconds, then restore both captured tables.
 pub(crate) fn test_macro_playback() -> Result<String, String> {
     let (label, macro_backup, key_backup, a_slot) = {
         let _transaction = RECEIVER_TRANSACTION
@@ -374,10 +385,10 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
     let restore_result = restore_receiver_macro_and_key_tables(&macro_backup, &key_backup, 0);
     match (input_result, restore_result) {
         (Ok((saw_a, saw_b, count)), Ok(())) if saw_a && saw_b => Ok(format!(
-            "{label}\nPASS: macro and A-key assignment read back; input capture saw physical A and macro output B across {count} HID reports. Original macro and key tables were restored and verified."
+            "{label}\nMacro and raw-slot assignment read back; input monitoring saw HID usages A and B across {count} reports, but this cannot attribute B to macro playback. Original macro and key tables were restored and verified."
         )),
         (Ok((saw_a, saw_b, count)), Ok(())) => Ok(format!(
-            "{label}\nAssignment readback passed; playback was not confirmed (A seen: {saw_a}, B output seen: {saw_b}, {count} reports). Original macro and key tables were restored and verified."
+            "{label}\nMacro and raw-slot assignment read back; input monitoring did not observe both A and B usages (A: {saw_a}, B: {saw_b}, {count} reports). Playback was not confirmed. Original macro and key tables were restored and verified."
         )),
         (Err(test_error), Ok(())) => Ok(format!(
             "{label}\nPlayback capture failed ({test_error}); original macro and key tables were restored and verified."
@@ -387,6 +398,102 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
             test_result
                 .err()
                 .unwrap_or_else(|| "input capture completed".into())
+        )),
+    }
+}
+
+/// Temporarily remap the protocol slot carrying HID A to HID B, so the user
+/// can verify that this receiver slot changes the physical A key.
+pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
+    let (label, layer, key_backup, a_slot) = {
+        let _transaction = RECEIVER_TRANSACTION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_api, device, label) = crate::device::open_receiver()?;
+        let layer = 0;
+        let key_backup = read_key_layer_table(&device, layer)?;
+        let a_slots = key_backup[..KEY_DATA_LEN]
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, record)| *record == [0, 0, 0, 4])
+            .map(|(slot, _)| slot)
+            .collect::<Vec<_>>();
+        if a_slots.len() != 1 {
+            return Err(format!(
+                "Refusing the slot check: expected one default-layer HID A entry, found {}.",
+                a_slots.len()
+            ));
+        }
+        (label, layer, key_backup, a_slots[0])
+    };
+
+    let mut updated_keys = key_backup[..KEY_DATA_LEN].to_vec();
+    updated_keys[a_slot * 4..a_slot * 4 + 4].copy_from_slice(&[0, 0, 0, 5]);
+    let setup_result: Result<(), String> = (|| {
+        let _transaction = RECEIVER_TRANSACTION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_api, device, _) = crate::device::open_receiver()?;
+        write_key_layer(&device, layer, &key_write_payload(&updated_keys))?;
+        let readback = read_key_layer_table(&device, layer)?;
+        if readback[..KEY_DATA_LEN] != updated_keys {
+            return Err("Temporary A-to-B key-layer readback differed.".into());
+        }
+        Ok(())
+    })();
+    if let Err(error) = setup_result {
+        let restore = restore_receiver_key_table(&key_backup, layer);
+        return match restore {
+            Ok(()) => Ok(format!(
+                "{label}\nSlot-check setup failed ({error}); original key layer was restored and verified."
+            )),
+            Err(restore_error) => Err(format!(
+                "CRITICAL: slot-check setup failed ({error}); key-layer restore failed ({restore_error})."
+            )),
+        };
+    }
+
+    let input_result: Result<Vec<String>, String> = (|| {
+        let (_api, keyboards, collections) = crate::device::open_receiver_keyboard_inputs()?;
+        let mut report = [0u8; 64];
+        for keyboard in &keyboards {
+            while keyboard.read_timeout(&mut report, 5).unwrap_or(0) > 0 {}
+        }
+        std::fs::write(
+            "/tmp/mchose-receiver-slot-test-ready.txt",
+            format!("Ready: press physical A once; raw slot {a_slot} temporarily maps A to B. {collections}"),
+        )
+        .map_err(|error| format!("Could not create slot-test marker: {error}"))?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut reports = Vec::new();
+        while std::time::Instant::now() < deadline {
+            for keyboard in &keyboards {
+                let received = keyboard
+                    .read_timeout(&mut report, 50)
+                    .map_err(|error| format!("Reading receiver keyboard input failed: {error}"))?;
+                if received > 0
+                    && reports.len() < 20
+                    && report[..received].iter().any(|byte| *byte != 0)
+                {
+                    reports.push(format!("{:02x?}", &report[..received]));
+                }
+            }
+        }
+        let _ = std::fs::remove_file("/tmp/mchose-receiver-slot-test-ready.txt");
+        Ok(reports)
+    })();
+    let restore_result = restore_receiver_key_table(&key_backup, layer);
+    match (input_result, restore_result) {
+        (Ok(reports), Ok(())) => Ok(format!(
+            "{label}\nTemporarily remapped default-layer raw slot {a_slot} from A to B; captured {} non-empty reports: {}\nOriginal key layer restored and verified.",
+            reports.len(),
+            reports.join("; ")
+        )),
+        (Err(error), Ok(())) => Ok(format!(
+            "{label}\nSlot input capture failed ({error}); original key layer restored and verified."
+        )),
+        (_, Err(error)) => Err(format!(
+            "CRITICAL: original key layer restoration could not be verified ({error})."
         )),
     }
 }
@@ -403,7 +510,7 @@ fn capture_macro_key_output() -> Result<(bool, bool, usize), String> {
         format!("Ready: press the physical A key once; macro output should be B. {collections}"),
     )
     .map_err(|error| format!("Could not create playback-ready marker: {error}"))?;
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut saw_a = false;
     let mut saw_b = false;
     let mut count = 0usize;
@@ -416,8 +523,11 @@ fn capture_macro_key_output() -> Result<(bool, bool, usize), String> {
                 continue;
             }
             count += 1;
-            saw_a |= report[..received].contains(&4);
-            saw_b |= report[..received].contains(&5);
+            let key_usages = report[received.saturating_sub(6)..received].iter();
+            for usage in key_usages {
+                saw_a |= *usage == 4;
+                saw_b |= *usage == 5;
+            }
         }
     }
     let _ = std::fs::remove_file("/tmp/mchose-receiver-macro-playback-ready.txt");
@@ -443,6 +553,20 @@ fn restore_receiver_macro_and_key_tables(
     let macro_readback = read_complete_macro_table(&device)?;
     if macro_readback != macro_backup {
         return Err("Restored macro table differs from its captured data.".into());
+    }
+    Ok(())
+}
+
+fn restore_receiver_key_table(key_backup: &[u8], layer: u8) -> Result<(), String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    let key_payload = key_write_payload(&key_backup[..KEY_DATA_LEN]);
+    write_key_layer(&device, layer, &key_payload)?;
+    let key_readback = read_key_layer_table(&device, layer)?;
+    if key_readback[..KEY_DATA_LEN] != key_backup[..KEY_DATA_LEN] {
+        return Err("Restored key table differs from its captured data.".into());
     }
     Ok(())
 }

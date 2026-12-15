@@ -147,9 +147,9 @@ impl Dashboard {
                 .child(div().flex().flex_wrap().gap_3()
                     .child(Self::capability_card("01", "Lighting", "Partially verified", "Steady brightness confirmed; other controls use unverified writes", GREEN))
                     .child(Self::capability_card("02", "Key mapping", "Read verified", "Layer reads stable; writes not verified on this model", GREEN))
-                    .child(Self::capability_card("03", "Macros", "Unavailable", "Official command map not confirmed for wired G75 Pro", AMBER))))
+                    .child(Self::capability_card("03", "Macros", "Storage verified", "Receiver reads back macro data; physical key execution is unverified", AMBER))))
             .child(div().flex().gap_3().flex_wrap()
                 .child(Self::quick_card("PROTOCOL STATUS", "Wired path partially verified", "Seven configuration blocks read stably. Steady brightness was changed, read back, and restored; other hardware writes remain unverified.", "PARTIAL"))
-                .child(Self::quick_card("FEATURE PARITY", "Official M HUB features", "Lighting, performance, and key mapping have controls. Macros, onboard profiles, firmware, and lighting sync still need a verified G75 Pro command path.", "IN PROGRESS")))
+                .child(Self::quick_card("FEATURE PARITY", "Official M HUB features", "Receiver macro storage is verified. Macro execution, onboard profiles, firmware, and lighting sync still need G75 Pro-specific verification.", "IN PROGRESS")))
     }
 }
