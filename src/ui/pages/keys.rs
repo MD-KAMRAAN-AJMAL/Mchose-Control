@@ -37,14 +37,19 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let mut key_slots = Vec::new();
     for index in 0..113 {
         let label = match index {
+            10 => "010 · Z (observed)".to_string(),
             9 => "009 · A (observed)".to_string(),
+            16 => "016 · X (observed)".to_string(),
             20 => "020 · E (observed)".to_string(),
             21 => "021 · D (observed)".to_string(),
             22 => "022 · C (observed)".to_string(),
+            28 => "028 · V (observed)".to_string(),
             27 => "027 · F (observed)".to_string(),
             15 => "015 · S (observed)".to_string(),
             33 => "033 · G (observed)".to_string(),
             39 => "039 · H (observed)".to_string(),
+            40 => "040 · N (observed)".to_string(),
+            46 => "046 · M (observed)".to_string(),
             45 => "045 · J (observed)".to_string(),
             51 => "051 · K (observed)".to_string(),
             57 => "057 · L (observed)".to_string(),

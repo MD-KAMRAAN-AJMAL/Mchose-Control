@@ -45,12 +45,12 @@ byte-for-byte. This narrows the unresolved issue to G75 Pro-specific live
 key-map semantics or raw-slot ordering; the K99/UT98-derived label order is
 not a validated G75 Pro map.
 
-Twenty-two physical-to-usage observations are now available. The default
-receiver table stores A, B, C, D, E, F, G, H, I, J, K, L, O, P, Q, R, S, T,
-U, W, Y, and Space at raw slots 9, 34, 22, 21, 20, 27, 33, 39, 50, 45, 51,
-57, 56, 62, 8, 26, 15, 32, 44, 14, 38, and 35, respectively. These slots
-are labeled in the app. This does not resolve whether writing a macro
-assignment to those slots takes effect on the G75 Pro.
+All 26 alphabetic key usages plus Space are now observed. The default receiver
+table stores A through Z, in order, at raw slots 9, 34, 22, 21, 20, 27, 33,
+39, 50, 45, 51, 57, 46, 40, 56, 62, 8, 26, 15, 32, 44, 28, 14, 16, 38, and
+10; Space is at slot 35. These slots are labeled in the app. This does not
+resolve whether writing a macro assignment to those slots takes effect on the
+G75 Pro.
 This does not resolve whether writing a macro assignment to those slots takes
 effect on the G75 Pro.
 
