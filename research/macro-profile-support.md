@@ -45,12 +45,12 @@ byte-for-byte. This narrows the unresolved issue to G75 Pro-specific live
 key-map semantics or raw-slot ordering; the K99/UT98-derived label order is
 not a validated G75 Pro map.
 
-Three physical-to-usage observations are now available. The user identified
-Space, A, and B; the receiver input reports contained usages `0x2C`, `0x04`,
-and `0x05`, respectively. The default key table stores those usages at raw
-slots 35, 9, and 34, so the app labels those slots accordingly. This does not
-resolve whether writing a macro assignment to those slots takes effect on the
-G75 Pro.
+Four physical-to-usage observations are now available. The user identified
+Space, A, B, and C; the receiver input reports contained usages `0x2C`, `0x04`,
+`0x05`, and `0x06`, respectively. The default key table stores those usages
+at raw slots 35, 9, 34, and 22, so the app labels those slots accordingly.
+This does not resolve whether writing a macro assignment to those slots takes
+effect on the G75 Pro.
 
 The 2.4 GHz receiver must be awake before vendor-channel requests; asleep
 requests time out. The current app asks users to wake the keyboard with a key
