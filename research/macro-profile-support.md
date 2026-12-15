@@ -47,9 +47,18 @@ backed up and restored. In the latest reversible test, assigning macro index
 0 read back as `[03, 01, 01, 04]`; the last byte matches the first macro body's
 table offset. The temporary macro and key layer passed readback, but input
 capture after the physical A trigger saw HID usage `0x04` and no B usage
-`0x05`. Both original tables were restored and verified. Storage and
-assignment readback work; physical playback remains unconfirmed, and the G75
-Pro may use a receiver-specific trigger semantic or macro body format.
+`0x05`. The user confirmed that physical A typed A, not B, making this a
+confirmed playback failure on this G75 Pro. Both original tables were
+restored and verified. Storage and assignment readback work, but physical
+playback does not.
+
+Two follow-up key-layer framing experiments based on the K99 V2 reference
+were rejected by the G75 receiver's readback (the A-slot macro record remained
+`[03, 01, 01, 00]`); each restored and verified the original tables. The
+G75-specific key-layer framing was reverted. The macro test now performs
+read-only battery and performance queries before its macro-table backup to
+wake the receiver channel, but no working playback protocol has been
+identified.
 
 A follow-up A→B remap used the trailing-zero `YY` framing described by the
 OpenMHub wireless key writer. The raw assignment still read back, the user

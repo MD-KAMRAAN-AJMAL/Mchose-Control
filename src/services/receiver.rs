@@ -500,6 +500,11 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let (_api, device, label) = crate::device::open_receiver()?;
+        // The G75 Pro receiver can have its vendor channel asleep even while
+        // keyboard input is still passing through. These read-only queries
+        // are the same wake sequence used before the macro-table probe.
+        let _ = read_receiver_payload(&device, BATTERY_READ)?;
+        let _ = read_receiver_payload(&device, PERFORMANCE_READ)?;
         let macro_backup = read_complete_macro_table(&device)?;
         if macro_backup.iter().any(|byte| *byte != 0) {
             return Err(

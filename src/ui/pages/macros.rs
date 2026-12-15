@@ -366,7 +366,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(div().flex().flex_col().gap_2()
             .child(Dashboard::section_label("MACROS · LOCAL LIBRARY"))
             .child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(gpui::rgb(TEXT)).child("Build reusable key sequences"))
-            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Create a macro, then upload it and assign a receiver raw key slot. Storage and raw assignment read back correctly; G75 Pro physical slot mapping and macro playback are still unverified.")))
+            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Receiver storage and assignment read back, but the latest physical A→B test still typed A. Macro playback is not working on this G75 Pro yet.")))
         .child(div().flex().items_center().justify_between()
             .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(format!("{} local macros", this.library.macros.len())))
             .child(div().id("macro-add").px_4().py_3().rounded_md().bg(gpui::rgb(0x20372f)).text_sm().text_color(gpui::rgb(GREEN)).cursor_pointer().on_click(add_macro).child("＋ New macro")))
