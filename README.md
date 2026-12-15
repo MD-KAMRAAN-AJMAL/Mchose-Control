@@ -37,6 +37,7 @@ On macOS, GPUI needs Xcode's Metal tools. On Windows, install the MSVC build too
 - Key observation: receiver capture established key-to-slot pairs without recording typed text. A through Z map, in order, to raw slots 9, 34, 22, 21, 20, 27, 33, 39, 50, 45, 51, 57, 46, 40, 56, 62, 8, 26, 15, 32, 44, 28, 14, 16, 38, and 10; Space maps to slot 35. Live remap behavior remains unverified.
 - The number row maps `1` through `0` to raw slots 7, 13, 19, 25, 31, 37, 43, 49, 55, and 61; `-` and `=` map to 67 and 73.
 - Punctuation and editing observations: `[`, `]`, `\\`, `;`, `'`, `` ` ``, `,`, `.`, `/`, and Delete map to slots 68, 74, 80, 63, 69, 1, 52, 58, 64, and 90, respectively.
+- Esc, Tab, Caps Lock, and Backspace map to slots 0, 2, 3, and 79, respectively.
 - Profiles can save a local snapshot of the settings and raw blocks read from the keyboard. Applying or switching onboard profiles is not implemented yet.
 - Firmware updates and device-wide lighting sync remain unavailable until the official G75 Pro command map and transport are confirmed. Generic commands recovered from M HUB are not sufficient evidence that this keyboard supports the same feature set over wired USB.
 - Supported MCHOSE model registry: not yet implemented. See [`research/assessment.md`](research/assessment.md) and [`research/web-model-inventory.json`](research/web-model-inventory.json).

@@ -1,6 +1,9 @@
 mod components;
+mod observed_keys;
 mod pages;
 mod theme;
+
+pub(super) use observed_keys::{OBSERVED_KEY_SUMMARY, observed_key_label};
 
 use crate::device::{DeviceSummary, scan_devices};
 use gpui::{
