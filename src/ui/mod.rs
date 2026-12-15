@@ -54,10 +54,24 @@ struct Dashboard {
     selected_layer: u8,
     selected_key: usize,
     selected_led: usize,
+    library: crate::services::local_library::LocalLibrary,
+    library_message: String,
+    selected_macro: usize,
 }
 
 impl Dashboard {
     fn new(devices: Vec<DeviceSummary>) -> Self {
+        let (library, library_message) = match crate::services::local_library::LocalLibrary::load()
+        {
+            Ok(library) => (
+                library,
+                "Macros and profiles are stored locally on this computer.".into(),
+            ),
+            Err(error) => (
+                crate::services::local_library::LocalLibrary::default(),
+                format!("Local library could not be loaded: {error}"),
+            ),
+        };
         Self {
             page: Page::Overview,
             devices,
@@ -70,6 +84,9 @@ impl Dashboard {
             selected_layer: 0,
             selected_key: 0,
             selected_led: 0,
+            library,
+            library_message,
+            selected_macro: 0,
         }
     }
 
@@ -181,9 +198,9 @@ impl Render for Dashboard {
                 .child(self.overview()),
             Page::Lighting => self.lighting_page(cx),
             Page::Keys => pages::keys::render(self, cx),
-            Page::Macros => pages::macros::render(),
+            Page::Macros => pages::macros::render(self, cx),
             Page::Performance => pages::performance::render(self, cx),
-            Page::Profiles => pages::profiles::render(),
+            Page::Profiles => pages::profiles::render(self, cx),
         };
         div()
             .size_full()

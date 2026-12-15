@@ -2,6 +2,17 @@ use super::*;
 use crate::services::KeyboardSnapshot;
 
 impl Dashboard {
+    pub(super) fn save_local_library(&mut self, cx: &mut Context<Dashboard>) {
+        match self.library.save() {
+            Ok(()) => {
+                self.library_message =
+                    "Saved to this computer. Device synchronization is not available yet.".into()
+            }
+            Err(error) => self.library_message = error,
+        }
+        cx.notify();
+    }
+
     pub(super) fn run_control_action(
         this: &mut Dashboard,
         cx: &mut Context<Dashboard>,

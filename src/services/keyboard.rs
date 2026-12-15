@@ -27,6 +27,10 @@ pub(crate) struct KeyboardSnapshot {
     pub(crate) layer_entries: Vec<(&'static str, usize)>,
     pub(crate) first_led_rgb: u32,
     pub(crate) led_colors: Vec<u32>,
+    pub(crate) raw_performance: Vec<u8>,
+    pub(crate) raw_lighting: Vec<u8>,
+    pub(crate) raw_layers: Vec<Vec<u8>>,
+    pub(crate) raw_rgb: Vec<u8>,
 }
 
 fn validate_performance_block(block: &[u8]) -> Result<(), String> {
@@ -336,7 +340,7 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
     let battery = read_vendor_block(&device, [0x87, 0, 0, 1, 0, 2, 0], 2)?;
     let perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
     validate_performance_block(&perf)?;
-    let colors = read_vendor_block(&device, LIGHTING_READ, 490)?;
+    let colors_raw = read_vendor_block(&device, LIGHTING_READ, 490)?;
     let mut layers = Vec::new();
     for layer in 0..3 {
         layers.push(read_vendor_block(
@@ -401,9 +405,9 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         .map(|(id, offset)| {
             (
                 *id,
-                (u32::from(colors[*offset]) << 16)
-                    | (u32::from(colors[*offset + 1]) << 8)
-                    | u32::from(colors[*offset + 2]),
+                (u32::from(colors_raw[*offset]) << 16)
+                    | (u32::from(colors_raw[*offset + 1]) << 8)
+                    | u32::from(colors_raw[*offset + 2]),
             )
         })
         .collect();
@@ -448,6 +452,10 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         layer_entries,
         first_led_rgb,
         led_colors,
+        raw_performance: perf,
+        raw_lighting: colors_raw,
+        raw_layers: layers,
+        raw_rgb: rgb,
     })
 }
 
