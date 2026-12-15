@@ -97,8 +97,43 @@ fn scan_devices() -> Vec<DeviceSummary> {
         .collect()
 }
 
-fn probe_wired_device() -> Result<String, String> {
+fn read_vendor_block(
+    device: &hidapi::HidDevice,
+    header: [u8; 7],
+    length: usize,
+) -> Result<Vec<u8>, String> {
     use std::{thread::sleep, time::Duration};
+    let mut previous: Option<Vec<u8>> = None;
+    for _ in 0..6 {
+        let mut request = vec![0u8; 520];
+        request[0] = 0x06;
+        request[1..8].copy_from_slice(&header);
+        device
+            .send_feature_report(&request)
+            .map_err(|error| format!("query send failed: {error}"))?;
+        sleep(Duration::from_millis(160));
+        let mut response = vec![0u8; 520];
+        response[0] = 0x06;
+        let n = device
+            .get_feature_report(&mut response)
+            .map_err(|error| format!("query read failed: {error}"))?;
+        if n < 8 + length || response[1..8] != header {
+            continue;
+        }
+        let data = response[8..8 + length].to_vec();
+        let stale = data.len() >= 4 && data[..4] == header[..4];
+        if stale {
+            continue;
+        }
+        if previous.as_ref() == Some(&data) {
+            return Ok(data);
+        }
+        previous = Some(data);
+    }
+    Err("no matching stable reply after 6 read attempts".into())
+}
+
+fn open_wired_device() -> Result<(HidApi, hidapi::HidDevice, String), String> {
     let api = HidApi::new().map_err(|e| e.to_string())?;
     let info = api
         .device_list()
@@ -116,40 +151,11 @@ fn probe_wired_device() -> Result<String, String> {
     let device = api
         .open_path(info.path())
         .map_err(|e| format!("{label}\nOpen failed: {e}"))?;
-    fn read_block(
-        device: &hidapi::HidDevice,
-        header: [u8; 7],
-        length: usize,
-    ) -> Result<Vec<u8>, String> {
-        let mut previous: Option<Vec<u8>> = None;
-        for _ in 0..6 {
-            let mut request = vec![0u8; 520];
-            request[0] = 0x06;
-            request[1..8].copy_from_slice(&header);
-            device
-                .send_feature_report(&request)
-                .map_err(|error| format!("query send failed: {error}"))?;
-            sleep(Duration::from_millis(160));
-            let mut response = vec![0u8; 520];
-            response[0] = 0x06;
-            let n = device
-                .get_feature_report(&mut response)
-                .map_err(|error| format!("query read failed: {error}"))?;
-            if n < 8 + length || response[1..8] != header {
-                continue;
-            }
-            let data = response[8..8 + length].to_vec();
-            let stale = data.len() >= 4 && data[..4] == header[..4];
-            if stale {
-                continue;
-            }
-            if previous.as_ref() == Some(&data) {
-                return Ok(data);
-            }
-            previous = Some(data);
-        }
-        Err("no matching stable reply after 6 read attempts".into())
-    }
+    Ok((api, device, label))
+}
+
+fn probe_wired_device() -> Result<String, String> {
+    let (_api, device, label) = open_wired_device()?;
 
     let mut output = vec![
         label,
@@ -173,7 +179,7 @@ fn probe_wired_device() -> Result<String, String> {
     }
     queries.push(("per-key RGB", [0x86, 0, 0, 1, 0, 0x7a, 1], 378));
     for (name, header, length) in queries {
-        match read_block(&device, header, length) {
+        match read_vendor_block(&device, header, length) {
             Ok(data) => output.push(format!(
                 "{name}: stable {length}-byte reply; first 16 bytes {:02x?}; final bytes {:02x?}",
                 &data[..data.len().min(16)],
@@ -183,6 +189,93 @@ fn probe_wired_device() -> Result<String, String> {
         }
     }
     Ok(output.join("\n"))
+}
+
+fn send_performance_block(device: &hidapi::HidDevice, block: &[u8]) -> Result<(), String> {
+    if block.len() != 128 {
+        return Err(format!(
+            "refusing to write unexpected block size {}",
+            block.len()
+        ));
+    }
+    let mut payload = vec![0x04, 0x00, 0x00, 0x01, 0x00, 0x80, 0x00];
+    payload.extend_from_slice(block);
+    payload.resize(519, 0);
+    let mut report = vec![0u8; 520];
+    report[0] = 0x06;
+    report[1..].copy_from_slice(&payload);
+    device
+        .send_feature_report(&report)
+        .map_err(|error| format!("performance write failed: {error}"))
+}
+
+fn brightness_write_test() -> Result<String, String> {
+    use std::{thread::sleep, time::Duration};
+    const PERFORMANCE_READ: [u8; 7] = [0x84, 0, 0, 1, 0, 0x80, 0];
+    const LIGHTING_READ: [u8; 7] = [0x8a, 0, 0, 1, 0, 0, 2];
+    let (_api, device, label) = open_wired_device()?;
+    let original = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+    let _lighting_backup = read_vendor_block(&device, LIGHTING_READ, 490)?;
+    if original[10] != 1 || original[58] != 2 {
+        return Err(format!(
+            "Safety check stopped before writing: expected steady mode 1 with brightness 2; observed mode {} brightness {}",
+            original[10], original[58]
+        ));
+    }
+    let mut changed = original.clone();
+    changed[58] = 3;
+    let mut result = vec![
+        label,
+        "Brightness test: 2 → 3 → 2; full 128-byte original performance block retained in memory."
+            .to_string(),
+    ];
+
+    let first_write = send_performance_block(&device, &changed);
+    if first_write.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let changed_readback = if first_write.is_ok() {
+        read_vendor_block(&device, PERFORMANCE_READ, 128)
+    } else {
+        Err(first_write.as_ref().unwrap_err().clone())
+    };
+    let changed_verified = matches!(&changed_readback, Ok(readback) if readback == &changed);
+    result.push(match &changed_readback {
+        Ok(readback) if changed_verified => {
+            "Temporary brightness 3 verified by full-block readback.".to_string()
+        }
+        Ok(readback) => format!(
+            "Temporary write readback differed (brightness byte {}, expected 3); restoring snapshot.",
+            readback[58]
+        ),
+        Err(error) => format!("Temporary write/readback failed ({error}); restoring snapshot."),
+    });
+
+    sleep(Duration::from_millis(1200));
+    let restore_write = send_performance_block(&device, &original);
+    if restore_write.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let restored = if restore_write.is_ok() {
+        read_vendor_block(&device, PERFORMANCE_READ, 128)
+    } else {
+        Err(restore_write.as_ref().unwrap_err().clone())
+    };
+    match &restored {
+        Ok(readback) if readback == &original => {
+            result.push("Original 128-byte performance block restored and verified.".to_string())
+        }
+        Ok(readback) => result.push(format!(
+            "RESTORE NOT CONFIRMED: readback differs from original (brightness byte {}).",
+            readback[58]
+        )),
+        Err(error) => result.push(format!("RESTORE NOT CONFIRMED: {error}")),
+    }
+    let restore_verified = matches!(&restored, Ok(readback) if readback == &original);
+    if !changed_verified || !restore_verified {
+        return Err(result.join("\n"));
+    }
+    Ok(result.join("\n"))
 }
 
 #[cfg(target_os = "macos")]
@@ -817,6 +910,12 @@ impl Render for Dashboard {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--test-brightness") {
+        let result = brightness_write_test().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-control-brightness-test.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--probe-wired") {
         let result = probe_wired_device().unwrap_or_else(|error| error);
         let _ = std::fs::write("/tmp/mchose-control-probe-result.txt", &result);

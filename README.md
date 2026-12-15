@@ -39,6 +39,8 @@ The app reports when macOS denies access to the vendor HID collection. To contin
 
 The bundled read-only probe checks battery, performance, lighting colors, three key layers, and per-key RGB blocks using documented read commands. Launch it after building the app with `open -n -a "dist/MCHOSE Control.app" --args --probe-wired`. Results are written to `/tmp/mchose-control-probe-result.txt`. The attached keyboard returned stable replies for all seven reads. The probe does not modify device settings. Rebuilding the app changes its macOS code signature; if access stops working, remove and re-add the app in Input Monitoring.
 
+An explicitly approved, guarded brightness write check is available as `--test-brightness`. It proceeds only when stable reads still show steady mode 1 and brightness value 2; it reads the full performance and lighting blocks, temporarily writes brightness 3, verifies the full readback, restores the original performance block, and verifies restoration. The result is written to `/tmp/mchose-control-brightness-test.txt`. It writes no other setting.
+
 ## Why writes are disabled
 
 The official Windows installer is a Windows-only Electron package; key main-process code is V8 bytecode, while the current official web driver catalog contains G75 V2 but not G75 Pro. A community G75 Pro app documents communication with its `41E4:2001` 2.4 GHz receiver, not this wired `258A:010C` keyboard. The attached keyboard has now returned stable replies for the seven documented K99 V2 wired reads. This supports shared read protocol compatibility, but model-specific field semantics and every setting write still need validation. Macro behavior is also unconfirmed. The app does not send configuration writes.
