@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -14,6 +14,23 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const BATTERY_READ: u8 = 0x4a;
 const PERFORMANCE_READ: u8 = 0x44;
 const MACRO_WRITE: u8 = 0x03;
+
+fn keyboard_report_usages(report: &[u8]) -> BTreeSet<u8> {
+    let mut usages = report
+        .get(2..8)
+        .unwrap_or_default()
+        .iter()
+        .copied()
+        .filter(|usage| (0x04..=0xe7).contains(usage))
+        .collect::<BTreeSet<_>>();
+    let modifiers = report.first().copied().unwrap_or_default();
+    for bit in 0..8 {
+        if modifiers & (1 << bit) != 0 {
+            usages.insert(0xe0 + bit);
+        }
+    }
+    usages
+}
 
 pub(crate) fn read_macro_raw() -> Result<String, String> {
     let _transaction = RECEIVER_TRANSACTION
@@ -122,11 +139,7 @@ pub(crate) fn capture_receiver_key_usage() -> Result<String, String> {
                 continue;
             }
             received_any = true;
-            let current = report[2..8]
-                .iter()
-                .copied()
-                .filter(|usage| (0x04..=0xe7).contains(usage))
-                .collect::<Vec<_>>();
+            let current = keyboard_report_usages(&report[..received]);
             if !current.is_empty() {
                 first_key_at.get_or_insert_with(Instant::now);
                 usages.extend(current.iter().copied());
@@ -185,11 +198,7 @@ pub(crate) fn capture_receiver_key_batch() -> Result<String, String> {
                 continue;
             }
             received_any = true;
-            let current = report[2..8]
-                .iter()
-                .copied()
-                .filter(|usage| (0x04..=0xe7).contains(usage))
-                .collect::<BTreeSet<_>>();
+            let current = keyboard_report_usages(&report[..received]);
             interface_states[interface_index] = current;
             if reports.len() < 8 {
                 reports.push(format!(
