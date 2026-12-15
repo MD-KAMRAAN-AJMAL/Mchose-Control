@@ -1,7 +1,8 @@
 //! MCHOSE receiver macro table codec.
 //!
-//! This layout is supported by a successful G75 Pro 2.4 GHz write/read/restore
-//! round trip and is also used by the UT98/G98 Linux driver.
+//! This layout matches the directory/name/event encoding in the current M HUB
+//! bundle and is also used by the UT98/G98 Linux driver. G75 Pro receiver write
+//! persistence is still being verified against the physical device.
 
 const CAPACITY: usize = 512;
 const ENTRY_SIZE: usize = 4;

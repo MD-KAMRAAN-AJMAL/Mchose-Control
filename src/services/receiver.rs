@@ -16,6 +16,13 @@ const PERFORMANCE_READ: u8 = 0x44;
 const MACRO_WRITE: u8 = 0x03;
 
 fn keyboard_report_usages(report: &[u8]) -> BTreeSet<u8> {
+    // The receiver exposes a 20-byte vendor report alongside the standard
+    // 8-byte keyboard reports. Both collections advertise Generic Desktop /
+    // Keyboard, but the vendor payload can contain values such as 0x01 that
+    // are not HID key usages. Only decode the standard report shape.
+    if report.len() != 8 {
+        return BTreeSet::new();
+    }
     let mut usages = report
         .get(2..8)
         .unwrap_or_default()
@@ -38,21 +45,33 @@ pub(crate) fn read_macro_raw() -> Result<String, String> {
         .unwrap_or_else(|error| error.into_inner());
     let (_api, device, label) = crate::device::open_receiver()?;
     // Battery/performance reads wake the vendor channel before the macro request.
-    let _ = read_receiver_payload(&device, BATTERY_READ)?;
-    let _ = read_receiver_payload(&device, PERFORMANCE_READ)?;
-    let result = read_receiver_payload_accepting(
+    let wake_battery = read_receiver_payload(&device, BATTERY_READ)?;
+    let wake_performance = read_receiver_payload(&device, PERFORMANCE_READ)?;
+    let result = read_receiver_payload_with_request(
         &device,
+        crate::protocol::receiver_macro_table_read_request(),
         crate::protocol::RECEIVER_MACRO_READ_COMMAND,
-        &[0x41, crate::protocol::RECEIVER_MACRO_READ_COMMAND],
+        &[crate::protocol::RECEIVER_MACRO_READ_COMMAND],
     )?;
     let mut output = vec![
         label,
         format!(
-            "Read-only receiver macro query (request 0x43; accepted reply 0x41/0x43); no configuration writes sent."
+            "Read-only receiver macro query (request 0x43 with M HUB selector 10 03 02; accepted reply 0x43); no configuration writes sent."
+        ),
+        format!(
+            "Wake reads: battery packets {}, performance packets {}.",
+            wake_battery.packets.len(),
+            wake_performance.packets.len()
         ),
     ];
     let Some(total) = result.count else {
         output.push("No matching macro response arrived within 5 seconds.".into());
+        if !result.observed_reports.is_empty() {
+            output.push(format!(
+                "Raw reports received during the macro query: {:02x?}",
+                result.observed_reports
+            ));
+        }
         return Ok(output.join("\n"));
     };
     output.push(format!(
@@ -571,6 +590,7 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let (_api, device, label) = crate::device::open_receiver()?;
+        let _ = read_complete_macro_table(&device)?;
         let layer = 0;
         let key_backup = read_key_layer_table(&device, layer)?;
         let a_slots = key_backup[..KEY_DATA_LEN]
@@ -663,6 +683,8 @@ fn capture_macro_key_output() -> Result<Vec<u8>, String> {
     use std::time::Instant;
     let (_api, keyboards, collections) = crate::device::open_receiver_keyboard_inputs()?;
     let mut report = [0u8; 64];
+    let mut interface_states = vec![BTreeSet::new(); keyboards.len()];
+    let mut previous = BTreeSet::new();
     for keyboard in &keyboards {
         while keyboard.read_timeout(&mut report, 5).unwrap_or(0) > 0 {}
     }
@@ -678,25 +700,24 @@ fn capture_macro_key_output() -> Result<Vec<u8>, String> {
         if first_key_at.is_some_and(|at: Instant| at.elapsed() >= Duration::from_millis(900)) {
             break;
         }
-        for keyboard in &keyboards {
+        for (interface_index, keyboard) in keyboards.iter().enumerate() {
             let received = keyboard
                 .read_timeout(&mut report, 50)
                 .map_err(|error| format!("Reading receiver keyboard input failed: {error}"))?;
-            if received == 0 {
+            if received != 8 {
                 continue;
             }
-            let report_start = received.saturating_sub(6);
-            for usage in report[report_start..received]
-                .iter()
-                .copied()
-                .filter(|usage| *usage != 0)
-            {
-                first_key_at.get_or_insert_with(Instant::now);
-                if usages.last() != Some(&usage) {
-                    usages.push(usage);
-                }
-            }
+            interface_states[interface_index] = keyboard_report_usages(&report[..received]);
         }
+        let current = interface_states
+            .iter()
+            .flat_map(|state| state.iter().copied())
+            .collect::<BTreeSet<_>>();
+        for usage in current.difference(&previous) {
+            first_key_at.get_or_insert_with(Instant::now);
+            usages.push(*usage);
+        }
+        previous = current;
     }
     let _ = std::fs::remove_file("/tmp/mchose-receiver-macro-playback-ready.txt");
     Ok(usages)
@@ -742,10 +763,11 @@ fn restore_receiver_key_table(key_backup: &[u8], layer: u8) -> Result<(), String
 fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
     let _ = read_receiver_payload(device, BATTERY_READ)?;
     let _ = read_receiver_payload(device, PERFORMANCE_READ)?;
-    let result = read_receiver_payload_accepting(
+    let result = read_receiver_payload_with_request(
         device,
+        crate::protocol::receiver_macro_table_read_request(),
         crate::protocol::RECEIVER_MACRO_READ_COMMAND,
-        &[0x41, crate::protocol::RECEIVER_MACRO_READ_COMMAND],
+        &[crate::protocol::RECEIVER_MACRO_READ_COMMAND],
     )?;
     let total = result
         .count
@@ -772,9 +794,12 @@ fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, Stri
 fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>, String> {
     let request = crate::protocol::receiver_key_layer_read_request(layer)?;
     let result = read_receiver_payload_with_request(device, request, KEY_READ, &[KEY_READ])?;
-    let total = result
-        .count
-        .ok_or_else(|| format!("No receiver key-layer {layer} response."))?;
+    let total = result.count.ok_or_else(|| {
+        format!(
+            "No receiver key-layer {layer} response; raw reports: {:02x?}.",
+            result.observed_reports
+        )
+    })?;
     if total == 0 || result.packets.len() != total {
         return Err(format!("Key layer {layer} read was incomplete."));
     }
@@ -851,6 +876,7 @@ struct ReadResult {
     count: Option<usize>,
     packets: BTreeMap<usize, Vec<u8>>,
     raw_packets: Vec<Vec<u8>>,
+    observed_reports: Vec<Vec<u8>>,
 }
 
 fn read_receiver_payload(device: &hidapi::HidDevice, command: u8) -> Result<ReadResult, String> {
@@ -880,6 +906,7 @@ fn read_receiver_payload_with_request(
     let mut count = None;
     let mut packets = BTreeMap::new();
     let mut raw_packets = Vec::new();
+    let mut observed_reports = Vec::new();
     while Instant::now() < deadline {
         let mut report = [0u8; 64];
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -889,6 +916,9 @@ fn read_receiver_payload_with_request(
             .map_err(|error| format!("Reading receiver command 0x{command:02X} failed: {error}"))?;
         if received == 0 {
             break;
+        }
+        if observed_reports.len() < 8 {
+            observed_reports.push(report[..received].to_vec());
         }
         let Ok(parsed) = crate::protocol::parse_receiver_packet_any(&report[..received]) else {
             continue;
@@ -925,5 +955,6 @@ fn read_receiver_payload_with_request(
         count,
         packets,
         raw_packets,
+        observed_reports,
     })
 }
