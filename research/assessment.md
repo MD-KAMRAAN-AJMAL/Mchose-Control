@@ -8,7 +8,8 @@ Checked 2026-12-15. This assessment separates direct observations from model inf
 - HIDAPI returns seven distinct usage entries for this USB device; the visible usage pairs include keyboard, consumer control, and vendor usage `FF00:0001`.
 - The identifier is shared by unrelated keyboards. It identifies a hardware family, not a unique retail model.
 - The browser WebHID picker did not grant a device in the preview session. After Input Monitoring was refreshed for the current app signature, the bundled HIDAPI probe opened the vendor collection and read stable replies to the documented battery (`0x87`) and performance (`0x84`) queries.
-- The battery query returned `[00, 10]`; on a wired keyboard this does not establish a usable battery percentage. The performance query returned 128 bytes with a matching echoed header and the expected `5A A5` trailer. Under the community K99 V2 layout, several fields decode as 1000 Hz, standard latency, lighting group 0, and mode 1. Treat those interpretations as provisional until the additional blocks are checked.
+- Seven documented reads returned stable, matching-length replies: battery (2 bytes), performance (128), lighting color table (490), Default/Fn/Fn2 key layers (452 each), and per-key RGB (378). The request headers were echoed, and the performance block ended in the expected `5A A5` marker.
+- The Default key layer begins `00 00 00 29`, consistent with the documented four-byte key encoding and Escape usage `0x29`. The battery query returned `[00, 10]`; on a wired keyboard this does not establish a usable battery percentage. Under the community K99 V2 layout, performance fields tentatively decode as 1000 Hz, standard latency, lighting group 0, and mode 1. These replies strongly support the same wired read protocol, but do not independently establish the retail model or validate writes.
 - No device settings were written.
 
 ## Official MCHOSE material
@@ -25,7 +26,7 @@ Checked 2026-12-15. This assessment separates direct observations from model inf
 
 ## Conclusion
 
-The attached keyboard's descriptor does not identify the retail model, though the user identifies it as a G75 Pro. The current official web catalog does not list G75 Pro by name. The attached device does answer stable battery and performance read commands using the K99-style wired report framing. Lighting, keymap, and per-key RGB reads are being checked next. No write behavior has been tested; all device writes remain disabled.
+The attached keyboard's descriptor does not identify the retail model, though the user identifies it as a G75 Pro. The current official web catalog does not list G75 Pro by name. The attached device answers stable battery, performance, lighting-color, three key-layer, and per-key RGB reads using K99-style wired report framing. This confirms useful read compatibility, but exact model identity and field semantics remain partly inferred. Macro behavior and all setting writes are unverified; all device writes remain disabled.
 
 ## App scope
 
