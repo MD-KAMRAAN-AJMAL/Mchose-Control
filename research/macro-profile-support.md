@@ -51,6 +51,10 @@ table stores A through Z, in order, at raw slots 9, 34, 22, 21, 20, 27, 33,
 10; Space is at slot 35. These slots are labeled in the app. This does not
 resolve whether writing a macro assignment to those slots takes effect on the
 G75 Pro.
+
+The number row was also observed in sequence: `1` through `0` map to raw slots
+7, 13, 19, 25, 31, 37, 43, 49, 55, and 61; `-` and `=` map to slots 67 and
+73.
 This does not resolve whether writing a macro assignment to those slots takes
 effect on the G75 Pro.
 
