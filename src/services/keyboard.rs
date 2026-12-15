@@ -3,6 +3,8 @@ use crate::{
     protocol::{LIGHTING_READ, PERFORMANCE_READ, read_vendor_block, send_performance_block},
 };
 
+static DEVICE_TRANSACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) struct KeyboardService;
 
 fn validate_performance_block(block: &[u8]) -> Result<(), String> {
@@ -33,9 +35,145 @@ impl KeyboardService {
     pub(crate) fn brightness_write_test() -> Result<String, String> {
         brightness_write_test()
     }
+    pub(crate) fn read_control_state() -> Result<String, String> {
+        read_control_state()
+    }
+}
+
+fn read_control_state() -> Result<String, String> {
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, label) = open_wired_device()?;
+    let battery = read_vendor_block(&device, [0x87, 0, 0, 1, 0, 2, 0], 2)?;
+    let perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+    validate_performance_block(&perf)?;
+    let colors = read_vendor_block(&device, LIGHTING_READ, 490)?;
+    let mut layers = Vec::new();
+    for layer in 0..3 {
+        layers.push(read_vendor_block(
+            &device,
+            [0x83, layer, 0, 1, 0, 0xf8, 1],
+            452,
+        )?);
+    }
+    let rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378)?;
+
+    let effect_names = [
+        (0, "Off"),
+        (1, "Steady"),
+        (2, "Breathing"),
+        (3, "Rainbow"),
+        (4, "Reactive"),
+        (5, "Rain"),
+        (7, "Ripple"),
+        (8, "Stars"),
+        (10, "Stream"),
+        (11, "Wave"),
+        (12, "Shadow"),
+        (13, "Sine"),
+        (15, "Pinwheel"),
+        (16, "Waterfall"),
+        (17, "Bloom"),
+        (21, "Custom"),
+    ];
+    let mode = perf[10];
+    let mode_name = effect_names
+        .iter()
+        .find(|(id, _)| *id == mode)
+        .map(|(_, name)| *name)
+        .unwrap_or("Unknown");
+    let rate = match perf[1] {
+        1 => "250 Hz",
+        2 => "500 Hz",
+        3 => "1000 Hz",
+        _ => "Unknown",
+    };
+    let latency = match perf[3] {
+        0 => "Speed",
+        2 => "Standard",
+        3 => "Special",
+        _ => "Unknown",
+    };
+    let sleep = if perf[24] == 0 {
+        "Never".to_string()
+    } else {
+        format!("{} min", u16::from(perf[24]) * 2)
+    };
+    let color_offsets = [
+        (1, 21),
+        (2, 42),
+        (3, 63),
+        (4, 84),
+        (5, 105),
+        (7, 147),
+        (8, 168),
+        (10, 210),
+        (11, 231),
+        (12, 252),
+        (13, 273),
+    ];
+    let mut out = vec![
+        format!("{label} · protocol-derived state (model unconfirmed)"),
+        format!(
+            "Battery: {}% · charge status {} · full status {}",
+            battery[0],
+            battery[1] & 0x0f,
+            battery[1] >> 4
+        ),
+        format!(
+            "Lighting: {mode_name} (mode {mode}) · {}% · group {}",
+            perf[58], perf[9]
+        ),
+        format!(
+            "Performance: {rate} · {latency} latency · Windows key {} · sleep {sleep} · Mac mode {}",
+            if perf[15] == 1 {
+                "locked"
+            } else if perf[15] == 0 {
+                "unlocked"
+            } else {
+                "unknown"
+            },
+            perf[27]
+        ),
+        "Lighting colors (RGB):".to_string(),
+    ];
+    for (id, offset) in color_offsets {
+        out.push(format!(
+            "  Effect {id}: #{:02X}{:02X}{:02X}",
+            colors[offset],
+            colors[offset + 1],
+            colors[offset + 2]
+        ));
+    }
+    out.push("Key layers: non-default mappings / 113".into());
+    for (idx, data) in layers.iter().enumerate() {
+        let count = data
+            .chunks_exact(4)
+            .filter(|key| **key != [0, 0, 0, 0])
+            .count();
+        out.push(format!(
+            "  {}: {count} · first key [{:02X} {:02X} {:02X} {:02X}]",
+            ["Default", "Fn", "Fn2"][idx],
+            layers[idx][0],
+            layers[idx][1],
+            layers[idx][2],
+            layers[idx][3]
+        ));
+    }
+    let first_rgb = [rgb[0], rgb[126], rgb[252]];
+    out.push(format!(
+        "Per-key RGB: 126 LEDs · first LED #{:02X}{:02X}{:02X}",
+        first_rgb[0], first_rgb[1], first_rgb[2]
+    ));
+    out.push("Read only · values follow the documented K99 V2 wired layout; this device model is not confirmed.".into());
+    Ok(out.join("\n"))
 }
 
 fn probe() -> Result<String, String> {
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let (_api, device, label) = open_wired_device()?;
 
     let mut output = vec![
@@ -73,6 +211,9 @@ fn probe() -> Result<String, String> {
 }
 
 fn current_steady_brightness() -> Result<u8, String> {
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let (_api, device, _) = open_wired_device()?;
     let data = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
     validate_performance_block(&data)?;
@@ -87,6 +228,9 @@ fn current_steady_brightness() -> Result<u8, String> {
 
 fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
     use std::{thread::sleep, time::Duration};
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let (_api, device, _) = open_wired_device()?;
     let original = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
     validate_performance_block(&original)?;
@@ -136,6 +280,9 @@ fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
 
 fn brightness_write_test() -> Result<String, String> {
     use std::{thread::sleep, time::Duration};
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let (_api, device, label) = open_wired_device()?;
     let original = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
     validate_performance_block(&original)?;

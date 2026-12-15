@@ -47,6 +47,8 @@ struct Dashboard {
     devices: Vec<DeviceSummary>,
     brightness: Option<u8>,
     lighting_message: String,
+    device_state: Option<String>,
+    state_message: String,
 }
 
 impl Dashboard {
@@ -56,6 +58,8 @@ impl Dashboard {
             devices,
             brightness: None,
             lighting_message: "Read the current value before adjusting.".into(),
+            device_state: None,
+            state_message: "Read the keyboard to inspect its current settings.".into(),
         }
     }
 
@@ -128,6 +132,28 @@ impl Render for Dashboard {
             this.devices = scan_devices();
             cx.notify();
         });
+        let read_state = cx.listener(|this, _, _, cx| {
+            this.state_message = "Reading device blocks…".into();
+            let task = cx
+                .background_executor()
+                .spawn(async { crate::services::KeyboardService::read_control_state() });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    match result {
+                        Ok(state) => {
+                            this.device_state = Some(state);
+                            this.state_message =
+                                "All documented read blocks returned stable data.".into();
+                        }
+                        Err(error) => this.state_message = error,
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
+        });
         let page_content = match self.page {
             Page::Overview => self.overview(),
             Page::Lighting => self.lighting_page(cx),
@@ -136,6 +162,28 @@ impl Render for Dashboard {
             Page::Performance => pages::performance::render(),
             Page::Profiles => pages::profiles::render(),
         };
+        let state_lines: Vec<_> = self
+            .device_state
+            .as_ref()
+            .map(|state| {
+                state
+                    .lines()
+                    .map(|line| {
+                        div()
+                            .text_xs()
+                            .text_color(gpui::rgb(TEXT))
+                            .child(line.to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_else(|| {
+                vec![
+                    div()
+                        .text_xs()
+                        .text_color(gpui::rgb(MUTED))
+                        .child("Use Read settings to inspect lighting, key layers, performance, battery, and per-key RGB."),
+                ]
+            });
         div()
             .size_full()
             .flex()
@@ -298,6 +346,20 @@ impl Render for Dashboard {
                                             .hover(|s| s.bg(gpui::rgb(PANEL_2)))
                                             .on_click(refresh)
                                             .child("Refresh"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_3()
+                                            .py_2()
+                                            .rounded_md()
+                                            .bg(gpui::rgb(0x20372f))
+                                            .text_xs()
+                                            .text_color(gpui::rgb(GREEN))
+                                            .id("read-device-state")
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(gpui::rgb(0x29483d)))
+                                            .on_click(read_state)
+                                            .child("Read settings"),
                                     ),
                             ),
                     )
@@ -307,7 +369,36 @@ impl Render for Dashboard {
                             .flex_1()
                             .overflow_y_scroll()
                             .p_7()
-                            .child(page_content),
+                            .flex()
+                            .flex_col()
+                            .gap_5()
+                            .child(page_content)
+                            .child(
+                                Self::surface()
+                                    .p_5()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child("Device state · read only"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(gpui::rgb(MUTED))
+                                                    .child(self.state_message.clone()),
+                                            ),
+                                    )
+                                    .children(state_lines),
+                            ),
                     ),
             )
     }
