@@ -10,7 +10,7 @@ Checked 2026-12-15. This assessment separates direct observations from model inf
 - The browser WebHID picker did not grant a device in the preview session. After Input Monitoring was refreshed for the current app signature, the bundled HIDAPI probe opened the vendor collection and read stable replies to the documented battery (`0x87`) and performance (`0x84`) queries.
 - Seven documented reads returned stable, matching-length replies: battery (2 bytes), performance (128), lighting color table (490), Default/Fn/Fn2 key layers (452 each), and per-key RGB (378). The request headers were echoed, and the performance block ended in the expected `5A A5` marker.
 - The Default key layer begins `00 00 00 29`, consistent with the documented four-byte key encoding and Escape usage `0x29`. The battery query returned `[00, 10]`; on a wired keyboard this does not establish a usable battery percentage. Under the community K99 V2 layout, performance fields tentatively decode as 1000 Hz, standard latency, lighting group 0, and mode 1. These replies strongly support the same wired read protocol, but do not independently establish the retail model or validate writes.
-- No device settings were written.
+- An explicitly approved brightness test read the full performance and lighting blocks, changed the steady-mode brightness byte from 2 to 3, verified the full 128-byte performance readback, restored the original performance block, and verified exact restoration. This confirms the tested performance-block write path on the connected keyboard.
 
 ## Official MCHOSE material
 
@@ -26,7 +26,7 @@ Checked 2026-12-15. This assessment separates direct observations from model inf
 
 ## Conclusion
 
-The attached keyboard's descriptor does not identify the retail model, though the user identifies it as a G75 Pro. The current official web catalog does not list G75 Pro by name. The attached device answers stable battery, performance, lighting-color, three key-layer, and per-key RGB reads using K99-style wired report framing. This confirms useful read compatibility, but exact model identity and field semantics remain partly inferred. Macro behavior and all setting writes are unverified; all device writes remain disabled.
+The attached keyboard's descriptor does not identify the retail model, though the user identifies it as a G75 Pro. The current official web catalog does not list G75 Pro by name. The attached device answers stable battery, performance, lighting-color, three key-layer, and per-key RGB reads using K99-style wired report framing. A temporary steady-mode brightness change was verified and the original full performance block was restored and verified. This confirms that one lighting write path works on the connected keyboard. Exact model identity and some field semantics remain partly inferred; key remapping, profiles, and macros have not been write-tested.
 
 ## App scope
 
