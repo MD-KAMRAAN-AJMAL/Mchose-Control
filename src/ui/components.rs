@@ -10,18 +10,15 @@ impl Dashboard {
         action: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) {
         this.control_message = pending.into();
-        let task = cx.background_executor().spawn(async move {
-            action()?;
-            crate::services::KeyboardService::read_control_state()
-        });
+        // The service action already performs and verifies a full-block readback.
+        // Avoid rereading all seven device blocks after every single control change.
+        let task = cx.background_executor().spawn(async move { action() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(snapshot) => {
-                        this.device_state = Some(snapshot);
-                        this.state_message =
-                            "Readback confirmed; displayed values refreshed.".into();
+                    Ok(()) => {
+                        this.state_message = "The last change passed its full-block readback. Read device settings to refresh this overview.".into();
                         this.control_message = success.into();
                     }
                     Err(error) => this.control_message = error,

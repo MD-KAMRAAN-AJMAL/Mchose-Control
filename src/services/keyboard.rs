@@ -57,6 +57,9 @@ impl KeyboardService {
     pub(crate) fn brightness_write_test() -> Result<String, String> {
         brightness_write_test()
     }
+    pub(crate) fn rgb_write_test() -> Result<String, String> {
+        rgb_write_test()
+    }
     pub(crate) fn read_control_state() -> Result<KeyboardSnapshot, String> {
         read_control_state()
     }
@@ -581,6 +584,143 @@ fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
         Err(error) => Err(format!(
             "Brightness readback failed ({outcome:?}); restore could not be confirmed: {error}"
         )),
+    }
+}
+
+fn rgb_write_test() -> Result<String, String> {
+    use std::{
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+    let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+    let (_api, device, label) = open_wired_device()?;
+    let original_perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+    validate_performance_block(&original_perf)?;
+    let rgb_header = [0x86, 0, 0, 1, 0, 0x7a, 1];
+    let original_rgb = read_vendor_block(&device, rgb_header, 378)?;
+    let Some(index) = (0..126).find(|index| {
+        original_rgb[*index] == 0
+            && original_rgb[126 + *index] == 0
+            && original_rgb[252 + *index] == 0
+    }) else {
+        return Err(
+            "RGB test stopped before writing: no black LED was available for the reversible test."
+                .into(),
+        );
+    };
+    let mut report = vec![
+        format!("Target: {label}"),
+        format!(
+            "Test: LED {index} black -> green -> original black; preserve and verify performance block."
+        ),
+        "No other LED values are intentionally changed.".into(),
+    ];
+    let started = Instant::now();
+    let mut changed_perf = original_perf.clone();
+    changed_perf[9] = 1;
+    changed_perf[10] = 21;
+    let perf_changed = changed_perf != original_perf;
+    if perf_changed {
+        let mode_write_started = Instant::now();
+        let mode_write = send_performance_block(&device, &changed_perf);
+        if mode_write.is_ok() {
+            sleep(Duration::from_millis(350));
+        }
+        let mode_readback =
+            mode_write.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, 128));
+        if !matches!(&mode_readback, Ok(value) if value == &changed_perf) {
+            let restore = send_performance_block(&device, &original_perf);
+            if restore.is_ok() {
+                sleep(Duration::from_millis(350));
+            }
+            let restored = restore.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, 128));
+            return Err(format!(
+                "Could not verify custom mode update; RGB was not written. Readback: {mode_readback:?}; original performance restore: {}.",
+                if matches!(&restored, Ok(value) if value == &original_perf) {
+                    "verified"
+                } else {
+                    "not verified"
+                }
+            ));
+        }
+        report.push(format!(
+            "Custom mode write and verification: {:.2}s",
+            mode_write_started.elapsed().as_secs_f64()
+        ));
+    } else {
+        report.push(
+            "Performance settings already enable custom per-key lighting; left unchanged.".into(),
+        );
+    }
+
+    let mut changed_rgb = original_rgb.clone();
+    changed_rgb[index] = 0;
+    changed_rgb[126 + index] = 255;
+    changed_rgb[252 + index] = 0;
+    let rgb_write_started = Instant::now();
+    let rgb_write = send_rgb_block(&device, &changed_rgb);
+    if rgb_write.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let rgb_readback = rgb_write.and_then(|_| read_vendor_block(&device, rgb_header, 378));
+    let rgb_verified = matches!(&rgb_readback, Ok(value) if value == &changed_rgb);
+    report.push(format!(
+        "LED {index} green write/readback: {:.2}s · {}",
+        rgb_write_started.elapsed().as_secs_f64(),
+        if rgb_verified { "verified" } else { "failed" }
+    ));
+
+    let restore_rgb_started = Instant::now();
+    let restore_rgb = send_rgb_block(&device, &original_rgb);
+    if restore_rgb.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let restored_rgb = restore_rgb.and_then(|_| read_vendor_block(&device, rgb_header, 378));
+    report.push(format!(
+        "Original RGB restore/readback: {:.2}s · {}",
+        restore_rgb_started.elapsed().as_secs_f64(),
+        if matches!(&restored_rgb, Ok(value) if value == &original_rgb) {
+            "verified"
+        } else {
+            "failed"
+        }
+    ));
+
+    let restore_perf_started = Instant::now();
+    let restored_perf = if perf_changed {
+        let restore_perf = send_performance_block(&device, &original_perf);
+        if restore_perf.is_ok() {
+            sleep(Duration::from_millis(350));
+        }
+        restore_perf.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, 128))
+    } else {
+        read_vendor_block(&device, PERFORMANCE_READ, 128)
+    };
+    report.push(format!(
+        "Performance preservation/readback: {:.2}s · {}",
+        restore_perf_started.elapsed().as_secs_f64(),
+        if matches!(&restored_perf, Ok(value) if value == &original_perf) {
+            "verified"
+        } else {
+            "failed"
+        }
+    ));
+    report.push(format!(
+        "Total elapsed: {:.2}s",
+        started.elapsed().as_secs_f64()
+    ));
+
+    if rgb_verified
+        && matches!(&restored_rgb, Ok(value) if value == &original_rgb)
+        && matches!(&restored_perf, Ok(value) if value == &original_perf)
+    {
+        report.push("RESULT: RGB write verified and original settings restored exactly.".into());
+        Ok(report.join("\n"))
+    } else {
+        Err(format!(
+            "{}\nRESULT: test/writeback did not fully verify. Preserve these diagnostics and re-read the keyboard before further control writes.",
+            report.join("\n")
+        ))
     }
 }
 

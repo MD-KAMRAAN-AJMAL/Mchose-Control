@@ -7,6 +7,12 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--test-rgb") {
+        let result = KeyboardService::rgb_write_test().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-control-rgb-test.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--probe-wired") {
         let result = KeyboardService::probe().unwrap_or_else(|error| error);
         let _ = std::fs::write("/tmp/mchose-control-probe-result.txt", &result);
