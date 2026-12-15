@@ -85,10 +85,9 @@ impl LocalLibrary {
             .map_err(|error| format!("Could not create local library directory: {error}"))?;
         let bytes = serde_json::to_vec_pretty(self)
             .map_err(|error| format!("Could not encode local library: {error}"))?;
-        let temporary = path.with_extension("json.tmp");
-        fs::write(&temporary, bytes)
-            .map_err(|error| format!("Could not save local library: {error}"))?;
-        fs::rename(&temporary, &path)
-            .map_err(|error| format!("Could not replace local library: {error}"))
+        // Writing the destination directly also replaces an existing file on
+        // Windows, where std::fs::rename does not replace the destination.
+        fs::write(&path, bytes)
+            .map_err(|error| format!("Could not save local library {}: {error}", path.display()))
     }
 }

@@ -52,6 +52,9 @@ impl KeyboardService {
     pub(crate) fn probe() -> Result<String, String> {
         probe()
     }
+    pub(crate) fn probe_mhub_commands() -> Result<String, String> {
+        probe_mhub_commands()
+    }
     pub(crate) fn read_steady_brightness() -> Result<u8, String> {
         current_steady_brightness()
     }
@@ -523,6 +526,30 @@ fn probe() -> Result<String, String> {
             "battery raw value: {} · status byte {:02X}",
             battery[0], battery[1]
         ));
+    }
+    Ok(output.join("\n"))
+}
+
+fn probe_mhub_commands() -> Result<String, String> {
+    let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+    let (_api, device, label) = open_wired_device()?;
+    let mut output = vec![
+        format!("Target: {label}"),
+        "Read-only M HUB Qhw command probe; no configuration writes sent.".into(),
+    ];
+    for (name, command, data) in [
+        ("base capability and profile metadata", 2304u16, Vec::new()),
+        ("onboard macro index list", 2318u16, Vec::new()),
+        ("onboard profile 0 name", 2309u16, vec![0]),
+    ] {
+        match crate::protocol::read_mhub_command(&device, command, &data) {
+            Ok(bytes) => output.push(format!(
+                "{name} (0x{command:04X}): {} bytes {:02x?}",
+                bytes.len(),
+                bytes
+            )),
+            Err(error) => output.push(format!("{name} (0x{command:04X}): {error}")),
+        }
     }
     Ok(output.join("\n"))
 }

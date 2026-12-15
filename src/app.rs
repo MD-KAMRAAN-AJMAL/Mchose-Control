@@ -13,6 +13,12 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--probe-mhub") {
+        let result = KeyboardService::probe_mhub_commands().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-control-mhub-probe.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--probe-wired") {
         let result = KeyboardService::probe().unwrap_or_else(|error| error);
         let _ = std::fs::write("/tmp/mchose-control-probe-result.txt", &result);
