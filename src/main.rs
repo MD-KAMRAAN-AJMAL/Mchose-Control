@@ -116,35 +116,70 @@ fn probe_wired_device() -> Result<String, String> {
     let device = api
         .open_path(info.path())
         .map_err(|e| format!("{label}\nOpen failed: {e}"))?;
-    let mut output = vec![label];
-    for (name, query, length) in [
+    fn read_block(
+        device: &hidapi::HidDevice,
+        header: [u8; 7],
+        length: usize,
+    ) -> Result<Vec<u8>, String> {
+        let mut previous: Option<Vec<u8>> = None;
+        for _ in 0..6 {
+            let mut request = vec![0u8; 520];
+            request[0] = 0x06;
+            request[1..8].copy_from_slice(&header);
+            device
+                .send_feature_report(&request)
+                .map_err(|error| format!("query send failed: {error}"))?;
+            sleep(Duration::from_millis(160));
+            let mut response = vec![0u8; 520];
+            response[0] = 0x06;
+            let n = device
+                .get_feature_report(&mut response)
+                .map_err(|error| format!("query read failed: {error}"))?;
+            if n < 8 + length || response[1..8] != header {
+                continue;
+            }
+            let data = response[8..8 + length].to_vec();
+            let stale = data.len() >= 4 && data[..4] == header[..4];
+            if stale {
+                continue;
+            }
+            if previous.as_ref() == Some(&data) {
+                return Ok(data);
+            }
+            previous = Some(data);
+        }
+        Err("no matching stable reply after 6 read attempts".into())
+    }
+
+    let mut output = vec![
+        label,
+        "Read-only queries; no configuration writes sent.".into(),
+    ];
+    let mut queries = vec![
         ("battery", [0x87, 0, 0, 1, 0, 2, 0], 2usize),
         ("performance", [0x84, 0, 0, 1, 0, 0x80, 0], 128usize),
-    ] {
-        let mut request = vec![0u8; 520];
-        request[0] = 0x06;
-        request[1..8].copy_from_slice(&query);
-        if let Err(error) = device.send_feature_report(&request) {
-            output.push(format!("{name} query send failed: {error}"));
-            continue;
-        }
-        sleep(Duration::from_millis(160));
-        let mut response = vec![0u8; 520];
-        response[0] = 0x06;
-        match device.get_feature_report(&mut response) {
-            Ok(n) if n >= 8 + length && response[1..8] == query => {
-                output.push(format!(
-                    "{name} reply: {} bytes, data {:02x?}",
-                    length,
-                    &response[8..8 + length]
-                ));
-            }
-            Ok(n) => output.push(format!(
-                "{name}: no matching response ({} bytes, prefix {:02x?})",
-                n,
-                &response[..n.min(20)]
+        ("lighting colors", [0x8a, 0, 0, 1, 0, 0, 2], 490usize),
+    ];
+    for layer in 0..3 {
+        queries.push((
+            match layer {
+                0 => "Default key layer",
+                1 => "Fn key layer",
+                _ => "Fn2 key layer",
+            },
+            [0x83, layer, 0, 1, 0, 0xf8, 1],
+            452,
+        ));
+    }
+    queries.push(("per-key RGB", [0x86, 0, 0, 1, 0, 0x7a, 1], 378));
+    for (name, header, length) in queries {
+        match read_block(&device, header, length) {
+            Ok(data) => output.push(format!(
+                "{name}: stable {length}-byte reply; first 16 bytes {:02x?}; final bytes {:02x?}",
+                &data[..data.len().min(16)],
+                &data[data.len().saturating_sub(4)..]
             )),
-            Err(error) => output.push(format!("{name} read failed: {error}")),
+            Err(error) => output.push(format!("{name}: {error}")),
         }
     }
     Ok(output.join("\n"))

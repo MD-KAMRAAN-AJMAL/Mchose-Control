@@ -1,6 +1,6 @@
 # MCHOSE Control
 
-A native Rust desktop app built with GPUI. It currently enumerates external HID devices and shows their USB identity and HID usage entries. The app window performs discovery only. The optional `probe_wired` example sends read-only query reports and never writes configuration.
+A native Rust desktop app built with GPUI. It enumerates external HID devices and includes a bundled, read-only wired protocol probe. The probe never writes device configuration.
 
 ## Run
 
@@ -37,8 +37,8 @@ On macOS, GPUI needs Xcode's Metal tools. On Windows, install the MSVC build too
 
 The app reports when macOS denies access to the vendor HID collection. To continue hardware reads, add **MCHOSE Control** under **System Settings → Privacy & Security → Input Monitoring**, then quit and reopen the app. This grants the app access to keyboard input, so only enable it if you want the hardware probe to continue.
 
-The optional read-only probe is `cargo run --example probe_wired`. It sends documented battery and performance read queries only; it does not modify device settings.
+The bundled read-only probe checks battery, performance, lighting colors, three key layers, and per-key RGB blocks using documented read commands. Launch it after building the app with `open -n -a "dist/MCHOSE Control.app" --args --probe-wired`. Results are written to `/tmp/mchose-control-probe-result.txt`. It does not modify device settings. Rebuilding the app changes its macOS code signature; if access stops working, remove and re-add the app in Input Monitoring.
 
 ## Why writes are disabled
 
-The official Windows installer is a Windows-only Electron package; key main-process code is V8 bytecode, while the current official web driver catalog contains G75 V2 but not G75 Pro. A community G75 Pro app documents communication with its `41E4:2001` 2.4 GHz receiver, not this wired `258A:010C` keyboard. A community wired protocol exists for K99 V2 at the same USB ID, but it is not validated against this G75 Pro. The app does not send any setting writes until the model-specific behavior is confirmed.
+The official Windows installer is a Windows-only Electron package; key main-process code is V8 bytecode, while the current official web driver catalog contains G75 V2 but not G75 Pro. A community G75 Pro app documents communication with its `41E4:2001` 2.4 GHz receiver, not this wired `258A:010C` keyboard. The attached keyboard has now returned stable battery and performance responses using the K99 V2 wired protocol framing. This supports the shared wired protocol hypothesis, but model-specific layouts and every setting write still need validation. The app does not send configuration writes.

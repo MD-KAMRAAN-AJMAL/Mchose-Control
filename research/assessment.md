@@ -7,7 +7,9 @@ Checked 2026-12-15. This assessment separates direct observations from model inf
 - The USB HID scan reports `BY Tech | Gaming Keyboard | VID:PID 258A:010C`.
 - HIDAPI returns seven distinct usage entries for this USB device; the visible usage pairs include keyboard, consumer control, and vendor usage `FF00:0001`.
 - The identifier is shared by unrelated keyboards. It identifies a hardware family, not a unique retail model.
-- The browser WebHID picker did not grant a device in the preview session. A local HIDAPI open of the vendor collection failed with macOS `not permitted`; no feature report was transmitted.
+- The browser WebHID picker did not grant a device in the preview session. After Input Monitoring was refreshed for the current app signature, the bundled HIDAPI probe opened the vendor collection and read stable replies to the documented battery (`0x87`) and performance (`0x84`) queries.
+- The battery query returned `[00, 10]`; on a wired keyboard this does not establish a usable battery percentage. The performance query returned 128 bytes with a matching echoed header and the expected `5A A5` trailer. Under the community K99 V2 layout, several fields decode as 1000 Hz, standard latency, lighting group 0, and mode 1. Treat those interpretations as provisional until the additional blocks are checked.
+- No device settings were written.
 
 ## Official MCHOSE material
 
@@ -18,16 +20,16 @@ Checked 2026-12-15. This assessment separates direct observations from model inf
 ## Third-party material
 
 - [mchosebar](https://github.com/kuz-1/mchosebar) is a GPL-3.0 macOS project whose README reports a G75 Pro test over the 2.4 GHz receiver. It targets receiver `41E4:2001` on report `0x13`; it does not establish the wired protocol. Its source is not copied into the app.
-- [mchose-linux](https://github.com/aipno/mchose-linux) documents a wired K99 V2 protocol for `258A:010C`, vendor usage `FF00:0001`, and a 519-byte feature report. Its read/write implementation was validated on K99 V2 hardware, not the G75 Pro. The app includes an optional read-only probe for its battery and performance queries; macOS denied the HID open before any query could be sent.
+- [mchose-linux](https://github.com/aipno/mchose-linux) documents a wired K99 V2 protocol for `258A:010C`, vendor usage `FF00:0001`, and a 519-byte feature report. Its read/write implementation was validated on K99 V2 hardware, not the G75 Pro. The app's bundled probe has now read stable battery and performance replies from the attached keyboard; matching framing confirms that at least these K99-style reads work on this device. This does not prove the retail model identity or validate any setting writes.
 - A third-party model page associates the G75 Pro with wired ID `258A:010C` and receiver ID `3554:FA09`, but the USB ID is shared and that page is not an authoritative MCHOSE source. Treat this as a likely match, not a confirmation.
 
 ## Conclusion
 
-This is likely the G75 Pro keyboard, but its model identity is not confirmed from the descriptor. The official current web catalog does not list G75 Pro by name. A community wired protocol exists for K99 V2 at the same USB ID, but the app could not open the vendor collection because macOS denied access, and that implementation is not validated for G75 Pro. The app therefore discovers and displays the device, while all control modules remain read-only placeholders.
+The attached keyboard's descriptor does not identify the retail model, though the user identifies it as a G75 Pro. The current official web catalog does not list G75 Pro by name. The attached device does answer stable battery and performance read commands using the K99-style wired report framing. Lighting, keymap, and per-key RGB reads are being checked next. No write behavior has been tested; all device writes remain disabled.
 
 ## App scope
 
-The project is a cross-platform GPUI/HIDAPI scaffold, not yet an all-feature replacement for M HUB. It needs per-device protocol plugins and a tested model registry to support more MCHOSE keyboards safely. GPUI/HIDAPI source is configured for macOS, Windows, and Linux. Only the macOS target has been compiled here.
+The project is a cross-platform GPUI/HIDAPI prototype, not yet an all-feature replacement for M HUB. It needs per-device protocol plugins and a tested model registry to support more MCHOSE keyboards safely. GPUI/HIDAPI source is configured for macOS, Windows, and Linux. Only the macOS target has been compiled here.
 
 ## Evidence files
 
