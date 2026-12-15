@@ -70,6 +70,12 @@ keyboard usage collection without holding Fn.
 
 Navigation captures mapped Insert, Home, Page Up, Page Down, End, Left, Down,
 Up, and Right to raw slots 78, 91, 92, 93, 94, 83, 89, 88, and 95.
+
+Modifier reports mapped Left Ctrl (`0xE0`), Left Shift (`0xE1`), Left Alt
+(`0xE2`), Left GUI (`0xE3`), Right Shift (`0xE5`), and Right Ctrl (`0xE4`) to
+raw slots 5, 4, 17, 11, 82, and 59, respectively. On this G75 Pro in Mac mode,
+the user identified the corresponding physical positions as Left Ctrl, Left
+Shift, Left Option, Left Win/Command, Right Shift, and Right Ctrl.
 This does not resolve whether writing a macro assignment to those slots takes
 effect on the G75 Pro.
 
