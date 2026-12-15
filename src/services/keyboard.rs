@@ -1,6 +1,9 @@
 use crate::{
     device::open_wired_device,
-    protocol::{LIGHTING_READ, PERFORMANCE_READ, read_vendor_block, send_performance_block},
+    protocol::{
+        LIGHTING_READ, PERFORMANCE_READ, read_vendor_block, send_key_layer_block,
+        send_lighting_block, send_performance_block,
+    },
 };
 
 static DEVICE_TRANSACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -55,6 +58,199 @@ impl KeyboardService {
     }
     pub(crate) fn read_control_state() -> Result<KeyboardSnapshot, String> {
         read_control_state()
+    }
+    pub(crate) fn set_polling_rate(index: u8) -> Result<(), String> {
+        modify_performance(|block| {
+            if !(1..=3).contains(&index) {
+                return Err("Polling rate must be 250, 500, or 1000 Hz.".into());
+            }
+            block[1] = index;
+            Ok(())
+        })
+    }
+    pub(crate) fn set_latency_mode(mode: u8) -> Result<(), String> {
+        modify_performance(|block| {
+            if !matches!(mode, 0 | 2) {
+                return Err("Latency mode must be speed (0) or standard (2).".into());
+            }
+            block[3] = mode;
+            Ok(())
+        })
+    }
+    pub(crate) fn set_win_key_lock(locked: bool) -> Result<(), String> {
+        modify_performance(|block| {
+            block[15] = u8::from(locked);
+            Ok(())
+        })
+    }
+    pub(crate) fn set_mac_mode(enabled: bool) -> Result<(), String> {
+        modify_performance(|block| {
+            block[27] = u8::from(enabled);
+            Ok(())
+        })
+    }
+    pub(crate) fn set_lighting_mode(mode: u8) -> Result<(), String> {
+        modify_performance(|block| {
+            if !matches!(mode, 0 | 1..=5 | 7..=8 | 10..=13 | 15..=17 | 21) {
+                return Err(format!(
+                    "Lighting mode {mode} is not in the documented mode list."
+                ));
+            }
+            block[9] = u8::from(mode == 21);
+            block[10] = mode;
+            Ok(())
+        })
+    }
+    pub(crate) fn set_lighting_brightness(value: u8) -> Result<(), String> {
+        if value > 100 {
+            return Err("Brightness must be between 0 and 100.".into());
+        }
+        modify_performance(|block| {
+            let offset = light_slot(block[10])
+                .ok_or_else(|| "Current lighting mode has no brightness slot.".to_string())?;
+            block[offset] = value;
+            Ok(())
+        })
+    }
+    pub(crate) fn set_lighting_speed(value: u8) -> Result<(), String> {
+        if value > 4 {
+            return Err("Lighting speed must be between 0 and 4.".into());
+        }
+        modify_performance(|block| {
+            let offset = light_slot(block[10])
+                .ok_or_else(|| "Current lighting mode has no speed slot.".to_string())?;
+            let packed = block[offset + 1];
+            let hi = packed >> 4;
+            let lo = packed & 0x0f;
+            let multi = if hi <= 4 { lo } else { hi };
+            block[offset + 1] = (value << 4) | multi;
+            Ok(())
+        })
+    }
+    pub(crate) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+        let offset =
+            color_offset(mode).ok_or_else(|| format!("Effect {mode} has no single-color slot."))?;
+        modify_verified_block(
+            &device,
+            LIGHTING_READ,
+            490,
+            |_| Ok(()),
+            |block| {
+                block[offset..offset + 3].copy_from_slice(&rgb);
+                Ok(())
+            },
+            send_lighting_block,
+            "lighting color",
+        )
+    }
+    pub(crate) fn set_key_mapping(layer: u8, index: usize, code: [u8; 4]) -> Result<(), String> {
+        if layer > 2 || index >= 113 {
+            return Err("Key layer or key index is out of range.".into());
+        }
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+        let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+        modify_verified_block(
+            &device,
+            header,
+            452,
+            |_| Ok(()),
+            |block| {
+                block[index * 4..index * 4 + 4].copy_from_slice(&code);
+                Ok(())
+            },
+            |device, block| send_key_layer_block(device, layer, block),
+            "key mapping",
+        )
+    }
+}
+
+fn modify_performance(
+    mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
+    let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+    let (_api, device, _) = open_wired_device()?;
+    modify_verified_block(
+        &device,
+        PERFORMANCE_READ,
+        128,
+        validate_performance_block,
+        mutate,
+        |device, block| send_performance_block(device, block),
+        "performance",
+    )
+}
+
+fn modify_verified_block(
+    device: &hidapi::HidDevice,
+    header: [u8; 7],
+    length: usize,
+    validate: impl Fn(&[u8]) -> Result<(), String>,
+    mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+    write: impl Fn(&hidapi::HidDevice, &[u8]) -> Result<(), String>,
+    label: &str,
+) -> Result<(), String> {
+    use std::{thread::sleep, time::Duration};
+    let original = read_vendor_block(device, header, length)?;
+    validate(&original)?;
+    let mut updated = original.clone();
+    mutate(&mut updated)?;
+    if updated == original {
+        return Ok(());
+    }
+    let write_result = write(device, &updated);
+    if write_result.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let readback = write_result.and_then(|_| read_vendor_block(device, header, length));
+    if matches!(&readback, Ok(value) if value == &updated) {
+        return Ok(());
+    }
+    let restore_write = write(device, &original);
+    if restore_write.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let restoration = restore_write.and_then(|_| read_vendor_block(device, header, length));
+    match restoration {
+        Ok(value) if value == original => Err(format!(
+            "{label} readback failed ({readback:?}); saved block restored and verified."
+        )),
+        Ok(_) => Err(format!(
+            "{label} readback failed; restore differs from the saved block."
+        )),
+        Err(error) => Err(format!(
+            "{label} readback failed; restore could not be confirmed: {error}"
+        )),
+    }
+}
+
+fn light_slot(mode: u8) -> Option<usize> {
+    match mode {
+        1..=5 => Some(58 + (usize::from(mode) - 1) * 2),
+        7 | 8 => Some(70 + (usize::from(mode) - 7) * 2),
+        10..=13 => Some(76 + (usize::from(mode) - 10) * 2),
+        15 => Some(84),
+        16 | 17 => Some(88 + (usize::from(mode) - 16) * 2),
+        _ => None,
+    }
+}
+
+fn color_offset(mode: u8) -> Option<usize> {
+    match mode {
+        1 => Some(21),
+        2 => Some(42),
+        3 => Some(63),
+        4 => Some(84),
+        5 => Some(105),
+        7 => Some(147),
+        8 => Some(168),
+        10 => Some(210),
+        11 => Some(231),
+        12 => Some(252),
+        13 => Some(273),
+        _ => None,
     }
 }
 

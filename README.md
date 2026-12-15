@@ -30,8 +30,8 @@ On macOS, GPUI needs Xcode's Metal tools. On Windows, install the MSVC build too
 
 - USB HID discovery: working on this Mac. The attached device appears as `BY Tech · Gaming Keyboard`, `258A:010C`, with 7 distinct HID usage entries.
 - G75 Pro identification: not conclusive from USB IDs alone; the ID is shared by multiple keyboard families.
-- Lighting: steady-mode brightness read/adjust controls are implemented; write-back is verified on the attached test unit. The app also summarizes effect colors, key layers, per-key RGB, battery, and performance state. Other setting writes remain locked.
-- Key mapping and per-key RGB: read-only state is available; remapping writes are not yet verified. Macros and profile operations remain locked.
+- Lighting and performance: setting controls use full-block writes with readback and attempted rollback. Only the steady brightness write path has been verified on the attached test unit; the other controls are based on the documented K99 V2 wired layout and remain unverified on this model.
+- Key mapping: the editor exposes 113 protocol-order slots and a small set of assignments. Key-map writes use full-block readback and attempted rollback, but are not verified on this model. Per-key RGB is read-only. Macros and onboard profile operations remain unavailable because their wired protocol has not been confirmed.
 - Supported MCHOSE model registry: not yet implemented. See [`research/assessment.md`](research/assessment.md) and [`research/web-model-inventory.json`](research/web-model-inventory.json).
 
 ## Source layout
@@ -48,4 +48,4 @@ An explicitly approved, guarded brightness write check is available as `--test-b
 
 ## Current support boundary
 
-The official Windows installer is a Windows-only Electron package; key main-process code is V8 bytecode, while the current official web driver catalog contains G75 V2 but not G75 Pro. A community G75 Pro app documents communication with its `41E4:2001` 2.4 GHz receiver, not this wired `258A:010C` keyboard. The attached keyboard returned stable replies for seven documented K99 V2 wired reads, and the guarded steady-mode brightness write/readback/restore check succeeded. The app presents parsed read-only lighting, performance, battery, key-layer, and per-key RGB state, plus the verified steady-mode brightness operation. Other setting writes, key remapping, profiles, and macros remain unverified.
+The official Windows installer is a Windows-only Electron package; key main-process code is V8 bytecode, while the current official web driver catalog contains G75 V2 but not G75 Pro. A community G75 Pro app documents communication with its `41E4:2001` 2.4 GHz receiver, not this wired `258A:010C` keyboard. The attached keyboard returned stable replies for seven documented K99 V2 wired reads, and the guarded steady-mode brightness write/readback/restore check succeeded. The app presents parsed read-only lighting, performance, battery, key-layer, and per-key RGB state. Additional lighting, performance, and key-map write controls are implemented from the K99 V2 layout with full-block readback and rollback attempts, but have not been tested on this keyboard. The G75 Pro identity and those controls remain unconfirmed. Macros and onboard profiles remain unavailable until their wired commands are established.

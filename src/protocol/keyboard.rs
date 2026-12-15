@@ -47,6 +47,49 @@ pub(crate) fn send_performance_block(
     let mut payload = vec![0x04, 0x00, 0x00, 0x01, 0x00, 0x80, 0x00];
     payload.extend_from_slice(block);
     payload.resize(519, 0);
+    send_config_payload(device, &payload, "performance")
+}
+
+pub(crate) fn send_lighting_block(device: &hidapi::HidDevice, block: &[u8]) -> Result<(), String> {
+    if block.len() != 490 {
+        return Err(format!(
+            "refusing to write unexpected lighting block size {}",
+            block.len()
+        ));
+    }
+    let mut payload = vec![0x0a, 0x00, 0x00, 0x01, 0x00, 0x00, 0x02];
+    payload.extend_from_slice(block);
+    payload.extend_from_slice(&[0u8; 16]);
+    payload.extend_from_slice(&[0x5a, 0xa5, 0, 0, 0, 0]);
+    send_config_payload(device, &payload, "lighting")
+}
+
+pub(crate) fn send_key_layer_block(
+    device: &hidapi::HidDevice,
+    layer: u8,
+    block: &[u8],
+) -> Result<(), String> {
+    if layer > 2 || block.len() != 452 {
+        return Err("refusing to write invalid key layer or block size".into());
+    }
+    let mut payload = vec![0x03, layer, 0x00, 0x01, 0x00, 0xf8, 0x01];
+    payload.extend_from_slice(block);
+    payload.extend_from_slice(&[0u8; 58]);
+    payload.extend_from_slice(&[0x5a, 0xa5]);
+    send_config_payload(device, &payload, "key mapping")
+}
+
+fn send_config_payload(
+    device: &hidapi::HidDevice,
+    payload: &[u8],
+    label: &str,
+) -> Result<(), String> {
+    if payload.len() != 519 {
+        return Err(format!(
+            "refusing to write unexpected {label} payload size {}",
+            payload.len()
+        ));
+    }
     let mut report = vec![0u8; 520];
     report[0] = 0x06;
     report[1..].copy_from_slice(&payload);
@@ -61,5 +104,5 @@ pub(crate) fn send_performance_block(
     *last = Some(std::time::Instant::now());
     device
         .send_feature_report(&report)
-        .map_err(|error| format!("performance write failed: {error}"))
+        .map_err(|error| format!("{label} write failed: {error}"))
 }

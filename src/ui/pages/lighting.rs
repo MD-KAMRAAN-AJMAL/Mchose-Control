@@ -1,5 +1,34 @@
 use super::super::*;
 
+fn lighting_button(
+    label: &'static str,
+    action: std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    cx: &mut Context<Dashboard>,
+) -> impl IntoElement + 'static {
+    div()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(gpui::rgb(BORDER))
+        .bg(gpui::rgb(PANEL_2))
+        .text_xs()
+        .cursor_pointer()
+        .hover(|style| style.bg(gpui::rgb(0x222a35)))
+        .id(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let action = action.clone();
+            Dashboard::run_control_action(
+                this,
+                cx,
+                "Applying lighting change…",
+                "Lighting value saved and read back.",
+                move || action(),
+            );
+        }))
+        .child(label)
+}
+
 fn run_lighting_action(
     cx: &mut Context<Dashboard>,
     success: &'static str,
@@ -26,6 +55,84 @@ fn run_lighting_action(
 
 impl Dashboard {
     pub(in crate::ui) fn lighting_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut modes = Vec::new();
+        for (label, mode) in [
+            ("Off", 0),
+            ("Steady", 1),
+            ("Breathing", 2),
+            ("Rainbow", 3),
+            ("Reactive", 4),
+            ("Rain", 5),
+            ("Ripple", 7),
+            ("Stars", 8),
+            ("Stream", 10),
+            ("Wave", 11),
+            ("Shadow", 12),
+            ("Sine", 13),
+            ("Pinwheel", 15),
+            ("Waterfall", 16),
+            ("Bloom", 17),
+            ("Custom", 21),
+        ] {
+            modes.push(lighting_button(
+                label,
+                std::sync::Arc::new(move || {
+                    crate::services::KeyboardService::set_lighting_mode(mode)
+                }),
+                cx,
+            ));
+        }
+        let mut brightness_values = Vec::new();
+        for value in [0, 25, 50, 75, 100] {
+            let label = match value {
+                0 => "0%",
+                25 => "25%",
+                50 => "50%",
+                75 => "75%",
+                _ => "100%",
+            };
+            brightness_values.push(lighting_button(
+                label,
+                std::sync::Arc::new(move || {
+                    crate::services::KeyboardService::set_lighting_brightness(value)
+                }),
+                cx,
+            ));
+        }
+        let mut speeds = Vec::new();
+        for value in 0..=4 {
+            let label = ["1 · slowest", "2", "3", "4", "5 · fastest"][value as usize];
+            speeds.push(lighting_button(
+                label,
+                std::sync::Arc::new(move || {
+                    crate::services::KeyboardService::set_lighting_speed(value)
+                }),
+                cx,
+            ));
+        }
+        let selected_mode = self
+            .device_state
+            .as_ref()
+            .map(|state| state.effect_mode)
+            .unwrap_or(1);
+        let has_color_field = matches!(selected_mode, 1 | 2 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 13);
+        let mut colors = Vec::new();
+        if has_color_field {
+            for (label, color) in [
+                ("Red", [255, 0, 0]),
+                ("Green", [0, 255, 0]),
+                ("Blue", [0, 0, 255]),
+                ("White", [255, 255, 255]),
+            ] {
+                colors.push(lighting_button(
+                    label,
+                    std::sync::Arc::new(move || {
+                        crate::services::KeyboardService::set_effect_color(selected_mode, color)
+                    }),
+                    cx,
+                ));
+            }
+        }
         let read = cx.listener(|this, _, _, cx| {
             this.lighting_message = "Reading current brightness…".into();
             run_lighting_action(
@@ -59,6 +166,16 @@ impl Dashboard {
             .flex_col()
             .gap_5()
             .child(
+                lighting_section("Lighting effect", modes),
+            )
+            .child(
+                lighting_section("Brightness · current mode", brightness_values),
+            )
+            .child(
+                lighting_section("Speed · current mode", speeds),
+            )
+            .when(has_color_field, |this| this.child(lighting_section("Color · current mode", colors)))
+            .child(
                 div()
                     .flex()
                     .flex_col()
@@ -75,7 +192,7 @@ impl Dashboard {
                         div()
                             .text_sm()
                             .text_color(gpui::rgb(MUTED))
-                            .child("This wired brightness control has been verified on the connected keyboard."),
+                            .child("Steady brightness is verified on this device. Other lighting controls use the documented K99 V2 layout; this keyboard’s model and those writes are not confirmed."),
                     ),
             )
             .child(
@@ -179,4 +296,20 @@ impl Dashboard {
                 "STEADY MODE",
             ))
     }
+}
+
+fn lighting_section(title: &'static str, buttons: Vec<impl IntoElement + 'static>) -> gpui::Div {
+    Dashboard::surface()
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(gpui::rgb(TEXT))
+                .child(title),
+        )
+        .child(div().flex().flex_wrap().gap_2().children(buttons))
 }

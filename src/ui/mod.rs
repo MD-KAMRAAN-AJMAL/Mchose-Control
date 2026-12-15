@@ -50,6 +50,9 @@ struct Dashboard {
     device_state: Option<crate::services::KeyboardSnapshot>,
     state_message: String,
     reading_state: bool,
+    control_message: String,
+    selected_layer: u8,
+    selected_key: usize,
 }
 
 impl Dashboard {
@@ -62,6 +65,9 @@ impl Dashboard {
             device_state: None,
             state_message: "Read the keyboard to inspect its current settings.".into(),
             reading_state: false,
+            control_message: "Changes are written as full-block updates with readback.".into(),
+            selected_layer: 0,
+            selected_key: 0,
         }
     }
 
@@ -172,9 +178,9 @@ impl Render for Dashboard {
                 ))
                 .child(self.overview()),
             Page::Lighting => self.lighting_page(cx),
-            Page::Keys => pages::keys::render(),
+            Page::Keys => pages::keys::render(self, cx),
             Page::Macros => pages::macros::render(),
-            Page::Performance => pages::performance::render(),
+            Page::Performance => pages::performance::render(self, cx),
             Page::Profiles => pages::profiles::render(),
         };
         div()
@@ -256,7 +262,7 @@ impl Render for Dashboard {
                                             .child("BOUNDED CONTROLS"),
                                     )
                                     .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
-                                        "Only verified steady-mode brightness writes are enabled.",
+                                        "Steady brightness is verified on this device; other controls use a K99 V2-derived protocol and need device-level confirmation.",
                                     )),
                             )
                             .child(

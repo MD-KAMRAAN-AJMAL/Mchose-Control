@@ -1,8 +1,143 @@
-pub(in crate::ui) fn render() -> gpui::Div {
-    super::locked_feature_page(
-        "KEY MAPPING",
-        "Every key, your way",
-        "Default, Fn, and Fn2 layouts read stably. Key remapping writes still need a verified backup and readback test.",
-        "⌘",
-    )
+use super::super::*;
+
+fn chip(
+    label: String,
+    id: (&'static str, usize),
+    selected: bool,
+    on_click: impl Fn(&mut Dashboard, &mut Context<Dashboard>) + 'static,
+    cx: &mut Context<Dashboard>,
+) -> impl IntoElement + 'static {
+    div()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .bg(gpui::rgb(if selected { 0x20372f } else { PANEL_2 }))
+        .text_xs()
+        .text_color(gpui::rgb(if selected { GREEN } else { TEXT }))
+        .cursor_pointer()
+        .id(id)
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(label)
+}
+
+pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gpui::Div {
+    let mut layers = Vec::new();
+    for (index, label) in [(0, "Default"), (1, "Fn"), (2, "Fn2")] {
+        layers.push(chip(
+            label.into(),
+            ("key-layer", usize::from(index)),
+            this.selected_layer == index,
+            move |this, cx| {
+                this.selected_layer = index;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+    let mut key_slots = Vec::new();
+    for index in 0..113 {
+        key_slots.push(chip(
+            format!("{index:03}"),
+            ("key-slot", index),
+            this.selected_key == index,
+            move |this, cx| {
+                this.selected_key = index;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+    let assignments: [(&'static str, [u8; 4]); 8] = [
+        ("Default", [0, 0, 0, 0]),
+        ("Esc", [0, 0, 0, 41]),
+        ("A", [0, 0, 0, 4]),
+        ("B", [0, 0, 0, 5]),
+        ("C", [0, 0, 0, 6]),
+        ("Enter", [0, 0, 0, 40]),
+        ("Space", [0, 0, 0, 44]),
+        ("Fn layer", [0x0d, 0, 0, 0]),
+    ];
+    let assignment_buttons: Vec<_> = assignments
+        .into_iter()
+        .map(|(label, code)| {
+            div()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(gpui::rgb(BORDER))
+                .bg(gpui::rgb(PANEL_2))
+                .text_xs()
+                .cursor_pointer()
+                .hover(|style| style.bg(gpui::rgb(0x222a35)))
+                .id(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let index = this.selected_key;
+                    let layer = this.selected_layer;
+                    Dashboard::run_control_action(
+                        this,
+                        cx,
+                        "Writing key layer…",
+                        "Key layer write verified by full-block readback.",
+                        move || {
+                            crate::services::KeyboardService::set_key_mapping(layer, index, code)
+                        },
+                    );
+                }))
+                .child(label)
+        })
+        .collect();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(Dashboard::section_label("KEY MAPPING"))
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(gpui::rgb(TEXT))
+                        .child("Edit a key layer"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(gpui::rgb(MUTED))
+                        .child("Select a layer and slot, then assign a supported key. Writes preserve and verify the full layer, but this keyboard’s model and key-map write compatibility are not confirmed."),
+                ),
+        )
+        .child(
+            Dashboard::surface()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(Dashboard::section_label("LAYER"))
+                .child(div().flex().flex_wrap().gap_2().children(layers)),
+        )
+        .child(
+            Dashboard::surface()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Selected slot {} · {} layer", this.selected_key, ["Default", "Fn", "Fn2"][this.selected_layer as usize])))
+                .child(div().flex().flex_wrap().gap_2().children(assignment_buttons)),
+        )
+        .child(
+            Dashboard::surface()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(Dashboard::section_label("KEY SLOTS · COMMUNITY K99 V2 ORDER"))
+                .child(div().flex().flex_wrap().gap_1().children(key_slots)),
+        )
+        .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(this.control_message.clone()))
 }

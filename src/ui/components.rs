@@ -2,6 +2,37 @@ use super::*;
 use crate::services::KeyboardSnapshot;
 
 impl Dashboard {
+    pub(super) fn run_control_action(
+        this: &mut Dashboard,
+        cx: &mut Context<Dashboard>,
+        pending: &'static str,
+        success: &'static str,
+        action: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
+        this.control_message = pending.into();
+        let task = cx.background_executor().spawn(async move {
+            action()?;
+            crate::services::KeyboardService::read_control_state()
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(snapshot) => {
+                        this.device_state = Some(snapshot);
+                        this.state_message =
+                            "Readback confirmed; displayed values refreshed.".into();
+                        this.control_message = success.into();
+                    }
+                    Err(error) => this.control_message = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn device_state_panel(
         snapshot: Option<&KeyboardSnapshot>,
         message: &str,
