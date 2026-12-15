@@ -97,6 +97,59 @@ fn scan_devices() -> Vec<DeviceSummary> {
         .collect()
 }
 
+fn probe_wired_device() -> Result<String, String> {
+    use std::{thread::sleep, time::Duration};
+    let api = HidApi::new().map_err(|e| e.to_string())?;
+    let info = api
+        .device_list()
+        .find(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00)
+        .ok_or("No 258A:010C vendor HID collection (FF00) found".to_string())?;
+    let label = format!(
+        "Target: {} / {} / {:04X}:{:04X}, usage {:04X}:{:04X}",
+        info.manufacturer_string().unwrap_or("unknown"),
+        info.product_string().unwrap_or("unknown"),
+        info.vendor_id(),
+        info.product_id(),
+        info.usage_page(),
+        info.usage()
+    );
+    let device = api
+        .open_path(info.path())
+        .map_err(|e| format!("{label}\nOpen failed: {e}"))?;
+    let mut output = vec![label];
+    for (name, query, length) in [
+        ("battery", [0x87, 0, 0, 1, 0, 2, 0], 2usize),
+        ("performance", [0x84, 0, 0, 1, 0, 0x80, 0], 128usize),
+    ] {
+        let mut request = vec![0u8; 520];
+        request[0] = 0x06;
+        request[1..8].copy_from_slice(&query);
+        if let Err(error) = device.send_feature_report(&request) {
+            output.push(format!("{name} query send failed: {error}"));
+            continue;
+        }
+        sleep(Duration::from_millis(160));
+        let mut response = vec![0u8; 520];
+        response[0] = 0x06;
+        match device.get_feature_report(&mut response) {
+            Ok(n) if n >= 8 + length && response[1..8] == query => {
+                output.push(format!(
+                    "{name} reply: {} bytes, data {:02x?}",
+                    length,
+                    &response[8..8 + length]
+                ));
+            }
+            Ok(n) => output.push(format!(
+                "{name}: no matching response ({} bytes, prefix {:02x?})",
+                n,
+                &response[..n.min(20)]
+            )),
+            Err(error) => output.push(format!("{name} read failed: {error}")),
+        }
+    }
+    Ok(output.join("\n"))
+}
+
 #[cfg(target_os = "macos")]
 fn hid_access_error() -> &'static str {
     "macOS denied vendor HID access · Input Monitoring permission required"
@@ -729,6 +782,12 @@ impl Render for Dashboard {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--probe-wired") {
+        let result = probe_wired_device().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-control-probe-result.txt", &result);
+        println!("{result}");
+        return;
+    }
     let devices = scan_devices();
     if std::env::args().any(|arg| arg == "--list-devices") {
         for d in &devices {
