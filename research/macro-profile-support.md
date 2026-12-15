@@ -45,11 +45,11 @@ byte-for-byte. This narrows the unresolved issue to G75 Pro-specific live
 key-map semantics or raw-slot ordering; the K99/UT98-derived label order is
 not a validated G75 Pro map.
 
-Five physical-to-usage observations are now available. The user identified
-Space, A, B, C, and E; the receiver input reports contained usages `0x2C`,
-`0x04`, `0x05`, `0x06`, and `0x08`, respectively. The default key table stores
-those usages at raw slots 35, 9, 34, 22, and 20, so the app labels those slots
-accordingly.
+Six physical-to-usage observations are now available. The user identified
+Space, A, B, C, D, and E; the receiver input reports contained usages `0x2C`,
+`0x04`, `0x05`, `0x06`, `0x07`, and `0x08`, respectively. The default key
+table stores those usages at raw slots 35, 9, 34, 22, 21, and 20, so the app
+labels those slots accordingly.
 This does not resolve whether writing a macro assignment to those slots takes
 effect on the G75 Pro.
 
