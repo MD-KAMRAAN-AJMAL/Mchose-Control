@@ -36,8 +36,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     }
     let mut key_slots = Vec::new();
     for index in 0..113 {
+        let label = if index == 35 {
+            "035 · Space (observed)".to_string()
+        } else {
+            format!("{index:03}")
+        };
         key_slots.push(chip(
-            format!("{index:03}"),
+            label,
             ("key-slot", index),
             this.selected_key == index,
             move |this, cx| {

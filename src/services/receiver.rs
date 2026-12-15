@@ -98,6 +98,67 @@ pub(crate) fn read_link_state() -> Result<String, String> {
     Ok(output.join("\n"))
 }
 
+/// Observe one HID keyboard usage from the receiver, without recording text.
+pub(crate) fn capture_receiver_key_usage() -> Result<String, String> {
+    use std::collections::BTreeSet;
+
+    let (_api, keyboards, collections) = crate::device::open_receiver_keyboard_inputs()?;
+    let mut report = [0u8; 64];
+    for keyboard in &keyboards {
+        while keyboard.read_timeout(&mut report, 5).unwrap_or(0) > 0 {}
+    }
+
+    let mut usages = BTreeSet::new();
+    let mut reports = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut first_key_at = None;
+    while Instant::now() < deadline {
+        let mut received_any = false;
+        for keyboard in &keyboards {
+            let received = keyboard
+                .read_timeout(&mut report, 30)
+                .map_err(|error| format!("Reading receiver keyboard input failed: {error}"))?;
+            if received < 8 {
+                continue;
+            }
+            received_any = true;
+            let current = report[2..8]
+                .iter()
+                .copied()
+                .filter(|usage| (0x04..=0xe7).contains(usage))
+                .collect::<Vec<_>>();
+            if !current.is_empty() {
+                first_key_at.get_or_insert_with(Instant::now);
+                usages.extend(current.iter().copied());
+                if reports.len() < 4 {
+                    reports.push(format!("{:02x?}", &report[..received]));
+                }
+            }
+        }
+        if first_key_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(350)) {
+            break;
+        }
+        if !received_any {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    if usages.is_empty() {
+        return Ok(format!(
+            "No standard key usage arrived during the 30-second capture. Collections: {collections}."
+        ));
+    }
+    Ok(format!(
+        "Captured HID keyboard usage(s): {}. Reports: {}. Only key usages were retained; no typed text was recorded. Collections: {collections}.",
+        usages
+            .iter()
+            .map(|usage| format!("0x{usage:02X}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        reports.join("; ")
+    ))
+}
+
 pub(crate) fn read_key_layers() -> Result<String, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
