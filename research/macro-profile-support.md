@@ -61,6 +61,12 @@ Punctuation and Delete were observed at slots 68 (`[`), 74 (`]`), 80 (`\\`),
 (Delete). Escape, Tab, Caps Lock, and Backspace were not captured in that run.
 Those four usages were captured separately and map to slots 0 (Escape), 2
 (Tab), 3 (Caps Lock), and 79 (Backspace).
+
+In Mac system mode, Fn+F1 through Fn+F12 reported standard HID usages `0x3A`
+through `0x45`; the default receiver table stores them at slots 6, 12, 18,
+24, 30, 36, 42, 48, 54, 60, 66, and 72. Direct F-row presses are multimedia
+functions in Mac mode, so those cannot be captured through the standard
+keyboard usage collection without holding Fn.
 This does not resolve whether writing a macro assignment to those slots takes
 effect on the G75 Pro.
 
