@@ -41,6 +41,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             20 => "020 · E (observed)".to_string(),
             21 => "021 · D (observed)".to_string(),
             22 => "022 · C (observed)".to_string(),
+            27 => "027 · F (observed)".to_string(),
             34 => "034 · B (observed)".to_string(),
             35 => "035 · Space (observed)".to_string(),
             _ => format!("{index:03}"),
