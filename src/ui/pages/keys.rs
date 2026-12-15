@@ -38,6 +38,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     for index in 0..113 {
         let label = match index {
             9 => "009 · A (observed)".to_string(),
+            34 => "034 · B (observed)".to_string(),
             35 => "035 · Space (observed)".to_string(),
             _ => format!("{index:03}"),
         };
