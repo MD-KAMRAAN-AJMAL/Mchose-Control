@@ -1,7 +1,9 @@
 use hidapi::HidDevice;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const REPORT_ID: u8 = 0x4d;
 const MAX_PACKET_LENGTH: usize = 31;
+static NEXT_SEQUENCE: AtomicU8 = AtomicU8::new(0);
 
 /// Read one M HUB Qhw channel command. This command channel is distinct from
 /// the verified K99-style 0x06 feature report protocol.
@@ -17,13 +19,14 @@ pub(crate) fn read_command(
         ));
     }
     let mut report = vec![0u8; MAX_PACKET_LENGTH + 1];
+    let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     report[0] = REPORT_ID;
     report[1] = 1; // version
     report[2] = 3; // request flags
     report[3] = data.len() as u8;
     report[4..6].copy_from_slice(&command.to_le_bytes());
     report[6] = 0; // business code
-    report[7] = 0; // sequence
+    report[7] = sequence;
     report[8..8 + data.len()].copy_from_slice(data);
     report[8 + data.len()] = report[2..8 + data.len()]
         .iter()
@@ -46,7 +49,7 @@ pub(crate) fn read_command(
     let length = usize::from(response[3]);
     if response[1] != 1
         || u16::from_le_bytes([response[4], response[5]]) != command
-        || response[7] != 0
+        || response[7] != sequence
         || length + 9 > received
     {
         return Err(format!(

@@ -6,8 +6,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     for (index, profile) in this.library.profiles.iter().enumerate() {
         let name = profile.name.clone();
         let details = format!(
-            "Mode {} · {} · {} · {} raw bytes",
+            "Mode {} · {}% brightness · {} · {} · {} raw bytes",
             profile.effect_mode,
+            profile.brightness,
             profile.polling_rate,
             profile.latency,
             profile.raw_performance.len()
@@ -15,6 +16,27 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 + profile.raw_layers.iter().map(Vec::len).sum::<usize>()
                 + profile.raw_rgb.len()
         );
+        let duplicate = cx.listener(move |this, _, _, cx| {
+            let Some(source) = this.library.profiles.get(index).cloned() else {
+                return;
+            };
+            let base_name = format!("{} (copy)", source.name);
+            let mut name = base_name.clone();
+            let mut suffix = 2;
+            while this
+                .library
+                .profiles
+                .iter()
+                .any(|profile| profile.name == name)
+            {
+                name = format!("{base_name} {suffix}");
+                suffix += 1;
+            }
+            let mut copy = source;
+            copy.name = name;
+            this.library.profiles.push(copy);
+            this.save_local_library(cx);
+        });
         let remove = cx.listener(move |this, _, _, cx| {
             if index < this.library.profiles.len() {
                 this.library.profiles.remove(index);
@@ -43,16 +65,35 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 )
                 .child(
                     div()
-                        .id(("profile-delete", index))
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .bg(gpui::rgb(0x382329))
-                        .text_xs()
-                        .text_color(gpui::rgb(0xffa2a2))
-                        .cursor_pointer()
-                        .on_click(remove)
-                        .child("Delete"),
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id(("profile-duplicate", index))
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(gpui::rgb(BORDER))
+                                .text_xs()
+                                .text_color(gpui::rgb(TEXT))
+                                .cursor_pointer()
+                                .on_click(duplicate)
+                                .child("Duplicate"),
+                        )
+                        .child(
+                            div()
+                                .id(("profile-delete", index))
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(gpui::rgb(0x382329))
+                                .text_xs()
+                                .text_color(gpui::rgb(0xffa2a2))
+                                .cursor_pointer()
+                                .on_click(remove)
+                                .child("Delete"),
+                        ),
                 ),
         );
     }
@@ -86,7 +127,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(div().flex().flex_col().gap_2()
             .child(Dashboard::section_label("PROFILES · LOCAL SNAPSHOTS"))
             .child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(gpui::rgb(TEXT)).child("Keep copies of keyboard settings"))
-            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Save the current raw wired read blocks and parsed values as a local profile. The app cannot yet write or switch onboard profiles because the G75 Pro storage protocol is unverified.")))
+            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Save, duplicate, and remove local snapshots of the settings read from the keyboard. These are stored on this computer. The app cannot yet upload a snapshot or switch onboard profiles because the G75 Pro storage protocol is unverified.")))
         .child(Dashboard::surface().p_5().flex().items_center().justify_between()
             .child(div().flex().flex_col().gap_2()
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!("{} local profiles", this.library.profiles.len())))

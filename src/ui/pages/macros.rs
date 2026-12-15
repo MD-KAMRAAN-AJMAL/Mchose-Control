@@ -119,21 +119,99 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
 
     let mut steps = Vec::new();
     if this.selected_macro < this.library.macros.len() {
-        for (label, step) in [
-            ("A", MacroStep::Key("A".into())),
-            ("B", MacroStep::Key("B".into())),
-            ("Enter", MacroStep::Key("Enter".into())),
-            ("Space", MacroStep::Key("Space".into())),
-            ("Wait 50 ms", MacroStep::Delay(50)),
-            ("Wait 100 ms", MacroStep::Delay(100)),
-        ] {
+        let key_choices = [
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X",
+            "Y",
+            "Z",
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "Escape",
+            "Tab",
+            "Caps Lock",
+            "Shift",
+            "Control",
+            "Alt",
+            "Enter",
+            "Space",
+            "Backspace",
+            "Delete",
+            "Arrow Up",
+            "Arrow Down",
+            "Arrow Left",
+            "Arrow Right",
+            "F1",
+            "F2",
+            "F3",
+            "F4",
+            "F5",
+            "F6",
+            "F7",
+            "F8",
+            "F9",
+            "F10",
+            "F11",
+            "F12",
+        ];
+        for (choice_index, label) in key_choices.into_iter().enumerate() {
             let index = this.selected_macro;
             steps.push(macro_button(
                 label,
-                ("macro-step", steps.len()),
+                ("macro-key-choice", choice_index),
                 move |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
                     if let Some(item) = this.library.macros.get_mut(index) {
-                        item.steps.push(step.clone());
+                        item.steps.push(MacroStep::Key(label.into()));
+                        this.save_local_library(cx);
+                    }
+                },
+                cx,
+            ));
+        }
+        for (choice_index, delay) in [25u16, 50, 100, 250, 500, 1000].into_iter().enumerate() {
+            let index = this.selected_macro;
+            steps.push(macro_button(
+                match delay {
+                    25 => "Wait 25 ms",
+                    50 => "Wait 50 ms",
+                    100 => "Wait 100 ms",
+                    250 => "Wait 250 ms",
+                    500 => "Wait 500 ms",
+                    _ => "Wait 1 s",
+                },
+                ("macro-delay-choice", choice_index),
+                move |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
+                    if let Some(item) = this.library.macros.get_mut(index) {
+                        item.steps.push(MacroStep::Delay(delay));
                         this.save_local_library(cx);
                     }
                 },
@@ -142,16 +220,91 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         }
         let index = this.selected_macro;
         steps.push(macro_button(
-            "Undo last step",
-            ("macro-undo", index),
+            "Clear sequence",
+            ("macro-clear", index),
             move |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
                 if let Some(item) = this.library.macros.get_mut(index) {
-                    item.steps.pop();
+                    item.steps.clear();
                     this.save_local_library(cx);
                 }
             },
             cx,
         ));
+    }
+
+    let mut step_rows = Vec::new();
+    if let Some(item) = this.library.macros.get(this.selected_macro) {
+        for (step_index, step) in item.steps.iter().enumerate() {
+            let text = match step {
+                MacroStep::Key(key) => format!("{step_index:02}  Press {key}"),
+                MacroStep::Delay(ms) => format!("{step_index:02}  Wait {ms} ms"),
+            };
+            let remove = cx.listener(move |this, _, _, cx| {
+                if let Some(item) = this.library.macros.get_mut(this.selected_macro) {
+                    if step_index < item.steps.len() {
+                        item.steps.remove(step_index);
+                        this.save_local_library(cx);
+                    }
+                }
+            });
+            let move_up = cx.listener(move |this, _, _, cx| {
+                if let Some(item) = this.library.macros.get_mut(this.selected_macro) {
+                    if step_index > 0 && step_index < item.steps.len() {
+                        item.steps.swap(step_index, step_index - 1);
+                        this.save_local_library(cx);
+                    }
+                }
+            });
+            let move_down = cx.listener(move |this, _, _, cx| {
+                if let Some(item) = this.library.macros.get_mut(this.selected_macro) {
+                    if step_index + 1 < item.steps.len() {
+                        item.steps.swap(step_index, step_index + 1);
+                        this.save_local_library(cx);
+                    }
+                }
+            });
+            step_rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(gpui::rgb(PANEL_2))
+                    .child(div().text_sm().text_color(gpui::rgb(TEXT)).child(text))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id(("macro-step-up", step_index))
+                                    .px_2()
+                                    .cursor_pointer()
+                                    .on_click(move_up)
+                                    .child("↑"),
+                            )
+                            .child(
+                                div()
+                                    .id(("macro-step-down", step_index))
+                                    .px_2()
+                                    .cursor_pointer()
+                                    .on_click(move_down)
+                                    .child("↓"),
+                            )
+                            .child(
+                                div()
+                                    .id(("macro-step-delete", step_index))
+                                    .px_2()
+                                    .text_color(gpui::rgb(0xffa2a2))
+                                    .cursor_pointer()
+                                    .on_click(remove)
+                                    .child("Remove"),
+                            ),
+                    ),
+            );
+        }
     }
 
     div()
@@ -166,6 +319,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(format!("{} local macros", this.library.macros.len())))
             .child(div().id("macro-add").px_4().py_3().rounded_md().bg(gpui::rgb(0x20372f)).text_sm().text_color(gpui::rgb(GREEN)).cursor_pointer().on_click(add_macro).child("＋ New macro")))
         .children(macros)
+        .when(this.selected_macro < this.library.macros.len(), |page| page.child(Dashboard::surface().p_5().flex().flex_col().gap_3()
+            .child(Dashboard::section_label("SEQUENCE"))
+            .children(step_rows)))
         .when(!this.library.macros.is_empty(), |page| page.child(Dashboard::surface().p_5().flex().flex_col().gap_3()
             .child(Dashboard::section_label("ADD STEPS"))
             .child(div().flex().flex_wrap().gap_2().children(steps))))
