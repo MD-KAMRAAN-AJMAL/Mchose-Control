@@ -76,6 +76,10 @@ Modifier reports mapped Left Ctrl (`0xE0`), Left Shift (`0xE1`), Left Alt
 raw slots 5, 4, 17, 11, 82, and 59, respectively. On this G75 Pro in Mac mode,
 the user identified the corresponding physical positions as Left Ctrl, Left
 Shift, Left Option, Left Win/Command, Right Shift, and Right Ctrl.
+
+Fn+U, Fn+I, and Fn+0 emitted Print Screen (`0x46`), Scroll Lock (`0x47`), and
+Pause (`0x48`). These appear to be firmware Fn shortcuts: those usages have no
+matching standalone entry in the default raw key table.
 This does not resolve whether writing a macro assignment to those slots takes
 effect on the G75 Pro.
 

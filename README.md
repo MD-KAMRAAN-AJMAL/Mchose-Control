@@ -41,6 +41,7 @@ On macOS, GPUI needs Xcode's Metal tools. On Windows, install the MSVC build too
 - In Mac mode, Fn+F1–F12 produced the standard HID usages; their slots are 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, and 72. Direct F-row presses emit multimedia functions in this mode.
 - Navigation keys map to Insert 78, Home 91, Page Up 92, Page Down 93, End 94, Left Arrow 83, Down Arrow 89, Up Arrow 88, and Right Arrow 95.
 - Modifier observations map Left Shift, Left Ctrl, Left Win/Command, Left Alt/Option, Right Ctrl, and Right Shift to slots 4, 5, 11, 17, 59, and 82.
+- In Mac mode, Fn+U, Fn+I, and Fn+0 emitted Print Screen (`0x46`), Scroll Lock (`0x47`), and Pause (`0x48`). These are built-in Fn shortcuts and have no matching standalone usage in the default key table.
 - Profiles can save a local snapshot of the settings and raw blocks read from the keyboard. Applying or switching onboard profiles is not implemented yet.
 - Firmware updates and device-wide lighting sync remain unavailable until the official G75 Pro command map and transport are confirmed. Generic commands recovered from M HUB are not sufficient evidence that this keyboard supports the same feature set over wired USB.
 - Supported MCHOSE model registry: not yet implemented. See [`research/assessment.md`](research/assessment.md) and [`research/web-model-inventory.json`](research/web-model-inventory.json).
