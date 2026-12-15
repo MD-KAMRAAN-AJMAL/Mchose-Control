@@ -171,12 +171,13 @@ pub(crate) fn capture_receiver_key_batch() -> Result<String, String> {
 
     let mut pressed = Vec::new();
     let mut previous = BTreeSet::new();
+    let mut interface_states = vec![BTreeSet::new(); keyboards.len()];
     let mut reports = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut last_press = None;
     while Instant::now() < deadline && pressed.len() < 32 {
         let mut received_any = false;
-        for keyboard in &keyboards {
+        for (interface_index, keyboard) in keyboards.iter().enumerate() {
             let received = keyboard
                 .read_timeout(&mut report, 30)
                 .map_err(|error| format!("Reading receiver keyboard input failed: {error}"))?;
@@ -189,16 +190,24 @@ pub(crate) fn capture_receiver_key_batch() -> Result<String, String> {
                 .copied()
                 .filter(|usage| (0x04..=0xe7).contains(usage))
                 .collect::<BTreeSet<_>>();
-            for usage in current.difference(&previous) {
-                pressed.push(*usage);
-                last_press = Some(Instant::now());
-                if reports.len() < 8 {
-                    reports.push(format!("0x{usage:02X}: {:02x?}", &report[..received]));
-                }
+            interface_states[interface_index] = current;
+            if reports.len() < 8 {
+                reports.push(format!(
+                    "interface {interface_index}: {:02x?}",
+                    &report[..received]
+                ));
             }
-            previous = current;
         }
-        if last_press.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) {
+        let current = interface_states
+            .iter()
+            .flat_map(|state| state.iter().copied())
+            .collect::<BTreeSet<_>>();
+        for usage in current.difference(&previous) {
+            pressed.push(*usage);
+            last_press = Some(Instant::now());
+        }
+        previous = current;
+        if last_press.is_some_and(|at| at.elapsed() >= Duration::from_secs(10)) {
             break;
         }
         if !received_any {
