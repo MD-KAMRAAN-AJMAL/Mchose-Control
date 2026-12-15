@@ -27,16 +27,29 @@ returns a 512-byte macro table and three 113-slot key-layer tables. The app's
 current macro-table decoder/encoder was inferred from public MCHOSE-compatible
 protocols, then exercised against this receiver.
 
-The app uploads named key/delay macros and writes selected layer/raw-slot
-assignments. Reversible checks verified macro-table and key-layer readback,
-then restored the original tables byte-for-byte. These checks verify storage
-and reported assignment bytes only. A temporary write changed raw slot 9 from
-HID A to HID B; the receiver read back the new record, but the user still saw A
-when pressing the physical A key. This means the K99-derived physical slot
-ordering or the live key-map write behavior does not match this G75 Pro path.
-A separate macro playback check therefore cannot establish working execution:
-the trigger key has not been mapped to a verified physical slot. Keep macro
-execution and physical assignment explicitly unverified.
+The receiver key assignment format implemented by the MCHOSE-HUB Linux
+project is `[0x03, mode, 0x01, macro_index]`; its mode values are `1` (once),
+`2` (repeat until another key), and `4` (repeat while held). The official
+web bundle's `0x21` macro key type belongs to its separate wired key format
+and must not be applied to receiver records. The app centralizes receiver
+assignment encoding in `protocol/receiver.rs` and uses the observed physical
+raw slot for the trigger key. The community implementation targets K99 V2,
+so execution on this G75 Pro still needs confirmation.
+
+Previous reversible checks verified macro-table and key-layer readback, then
+restored original tables byte-for-byte. A temporary write changed raw slot 9
+from HID A to HID B; the receiver read back the new record, but the user still
+saw A when pressing the physical A key. The key map below now identifies the
+actual raw slot for each observed physical key. The receiver returned `0x02`
+at byte 20, just beyond the declared macro body. Verification now compares the
+declared directory/body prefix while the complete original table remains
+backed up and restored. In the latest reversible test, assigning macro index
+0 read back as `[03, 01, 01, 04]`; the last byte matches the first macro body's
+table offset. The temporary macro and key layer passed readback, but input
+capture after the physical A trigger saw HID usage `0x04` and no B usage
+`0x05`. Both original tables were restored and verified. Storage and
+assignment readback work; physical playback remains unconfirmed, and the G75
+Pro may use a receiver-specific trigger semantic or macro body format.
 
 A follow-up A→B remap used the trailing-zero `YY` framing described by the
 OpenMHub wireless key writer. The raw assignment still read back, the user

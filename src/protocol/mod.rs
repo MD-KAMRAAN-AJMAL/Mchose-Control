@@ -14,8 +14,10 @@ pub(crate) use mhub::read_command as read_mhub_command;
 pub(crate) use receiver::{
     MACRO_READ_COMMAND as RECEIVER_MACRO_READ_COMMAND, MACRO_TABLE_LEN as RECEIVER_MACRO_TABLE_LEN,
     key_layer_read_request as receiver_key_layer_read_request,
-    parse_packet as parse_receiver_packet, parse_packet_any as parse_receiver_packet_any,
-    read_request as receiver_read_request, write_packets as receiver_write_packets,
+    macro_key_readback_record as receiver_macro_key_readback_record,
+    macro_key_record as receiver_macro_key_record, parse_packet as parse_receiver_packet,
+    parse_packet_any as parse_receiver_packet_any, read_request as receiver_read_request,
+    write_packets as receiver_write_packets,
 };
 
 pub(crate) const PERFORMANCE_READ: [u8; 7] = [0x84, 0, 0, 1, 0, 0x80, 0];

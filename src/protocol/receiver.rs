@@ -10,6 +10,38 @@ pub(crate) const MACRO_READ_COMMAND: u8 = 0x43;
 const CHUNK_LEN: usize = 14;
 pub(crate) const MACRO_TABLE_LEN: usize = 512;
 
+/// Encode a receiver key-layer record for a stored macro reference.
+/// The Compx receiver format uses command type 0x03, its UI execution mode
+/// byte (1, 2, or 4), a fixed marker 0x01, and the macro index.
+pub(crate) fn macro_key_record(macro_index: u8, ui_mode: u8) -> Result<[u8; 4], String> {
+    if !matches!(ui_mode, 1 | 2 | 4) {
+        return Err("Unsupported macro playback mode.".into());
+    }
+    Ok([0x03, ui_mode, 0x01, macro_index])
+}
+
+/// Readback records retain the macro body's table address instead of its
+/// zero-based directory index.
+pub(crate) fn macro_key_readback_record(
+    table: &[u8],
+    macro_index: usize,
+    ui_mode: u8,
+) -> Result<[u8; 4], String> {
+    if !matches!(ui_mode, 1 | 2 | 4) {
+        return Err("Unsupported macro playback mode.".into());
+    }
+    let offset = macro_index
+        .checked_mul(4)
+        .ok_or_else(|| "Macro directory offset overflowed.".to_string())?;
+    let bytes = table
+        .get(offset..offset + 2)
+        .ok_or_else(|| "Macro index is outside the encoded directory.".to_string())?;
+    let address = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let address = u8::try_from(address)
+        .map_err(|_| "Macro body address exceeds the receiver key record limit.".to_string())?;
+    Ok([0x03, ui_mode, 0x01, address])
+}
+
 pub(crate) fn read_request(command: u8) -> [u8; REPORT_LEN + 1] {
     let mut packet = [0u8; REPORT_LEN + 1];
     packet[0] = REPORT_ID;

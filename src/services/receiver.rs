@@ -319,7 +319,15 @@ pub(crate) fn write_macros_and_assign(
     let updated_macros = crate::protocol::encode_macro_table(&macros)?;
     let mut updated_keys = original_keys[..KEY_DATA_LEN].to_vec();
     let offset = key_slot * 4;
-    updated_keys[offset..offset + 4].copy_from_slice(&[0x03, mode, 0x01, macro_index as u8]);
+    let macro_index = u8::try_from(macro_index)
+        .map_err(|_| "Receiver macro index exceeds the one-byte key record limit.")?;
+    let assignment = crate::protocol::receiver_macro_key_record(macro_index, mode)?;
+    let expected_assignment = crate::protocol::receiver_macro_key_readback_record(
+        &updated_macros,
+        usize::from(macro_index),
+        mode,
+    )?;
+    updated_keys[offset..offset + 4].copy_from_slice(&assignment);
     let key_write = key_write_payload(&updated_keys);
 
     let mut macro_touched = false;
@@ -328,11 +336,7 @@ pub(crate) fn write_macros_and_assign(
         macro_touched = true;
         write_macro_table(&device, &updated_macros)?;
         let macro_readback = read_complete_macro_table(&device)?;
-        if macro_readback[..updated_macros.len()] != updated_macros
-            || macro_readback[updated_macros.len()..]
-                .iter()
-                .any(|byte| *byte != 0)
-        {
+        if macro_readback[..updated_macros.len()] != updated_macros {
             let first_difference = macro_readback
                 .iter()
                 .zip(updated_macros.iter().chain(std::iter::repeat(&0)))
@@ -354,8 +358,21 @@ pub(crate) fn write_macros_and_assign(
         keys_touched = true;
         write_key_layer(&device, layer, &key_write)?;
         let key_readback = read_key_layer_table(&device, layer)?;
-        if key_readback[..KEY_DATA_LEN] != updated_keys {
-            return Err("Macro key assignment did not match the key-layer readback.".into());
+        let mut expected_key_readback = updated_keys.clone();
+        expected_key_readback[offset..offset + 4].copy_from_slice(&expected_assignment);
+        if key_readback[..KEY_DATA_LEN] != expected_key_readback {
+            let differing_record = key_readback[..KEY_DATA_LEN]
+                .chunks_exact(4)
+                .zip(expected_key_readback.chunks_exact(4))
+                .enumerate()
+                .find(|(_, (actual, expected))| actual != expected);
+            return Err(differing_record
+                .map(|(slot, (actual, expected))| {
+                    format!(
+                        "Macro key assignment readback differed at slot {slot}: expected {expected:02x?}, received {actual:02x?}."
+                    )
+                })
+                .unwrap_or_else(|| "Macro key assignment did not match the key-layer readback.".into()));
         }
         Ok(())
     })();
@@ -526,11 +543,8 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
     let input_result = capture_macro_key_output();
     let restore_result = restore_receiver_macro_and_key_tables(&macro_backup, &key_backup, 0);
     match (input_result, restore_result) {
-        (Ok((saw_a, saw_b, count)), Ok(())) if saw_a && saw_b => Ok(format!(
-            "{label}\nMacro and raw-slot assignment read back; input monitoring saw HID usages A and B across {count} reports, but this cannot attribute B to macro playback. Original macro and key tables were restored and verified."
-        )),
-        (Ok((saw_a, saw_b, count)), Ok(())) => Ok(format!(
-            "{label}\nMacro and raw-slot assignment read back; input monitoring did not observe both A and B usages (A: {saw_a}, B: {saw_b}, {count} reports). Playback was not confirmed. Original macro and key tables were restored and verified."
+        (Ok(usages), Ok(())) => Ok(format!(
+            "{label}\nMacro table and macro key record read back. After the single-key prompt, captured HID key-down usages: {usages:02x?}. Compare this sequence with the physical key press to confirm playback; raw readback alone does not prove firmware execution. Original macro and key tables were restored and verified."
         )),
         (Err(test_error), Ok(())) => Ok(format!(
             "{label}\nPlayback capture failed ({test_error}); original macro and key tables were restored and verified."
@@ -640,7 +654,7 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
     }
 }
 
-fn capture_macro_key_output() -> Result<(bool, bool, usize), String> {
+fn capture_macro_key_output() -> Result<Vec<u8>, String> {
     use std::time::Instant;
     let (_api, keyboards, collections) = crate::device::open_receiver_keyboard_inputs()?;
     let mut report = [0u8; 64];
@@ -653,10 +667,12 @@ fn capture_macro_key_output() -> Result<(bool, bool, usize), String> {
     )
     .map_err(|error| format!("Could not create playback-ready marker: {error}"))?;
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut saw_a = false;
-    let mut saw_b = false;
-    let mut count = 0usize;
-    while Instant::now() < deadline && !(saw_a && saw_b) {
+    let mut first_key_at = None;
+    let mut usages = Vec::new();
+    while Instant::now() < deadline {
+        if first_key_at.is_some_and(|at: Instant| at.elapsed() >= Duration::from_millis(900)) {
+            break;
+        }
         for keyboard in &keyboards {
             let received = keyboard
                 .read_timeout(&mut report, 50)
@@ -664,16 +680,21 @@ fn capture_macro_key_output() -> Result<(bool, bool, usize), String> {
             if received == 0 {
                 continue;
             }
-            count += 1;
-            let key_usages = report[received.saturating_sub(6)..received].iter();
-            for usage in key_usages {
-                saw_a |= *usage == 4;
-                saw_b |= *usage == 5;
+            let report_start = received.saturating_sub(6);
+            for usage in report[report_start..received]
+                .iter()
+                .copied()
+                .filter(|usage| *usage != 0)
+            {
+                first_key_at.get_or_insert_with(Instant::now);
+                if usages.last() != Some(&usage) {
+                    usages.push(usage);
+                }
             }
         }
     }
     let _ = std::fs::remove_file("/tmp/mchose-receiver-macro-playback-ready.txt");
-    Ok((saw_a, saw_b, count))
+    Ok(usages)
 }
 
 fn restore_receiver_macro_and_key_tables(
