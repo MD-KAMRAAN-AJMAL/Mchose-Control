@@ -37,6 +37,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let mut key_slots = Vec::new();
     for index in 0..113 {
         let label = match index {
+            1 => "001 · ` (observed)".to_string(),
             7 => "007 · 1 (observed)".to_string(),
             10 => "010 · Z (observed)".to_string(),
             13 => "013 · 2 (observed)".to_string(),
@@ -58,10 +59,19 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             40 => "040 · N (observed)".to_string(),
             46 => "046 · M (observed)".to_string(),
             49 => "049 · 8 (observed)".to_string(),
+            52 => "052 · , (observed)".to_string(),
             55 => "055 · 9 (observed)".to_string(),
+            58 => "058 · . (observed)".to_string(),
+            63 => "063 · ; (observed)".to_string(),
+            64 => "064 · / (observed)".to_string(),
             61 => "061 · 0 (observed)".to_string(),
+            68 => "068 · [ (observed)".to_string(),
+            69 => "069 · ' (observed)".to_string(),
             67 => "067 · - (observed)".to_string(),
+            74 => "074 · ] (observed)".to_string(),
+            80 => "080 · \\ (observed)".to_string(),
             73 => "073 · = (observed)".to_string(),
+            90 => "090 · Delete (observed)".to_string(),
             45 => "045 · J (observed)".to_string(),
             51 => "051 · K (observed)".to_string(),
             57 => "057 · L (observed)".to_string(),

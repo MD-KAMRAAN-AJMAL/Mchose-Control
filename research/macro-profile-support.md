@@ -55,6 +55,10 @@ G75 Pro.
 The number row was also observed in sequence: `1` through `0` map to raw slots
 7, 13, 19, 25, 31, 37, 43, 49, 55, and 61; `-` and `=` map to slots 67 and
 73.
+
+Punctuation and Delete were observed at slots 68 (`[`), 74 (`]`), 80 (`\\`),
+63 (`;`), 69 (`'`), 1 (grave accent), 52 (`,`), 58 (`.`), 64 (`/`), and 90
+(Delete). Escape, Tab, Caps Lock, and Backspace were not captured in that run.
 This does not resolve whether writing a macro assignment to those slots takes
 effect on the G75 Pro.
 
