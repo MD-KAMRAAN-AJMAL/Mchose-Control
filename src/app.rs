@@ -31,6 +31,12 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--probe-receiver-keymap") {
+        let result = crate::services::read_receiver_key_layers().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-receiver-keymap-read.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--test-receiver-macro-roundtrip") {
         let result = crate::services::test_receiver_macro_roundtrip()
             .unwrap_or_else(|error| format!("Macro test failed safely: {error}"));

@@ -19,7 +19,17 @@ pub(crate) fn read_request(command: u8) -> [u8; REPORT_LEN + 1] {
     packet
 }
 
-pub(crate) fn write_packets(command: u8, payload: &[u8]) -> Vec<[u8; REPORT_LEN + 1]> {
+pub(crate) fn key_layer_read_request(layer: u8) -> Result<[u8; REPORT_LEN + 1], String> {
+    if layer > 2 {
+        return Err("Receiver key layer must be 0, 1, or 2.".into());
+    }
+    let mut packet = read_request(0x41);
+    packet[4] = layer << 4;
+    packet[REPORT_LEN] = checksum(&packet[..REPORT_LEN]);
+    Ok(packet)
+}
+
+pub(crate) fn write_packets(command: u8, layer: u8, payload: &[u8]) -> Vec<[u8; REPORT_LEN + 1]> {
     payload
         .chunks(CHUNK_LEN)
         .enumerate()
@@ -29,7 +39,13 @@ pub(crate) fn write_packets(command: u8, payload: &[u8]) -> Vec<[u8; REPORT_LEN 
             packet[1] = command;
             packet[2] = payload.len().div_ceil(CHUNK_LEN) as u8;
             packet[3] = sequence as u8;
-            packet[4] = chunk.len() as u8;
+            let mut length = chunk.len() as u8;
+            if command == 0x01 {
+                length |= (layer & 0x0f) << 4;
+            } else if command == 0x03 {
+                length |= (((sequence * CHUNK_LEN) / 512) as u8) << 4;
+            }
+            packet[4] = length;
             packet[5..5 + chunk.len()].copy_from_slice(chunk);
             packet[REPORT_LEN] = checksum(&packet[..REPORT_LEN]);
             packet
@@ -59,18 +75,23 @@ pub(crate) fn provisional_macro_table(name: &str) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn parse_packet(raw: &[u8], expected_command: u8) -> Result<ReceiverPacket, String> {
+    let packet = parse_packet_any(raw)?;
+    if packet.command != expected_command {
+        return Err(format!(
+            "Receiver reply command mismatch: expected 0x{expected_command:02X}, got 0x{:02X}.",
+            packet.command
+        ));
+    }
+    Ok(packet)
+}
+
+pub(crate) fn parse_packet_any(raw: &[u8]) -> Result<ReceiverPacket, String> {
     let has_report_id = raw.first() == Some(&REPORT_ID) && raw.len() > REPORT_LEN;
     let data = if has_report_id { &raw[1..] } else { raw };
     if data.len() < REPORT_LEN {
         return Err(format!(
             "Receiver reply is short: got {} bytes after report ID; expected {REPORT_LEN}.",
             data.len()
-        ));
-    }
-    if data[0] != expected_command {
-        return Err(format!(
-            "Receiver reply command mismatch: expected 0x{expected_command:02X}, got 0x{:02X}.",
-            data[0]
         ));
     }
     let count = usize::from(data[1]);
@@ -100,6 +121,7 @@ pub(crate) fn parse_packet(raw: &[u8], expected_command: u8) -> Result<ReceiverP
         ));
     }
     Ok(ReceiverPacket {
+        command: data[0],
         count,
         sequence,
         payload: data[4..4 + length].to_vec(),
@@ -109,6 +131,7 @@ pub(crate) fn parse_packet(raw: &[u8], expected_command: u8) -> Result<ReceiverP
 
 #[derive(Debug)]
 pub(crate) struct ReceiverPacket {
+    pub(crate) command: u8,
     pub(crate) count: usize,
     pub(crate) sequence: usize,
     pub(crate) payload: Vec<u8>,

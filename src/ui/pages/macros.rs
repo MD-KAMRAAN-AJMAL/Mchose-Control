@@ -307,6 +307,58 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         }
     }
 
+    let mut modes = Vec::new();
+    for (index, mode) in [1, 2, 4].into_iter().enumerate() {
+        let selected = this.macro_mode == mode;
+        let label = match (mode, selected) {
+            (1, true) => "✓ Run once",
+            (1, false) => "Run once",
+            (2, true) => "✓ Repeat until another key",
+            (2, false) => "Repeat until another key",
+            (4, true) => "✓ Repeat while held",
+            _ => "Repeat while held",
+        };
+        modes.push(macro_button(
+            label,
+            ("macro-mode", index),
+            move |this, cx| {
+                this.macro_mode = mode;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+
+    let selected_name = this
+        .library
+        .macros
+        .get(this.selected_macro)
+        .map(|item| item.name.clone());
+    let macro_drafts = this.library.macros.clone();
+    let target_layer = this.selected_layer;
+    let target_slot = this.selected_key;
+    let execution_mode = this.macro_mode;
+    let upload_assign = cx.listener(move |this, _, _, cx| {
+        let Some(name) = selected_name.clone() else {
+            this.control_message = "Create or select a local macro first.".into();
+            cx.notify();
+            return;
+        };
+        let drafts = macro_drafts.clone();
+        let layer = target_layer;
+        let slot = target_slot;
+        let mode = execution_mode;
+        Dashboard::run_control_action(
+            this,
+            cx,
+            "Writing macro and key assignment to the 2.4 GHz receiver…",
+            "Macro storage and key assignment both passed receiver readback.",
+            move || {
+                crate::services::write_receiver_macros_and_assign(&drafts, &name, layer, slot, mode)
+            },
+        );
+    });
+
     div()
         .flex()
         .flex_col()
@@ -314,16 +366,24 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(div().flex().flex_col().gap_2()
             .child(Dashboard::section_label("MACROS · LOCAL LIBRARY"))
             .child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(gpui::rgb(TEXT)).child("Build reusable key sequences"))
-            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Create and save macro drafts on this computer. The official wired macro storage commands have not been validated for this keyboard, so these drafts are not sent to the device.")))
+            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Create a macro, then upload the local library and assign the selected macro to a raw key slot on the receiver. Macro storage and key assignment are verified by readback.")))
         .child(div().flex().items_center().justify_between()
             .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(format!("{} local macros", this.library.macros.len())))
             .child(div().id("macro-add").px_4().py_3().rounded_md().bg(gpui::rgb(0x20372f)).text_sm().text_color(gpui::rgb(GREEN)).cursor_pointer().on_click(add_macro).child("＋ New macro")))
         .children(macros)
+        .child(Dashboard::surface().p_5().flex().flex_col().gap_3()
+            .child(Dashboard::section_label("ASSIGNMENT TARGET"))
+            .child(div().text_sm().text_color(gpui::rgb(TEXT)).child(format!("Layer {} · raw key slot {}", this.selected_layer, this.selected_key)))
+            .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Choose the physical slot on the Key Mapping page. The receiver stores 113 slots; G75 Pro physical slot labels are not yet independently mapped."))
+            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(MUTED)).child("PLAYBACK"))
+            .child(div().flex().flex_wrap().gap_2().children(modes))
+            .child(div().id("macro-upload-assign").px_4().py_3().rounded_md().bg(gpui::rgb(0x20372f)).text_sm().text_color(gpui::rgb(GREEN)).cursor_pointer().on_click(upload_assign).child("Save macros to keyboard and assign selected")))
         .when(this.selected_macro < this.library.macros.len(), |page| page.child(Dashboard::surface().p_5().flex().flex_col().gap_3()
             .child(Dashboard::section_label("SEQUENCE"))
             .children(step_rows)))
         .when(!this.library.macros.is_empty(), |page| page.child(Dashboard::surface().p_5().flex().flex_col().gap_3()
             .child(Dashboard::section_label("ADD STEPS"))
             .child(div().flex().flex_wrap().gap_2().children(steps))))
-        .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(this.library_message.clone()))
+        .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(this.control_message.clone()))
+        .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(this.library_message.clone()))
 }

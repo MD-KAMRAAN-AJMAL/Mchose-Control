@@ -57,6 +57,7 @@ struct Dashboard {
     library: crate::services::local_library::LocalLibrary,
     library_message: String,
     selected_macro: usize,
+    macro_mode: u8,
 }
 
 impl Dashboard {
@@ -87,6 +88,7 @@ impl Dashboard {
             library,
             library_message,
             selected_macro: 0,
+            macro_mode: 1,
         }
     }
 

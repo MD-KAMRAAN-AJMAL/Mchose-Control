@@ -1,4 +1,5 @@
 mod keyboard;
+mod macro_table;
 mod mhub;
 mod receiver;
 
@@ -6,10 +7,14 @@ pub(crate) use keyboard::{
     read_vendor_block, send_key_layer_block, send_lighting_block, send_performance_block,
     send_rgb_block,
 };
+pub(crate) use macro_table::{
+    MacroEvent, MacroEventKind, MacroSequence, decode_macro_table, encode_macro_table,
+};
 pub(crate) use mhub::read_command as read_mhub_command;
 pub(crate) use receiver::{
     MACRO_READ_COMMAND as RECEIVER_MACRO_READ_COMMAND, MACRO_TABLE_LEN as RECEIVER_MACRO_TABLE_LEN,
-    parse_packet as parse_receiver_packet,
+    key_layer_read_request as receiver_key_layer_read_request,
+    parse_packet as parse_receiver_packet, parse_packet_any as parse_receiver_packet_any,
     provisional_macro_table as provisional_receiver_macro_table,
     read_request as receiver_read_request, write_packets as receiver_write_packets,
 };

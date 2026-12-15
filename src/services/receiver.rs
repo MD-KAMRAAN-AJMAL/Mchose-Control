@@ -4,6 +4,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+const KEY_READ: u8 = 0x41;
+const KEY_WRITE: u8 = 0x01;
+const KEY_RECORDS: usize = 113;
+const KEY_DATA_LEN: usize = KEY_RECORDS * 4;
+
 static RECEIVER_TRANSACTION: Mutex<()> = Mutex::new(());
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const BATTERY_READ: u8 = 0x4a;
@@ -15,10 +20,19 @@ pub(crate) fn read_macro_raw() -> Result<String, String> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (_api, device, label) = crate::device::open_receiver()?;
-    let result = read_receiver_payload(&device, crate::protocol::RECEIVER_MACRO_READ_COMMAND)?;
+    // Battery/performance reads wake the vendor channel before the macro request.
+    let _ = read_receiver_payload(&device, BATTERY_READ)?;
+    let _ = read_receiver_payload(&device, PERFORMANCE_READ)?;
+    let result = read_receiver_payload_accepting(
+        &device,
+        crate::protocol::RECEIVER_MACRO_READ_COMMAND,
+        &[0x41, crate::protocol::RECEIVER_MACRO_READ_COMMAND],
+    )?;
     let mut output = vec![
         label,
-        "Read-only receiver macro query (command 0x43); no configuration writes sent.".into(),
+        format!(
+            "Read-only receiver macro query (request 0x43; accepted reply 0x41/0x43); no configuration writes sent."
+        ),
     ];
     let Some(total) = result.count else {
         output.push("No matching macro response arrived within 5 seconds.".into());
@@ -84,6 +98,225 @@ pub(crate) fn read_link_state() -> Result<String, String> {
     Ok(output.join("\n"))
 }
 
+pub(crate) fn read_key_layers() -> Result<String, String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, label) = crate::device::open_receiver()?;
+    let _ = read_receiver_payload(&device, BATTERY_READ)?;
+    let mut output = vec![label];
+    for layer in 0..=2 {
+        let request = crate::protocol::receiver_key_layer_read_request(layer)?;
+        let result = read_receiver_payload_with_request(&device, request, KEY_READ, &[KEY_READ])?;
+        let Some(total) = result.count else {
+            output.push(format!("Layer {layer}: no reply."));
+            continue;
+        };
+        let bytes = (0..total)
+            .flat_map(|sequence| result.packets.get(&sequence).into_iter().flatten().copied())
+            .collect::<Vec<_>>();
+        if bytes.len() < KEY_DATA_LEN {
+            output.push(format!(
+                "Layer {layer}: received only {} bytes, expected at least {KEY_DATA_LEN}.",
+                bytes.len()
+            ));
+            continue;
+        }
+        let populated = bytes[..KEY_DATA_LEN]
+            .chunks_exact(4)
+            .filter(|value| **value != [0, 0, 0, 0])
+            .count();
+        let a_slots = bytes[..KEY_DATA_LEN]
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, value)| **value == [0, 0, 0, 4])
+            .map(|(index, _)| index.to_string())
+            .collect::<Vec<_>>();
+        output.push(format!(
+            "Layer {layer}: {}/{} packets, {} bytes; {populated} populated key records; HID A usage at slots [{}]; raw {:02x?}",
+            result.packets.len(),
+            total,
+            bytes.len(),
+            a_slots.join(", "),
+            &bytes[..KEY_DATA_LEN]
+        ));
+    }
+    Ok(output.join("\n"))
+}
+
+pub(crate) fn write_macros_and_assign(
+    drafts: &[crate::services::local_library::LocalMacro],
+    selected_name: &str,
+    layer: u8,
+    key_slot: usize,
+    mode: u8,
+) -> Result<(), String> {
+    if layer > 2 || key_slot >= KEY_RECORDS || !matches!(mode, 1 | 2 | 4) {
+        return Err("Invalid layer, key slot, or macro playback mode.".into());
+    }
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    let original_macros = read_complete_macro_table(&device)?;
+    let original_keys = read_key_layer_table(&device, layer)?;
+    let mut macros = crate::protocol::decode_macro_table(&original_macros)?;
+    for draft in drafts {
+        let sequence = local_macro_to_sequence(draft)?;
+        if let Some(existing) = macros.iter_mut().find(|item| item.name == sequence.name) {
+            *existing = sequence;
+        } else {
+            macros.push(sequence);
+        }
+    }
+    let macro_index = macros
+        .iter()
+        .position(|item| item.name == selected_name)
+        .ok_or_else(|| format!("Macro '{selected_name}' is not in the local library."))?;
+    let updated_macros = crate::protocol::encode_macro_table(&macros)?;
+    let mut updated_keys = original_keys[..KEY_DATA_LEN].to_vec();
+    let offset = key_slot * 4;
+    updated_keys[offset..offset + 4].copy_from_slice(&[0x03, mode, 0x01, macro_index as u8]);
+    let key_write = key_write_payload(&updated_keys);
+
+    let mut macro_touched = false;
+    let mut keys_touched = false;
+    let operation: Result<(), String> = (|| {
+        macro_touched = true;
+        write_macro_table(&device, &updated_macros)?;
+        let macro_readback = read_complete_macro_table(&device)?;
+        if macro_readback[..updated_macros.len()] != updated_macros
+            || macro_readback[updated_macros.len()..]
+                .iter()
+                .any(|byte| *byte != 0)
+        {
+            return Err("Macro table readback did not match the saved macros.".into());
+        }
+
+        keys_touched = true;
+        write_key_layer(&device, layer, &key_write)?;
+        let key_readback = read_key_layer_table(&device, layer)?;
+        if key_readback[..KEY_DATA_LEN] != updated_keys {
+            return Err("Macro key assignment did not match the key-layer readback.".into());
+        }
+        Ok(())
+    })();
+
+    if let Err(operation_error) = operation {
+        let mut rollback_errors = Vec::new();
+        if keys_touched {
+            let backup = key_write_payload(&original_keys[..KEY_DATA_LEN]);
+            if let Err(error) = write_key_layer(&device, layer, &backup)
+                .and_then(|()| read_key_layer_table(&device, layer))
+                .and_then(|readback| {
+                    if readback[..KEY_DATA_LEN] == original_keys[..KEY_DATA_LEN] {
+                        Ok(())
+                    } else {
+                        Err("Key-layer restore differed from the captured table.".into())
+                    }
+                })
+            {
+                rollback_errors.push(format!("key map: {error}"));
+            }
+        }
+        if macro_touched {
+            if let Err(error) = write_macro_table(&device, &original_macros)
+                .and_then(|()| read_complete_macro_table(&device))
+                .and_then(|readback| {
+                    if readback == original_macros {
+                        Ok(())
+                    } else {
+                        Err("Macro restore differed from the captured table.".into())
+                    }
+                })
+            {
+                rollback_errors.push(format!("macro table: {error}"));
+            }
+        }
+        if rollback_errors.is_empty() {
+            return Err(format!(
+                "Macro save/assignment failed ({operation_error}); previous device data was restored and verified."
+            ));
+        }
+        return Err(format!(
+            "Macro save/assignment failed ({operation_error}); restore needs attention: {}.",
+            rollback_errors.join("; ")
+        ));
+    }
+    Ok(())
+}
+
+fn local_macro_to_sequence(
+    draft: &crate::services::local_library::LocalMacro,
+) -> Result<crate::protocol::MacroSequence, String> {
+    use crate::protocol::{MacroEvent, MacroEventKind, MacroSequence};
+    let mut events = Vec::new();
+    for step in &draft.steps {
+        match step {
+            crate::services::local_library::MacroStep::Key(key) => {
+                let usage = hid_usage(key)
+                    .ok_or_else(|| format!("The macro key '{key}' has no HID usage mapping."))?;
+                events.push(MacroEvent {
+                    kind: MacroEventKind::Key,
+                    usage,
+                    pressed: true,
+                    delay_ms: u32::from(draft.default_delay_ms),
+                });
+                events.push(MacroEvent {
+                    kind: MacroEventKind::Key,
+                    usage,
+                    pressed: false,
+                    delay_ms: 0,
+                });
+            }
+            crate::services::local_library::MacroStep::Delay(delay) => {
+                if let Some(previous) = events.last_mut() {
+                    previous.delay_ms = u32::from(*delay);
+                }
+            }
+        }
+    }
+    Ok(MacroSequence {
+        name: draft.name.clone(),
+        events,
+    })
+}
+
+fn hid_usage(label: &str) -> Option<u8> {
+    let upper = label.to_ascii_uppercase();
+    if upper.len() == 1 {
+        let byte = upper.as_bytes()[0];
+        if byte.is_ascii_uppercase() {
+            return Some(byte - b'A' + 4);
+        }
+        if byte.is_ascii_digit() {
+            return Some(if byte == b'0' { 39 } else { byte - b'1' + 30 });
+        }
+    }
+    match label {
+        "Escape" => Some(41),
+        "Tab" => Some(43),
+        "Caps Lock" => Some(57),
+        "Shift" => Some(0xe1),
+        "Control" => Some(0xe0),
+        "Alt" => Some(0xe2),
+        "Enter" => Some(40),
+        "Space" => Some(44),
+        "Backspace" => Some(42),
+        "Delete" => Some(76),
+        "Arrow Right" => Some(79),
+        "Arrow Left" => Some(80),
+        "Arrow Down" => Some(81),
+        "Arrow Up" => Some(82),
+        _ if label.starts_with('F') => label[1..]
+            .parse::<u8>()
+            .ok()
+            .filter(|number| (1..=12).contains(number))
+            .map(|number| 57 + number),
+        _ => None,
+    }
+}
+
 /// Guarded protocol experiment: store one unassigned inert macro, read it back,
 /// then restore the exact captured table and verify restoration.
 pub(crate) fn test_macro_roundtrip() -> Result<String, String> {
@@ -117,7 +350,11 @@ pub(crate) fn test_macro_roundtrip() -> Result<String, String> {
             {
                 Ok(())
             } else {
-                Err("Macro readback did not match the provisional test table.".into())
+                Err(format!(
+                    "Macro write packets were acknowledged, but readback differs. Expected first 20 bytes {:02x?}; receiver returned {:02x?}.",
+                    test_table.get(..20).unwrap_or(&test_table),
+                    actual.get(..20).unwrap_or(&actual)
+                ))
             }
         });
     let restore_result = write_macro_table(&device, &backup)
@@ -147,7 +384,13 @@ pub(crate) fn test_macro_roundtrip() -> Result<String, String> {
 }
 
 fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
-    let result = read_receiver_payload(device, crate::protocol::RECEIVER_MACRO_READ_COMMAND)?;
+    let _ = read_receiver_payload(device, BATTERY_READ)?;
+    let _ = read_receiver_payload(device, PERFORMANCE_READ)?;
+    let result = read_receiver_payload_accepting(
+        device,
+        crate::protocol::RECEIVER_MACRO_READ_COMMAND,
+        &[0x41, crate::protocol::RECEIVER_MACRO_READ_COMMAND],
+    )?;
     let total = result
         .count
         .ok_or_else(|| "No response to receiver macro read command 0x43.".to_string())?;
@@ -160,18 +403,52 @@ fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, Stri
     let payload = (0..total)
         .flat_map(|sequence| result.packets.get(&sequence).into_iter().flatten().copied())
         .collect::<Vec<_>>();
-    if payload.len() != crate::protocol::RECEIVER_MACRO_TABLE_LEN {
+    if payload.len() < crate::protocol::RECEIVER_MACRO_TABLE_LEN {
         return Err(format!(
-            "Macro read returned {} bytes; expected {}.",
+            "Macro read returned {} bytes; expected at least {}.",
             payload.len(),
             crate::protocol::RECEIVER_MACRO_TABLE_LEN
+        ));
+    }
+    Ok(payload[..crate::protocol::RECEIVER_MACRO_TABLE_LEN].to_vec())
+}
+
+fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>, String> {
+    let request = crate::protocol::receiver_key_layer_read_request(layer)?;
+    let result = read_receiver_payload_with_request(device, request, KEY_READ, &[KEY_READ])?;
+    let total = result
+        .count
+        .ok_or_else(|| format!("No receiver key-layer {layer} response."))?;
+    if total == 0 || result.packets.len() != total {
+        return Err(format!("Key layer {layer} read was incomplete."));
+    }
+    let payload = (0..total)
+        .flat_map(|sequence| result.packets.get(&sequence).into_iter().flatten().copied())
+        .collect::<Vec<_>>();
+    if payload.len() != 504 {
+        return Err(format!(
+            "Key layer {layer} returned {} bytes; expected 504.",
+            payload.len()
         ));
     }
     Ok(payload)
 }
 
 fn write_macro_table(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), String> {
-    for (sequence, packet) in crate::protocol::receiver_write_packets(MACRO_WRITE, payload)
+    write_receiver_packets(device, MACRO_WRITE, 0, payload)
+}
+
+fn write_key_layer(device: &hidapi::HidDevice, layer: u8, payload: &[u8]) -> Result<(), String> {
+    write_receiver_packets(device, KEY_WRITE, layer, payload)
+}
+
+fn write_receiver_packets(
+    device: &hidapi::HidDevice,
+    command: u8,
+    layer: u8,
+    payload: &[u8],
+) -> Result<(), String> {
+    for (sequence, packet) in crate::protocol::receiver_write_packets(command, layer, payload)
         .iter()
         .enumerate()
     {
@@ -194,7 +471,7 @@ fn write_macro_table(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), S
             if received == 0 {
                 return Err(format!("No ACK for macro write packet {sequence}."));
             }
-            let Ok(ack) = crate::protocol::parse_receiver_packet(&report[..received], MACRO_WRITE)
+            let Ok(ack) = crate::protocol::parse_receiver_packet(&report[..received], command)
             else {
                 continue;
             };
@@ -206,6 +483,14 @@ fn write_macro_table(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), S
     Ok(())
 }
 
+fn key_write_payload(entries: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(512);
+    payload.extend_from_slice(&entries[..KEY_DATA_LEN]);
+    payload.extend_from_slice(&[0u8; 58]);
+    payload.extend_from_slice(&[0x5a, 0xa5]);
+    payload
+}
+
 struct ReadResult {
     count: Option<usize>,
     packets: BTreeMap<usize, Vec<u8>>,
@@ -213,7 +498,24 @@ struct ReadResult {
 }
 
 fn read_receiver_payload(device: &hidapi::HidDevice, command: u8) -> Result<ReadResult, String> {
+    read_receiver_payload_accepting(device, command, &[command])
+}
+
+fn read_receiver_payload_accepting(
+    device: &hidapi::HidDevice,
+    command: u8,
+    accepted_replies: &[u8],
+) -> Result<ReadResult, String> {
     let request = crate::protocol::receiver_read_request(command);
+    read_receiver_payload_with_request(device, request, command, accepted_replies)
+}
+
+fn read_receiver_payload_with_request(
+    device: &hidapi::HidDevice,
+    request: [u8; 20],
+    command: u8,
+    accepted_replies: &[u8],
+) -> Result<ReadResult, String> {
     device
         .send_output_report(&request)
         .map_err(|error| format!("Receiver read command 0x{command:02X} send failed: {error}"))?;
@@ -232,10 +534,12 @@ fn read_receiver_payload(device: &hidapi::HidDevice, command: u8) -> Result<Read
         if received == 0 {
             break;
         }
-        let Ok(parsed) = crate::protocol::parse_receiver_packet(&report[..received], command)
-        else {
+        let Ok(parsed) = crate::protocol::parse_receiver_packet_any(&report[..received]) else {
             continue;
         };
+        if !accepted_replies.contains(&parsed.command) {
+            continue;
+        }
         if count.is_some_and(|expected| expected != parsed.count) {
             return Err(format!(
                 "Receiver command 0x{command:02X} changed packet count during one read."
