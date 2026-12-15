@@ -36,10 +36,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     }
     let mut key_slots = Vec::new();
     for index in 0..113 {
-        let label = if index == 35 {
-            "035 · Space (observed)".to_string()
-        } else {
-            format!("{index:03}")
+        let label = match index {
+            9 => "009 · A (observed)".to_string(),
+            35 => "035 · Space (observed)".to_string(),
+            _ => format!("{index:03}"),
         };
         key_slots.push(chip(
             label,
