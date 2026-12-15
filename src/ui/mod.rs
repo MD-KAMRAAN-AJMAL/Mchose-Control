@@ -49,6 +49,7 @@ struct Dashboard {
     lighting_message: String,
     device_state: Option<String>,
     state_message: String,
+    reading_state: bool,
 }
 
 impl Dashboard {
@@ -60,6 +61,7 @@ impl Dashboard {
             lighting_message: "Read the current value before adjusting.".into(),
             device_state: None,
             state_message: "Read the keyboard to inspect its current settings.".into(),
+            reading_state: false,
         }
     }
 
@@ -133,6 +135,10 @@ impl Render for Dashboard {
             cx.notify();
         });
         let read_state = cx.listener(|this, _, _, cx| {
+            if this.reading_state {
+                return;
+            }
+            this.reading_state = true;
             this.state_message = "Reading device blocks…".into();
             let task = cx
                 .background_executor()
@@ -140,6 +146,7 @@ impl Render for Dashboard {
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
+                    this.reading_state = false;
                     match result {
                         Ok(state) => {
                             this.device_state = Some(state);
@@ -359,7 +366,11 @@ impl Render for Dashboard {
                                             .cursor_pointer()
                                             .hover(|s| s.bg(gpui::rgb(0x29483d)))
                                             .on_click(read_state)
-                                            .child("Read settings"),
+                                            .child(if self.reading_state {
+                                                "Reading…"
+                                            } else {
+                                                "Read settings"
+                                            }),
                                     ),
                             ),
                     )
@@ -372,7 +383,6 @@ impl Render for Dashboard {
                             .flex()
                             .flex_col()
                             .gap_5()
-                            .child(page_content)
                             .child(
                                 Self::surface()
                                     .p_5()
@@ -398,7 +408,8 @@ impl Render for Dashboard {
                                             ),
                                     )
                                     .children(state_lines),
-                            ),
+                            )
+                            .child(page_content),
                     ),
             )
     }
