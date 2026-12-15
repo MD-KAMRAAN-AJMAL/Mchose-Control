@@ -19,6 +19,25 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--probe-receiver-macro") {
+        let result = crate::services::read_receiver_macro_raw().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-receiver-macro-read.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--probe-receiver-link") {
+        let result = crate::services::read_receiver_link_state().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-receiver-link-read.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--test-receiver-macro-roundtrip") {
+        let result = crate::services::test_receiver_macro_roundtrip()
+            .unwrap_or_else(|error| format!("Macro test failed safely: {error}"));
+        let _ = std::fs::write("/tmp/mchose-receiver-macro-test.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--probe-wired") {
         let result = KeyboardService::probe().unwrap_or_else(|error| error);
         let _ = std::fs::write("/tmp/mchose-control-probe-result.txt", &result);
