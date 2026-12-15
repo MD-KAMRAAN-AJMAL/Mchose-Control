@@ -38,6 +38,13 @@ A separate macro playback check therefore cannot establish working execution:
 the trigger key has not been mapped to a verified physical slot. Keep macro
 execution and physical assignment explicitly unverified.
 
+A follow-up A→B remap used the trailing-zero `YY` framing described by the
+OpenMHub wireless key writer. The raw assignment still read back, the user
+still observed A from the physical A key, and the original layer restored
+byte-for-byte. This narrows the unresolved issue to G75 Pro-specific live
+key-map semantics or raw-slot ordering; the K99/UT98-derived label order is
+not a validated G75 Pro map.
+
 The 2.4 GHz receiver must be awake before vendor-channel requests; asleep
 requests time out. The current app asks users to wake the keyboard with a key
 press. Do not use the wired G75 Pro macro commands on the receiver or infer

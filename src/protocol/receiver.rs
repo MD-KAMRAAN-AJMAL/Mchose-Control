@@ -41,6 +41,11 @@ pub(crate) fn write_packets(command: u8, layer: u8, payload: &[u8]) -> Vec<[u8; 
             packet[3] = sequence as u8;
             let mut length = chunk.len() as u8;
             if command == 0x01 {
+                // M HUB key-layer writes encode 14 minus the trailing-zero
+                // count in YY, rather than the actual final chunk length.
+                // The final 5A A5 trailer keeps this at 14 for key blocks.
+                let trailing_zeros = chunk.iter().rev().take_while(|byte| **byte == 0).count();
+                length = 14u8.saturating_sub(trailing_zeros as u8);
                 length |= (layer & 0x0f) << 4;
             } else if command == 0x03 {
                 length |= (((sequence * CHUNK_LEN) / 512) as u8) << 4;
