@@ -1,3 +1,3 @@
 mod keyboard;
 
-pub(crate) use keyboard::KeyboardService;
+pub(crate) use keyboard::{KeyboardService, KeyboardSnapshot};

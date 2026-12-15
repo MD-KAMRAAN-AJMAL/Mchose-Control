@@ -47,7 +47,7 @@ struct Dashboard {
     devices: Vec<DeviceSummary>,
     brightness: Option<u8>,
     lighting_message: String,
-    device_state: Option<String>,
+    device_state: Option<crate::services::KeyboardSnapshot>,
     state_message: String,
     reading_state: bool,
 }
@@ -169,28 +169,6 @@ impl Render for Dashboard {
             Page::Performance => pages::performance::render(),
             Page::Profiles => pages::profiles::render(),
         };
-        let state_lines: Vec<_> = self
-            .device_state
-            .as_ref()
-            .map(|state| {
-                state
-                    .lines()
-                    .map(|line| {
-                        div()
-                            .text_xs()
-                            .text_color(gpui::rgb(TEXT))
-                            .child(line.to_string())
-                    })
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                vec![
-                    div()
-                        .text_xs()
-                        .text_color(gpui::rgb(MUTED))
-                        .child("Use Read settings to inspect lighting, key layers, performance, battery, and per-key RGB."),
-                ]
-            });
         div()
             .size_full()
             .flex()
@@ -383,32 +361,10 @@ impl Render for Dashboard {
                             .flex()
                             .flex_col()
                             .gap_5()
-                            .child(
-                                Self::surface()
-                                    .p_5()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child("Device state · read only"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(gpui::rgb(MUTED))
-                                                    .child(self.state_message.clone()),
-                                            ),
-                                    )
-                                    .children(state_lines),
-                            )
+                            .child(Self::device_state_panel(
+                                self.device_state.as_ref(),
+                                &self.state_message,
+                            ))
                             .child(page_content),
                     ),
             )

@@ -7,6 +7,24 @@ static DEVICE_TRANSACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(crate) struct KeyboardService;
 
+#[derive(Clone)]
+pub(crate) struct KeyboardSnapshot {
+    pub(crate) device_label: String,
+    pub(crate) battery_percent: u8,
+    pub(crate) charge_status: u8,
+    pub(crate) effect_name: &'static str,
+    pub(crate) effect_mode: u8,
+    pub(crate) brightness: u8,
+    pub(crate) polling_rate: &'static str,
+    pub(crate) latency: &'static str,
+    pub(crate) win_key_locked: Option<bool>,
+    pub(crate) sleep: String,
+    pub(crate) mac_mode: u8,
+    pub(crate) colors: Vec<(u8, u32)>,
+    pub(crate) layer_entries: Vec<(&'static str, usize)>,
+    pub(crate) first_led_rgb: u32,
+}
+
 fn validate_performance_block(block: &[u8]) -> Result<(), String> {
     if block.len() != 128 || block[126..128] != [0x5a, 0xa5] {
         return Err(
@@ -35,12 +53,12 @@ impl KeyboardService {
     pub(crate) fn brightness_write_test() -> Result<String, String> {
         brightness_write_test()
     }
-    pub(crate) fn read_control_state() -> Result<String, String> {
+    pub(crate) fn read_control_state() -> Result<KeyboardSnapshot, String> {
         read_control_state()
     }
 }
 
-fn read_control_state() -> Result<String, String> {
+fn read_control_state() -> Result<KeyboardSnapshot, String> {
     let _transaction = DEVICE_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -113,61 +131,51 @@ fn read_control_state() -> Result<String, String> {
         (12, 252),
         (13, 273),
     ];
-    let mut out = vec![
-        format!("{label} · protocol-derived state (model unconfirmed)"),
-        format!(
-            "Battery: {}% · charge status {} · full status {}",
-            battery[0],
-            battery[1] & 0x0f,
-            battery[1] >> 4
-        ),
-        format!(
-            "Lighting: {mode_name} (mode {mode}) · {}% · group {}",
-            perf[58], perf[9]
-        ),
-        format!(
-            "Performance: {rate} · {latency} latency · Windows key {} · sleep {sleep} · Mac mode {}",
-            if perf[15] == 1 {
-                "locked"
-            } else if perf[15] == 0 {
-                "unlocked"
-            } else {
-                "unknown"
-            },
-            perf[27]
-        ),
-        "Lighting colors (RGB):".to_string(),
-    ];
-    for (id, offset) in color_offsets {
-        out.push(format!(
-            "  Effect {id}: #{:02X}{:02X}{:02X}",
-            colors[offset],
-            colors[offset + 1],
-            colors[offset + 2]
-        ));
-    }
-    out.push("Key layers: non-default mappings / 113".into());
-    for (idx, data) in layers.iter().enumerate() {
-        let count = data
-            .chunks_exact(4)
-            .filter(|key| **key != [0, 0, 0, 0])
-            .count();
-        out.push(format!(
-            "  {}: {count} · first key [{:02X} {:02X} {:02X} {:02X}]",
-            ["Default", "Fn", "Fn2"][idx],
-            layers[idx][0],
-            layers[idx][1],
-            layers[idx][2],
-            layers[idx][3]
-        ));
-    }
-    let first_rgb = [rgb[0], rgb[126], rgb[252]];
-    out.push(format!(
-        "Per-key RGB: 126 LEDs · first LED #{:02X}{:02X}{:02X}",
-        first_rgb[0], first_rgb[1], first_rgb[2]
-    ));
-    out.push("Read only · values follow the documented K99 V2 wired layout; this device model is not confirmed.".into());
-    Ok(out.join("\n"))
+    let colors = color_offsets
+        .iter()
+        .map(|(id, offset)| {
+            (
+                *id,
+                (u32::from(colors[*offset]) << 16)
+                    | (u32::from(colors[*offset + 1]) << 8)
+                    | u32::from(colors[*offset + 2]),
+            )
+        })
+        .collect();
+    let layer_entries = layers
+        .iter()
+        .enumerate()
+        .map(|(idx, data)| {
+            (
+                ["Default", "Fn", "Fn2"][idx],
+                data.chunks_exact(4)
+                    .filter(|key| **key != [0, 0, 0, 0])
+                    .count(),
+            )
+        })
+        .collect();
+    let first_led_rgb =
+        (u32::from(rgb[0]) << 16) | (u32::from(rgb[126]) << 8) | u32::from(rgb[252]);
+    Ok(KeyboardSnapshot {
+        device_label: label,
+        battery_percent: battery[0],
+        charge_status: battery[1] & 0x0f,
+        effect_name: mode_name,
+        effect_mode: mode,
+        brightness: perf[58],
+        polling_rate: rate,
+        latency,
+        win_key_locked: match perf[15] {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        },
+        sleep,
+        mac_mode: perf[27],
+        colors,
+        layer_entries,
+        first_led_rgb,
+    })
 }
 
 fn probe() -> Result<String, String> {
