@@ -159,6 +159,69 @@ pub(crate) fn capture_receiver_key_usage() -> Result<String, String> {
     ))
 }
 
+/// Capture an ordered batch of distinct key presses without recording text.
+pub(crate) fn capture_receiver_key_batch() -> Result<String, String> {
+    use std::collections::BTreeSet;
+
+    let (_api, keyboards, collections) = crate::device::open_receiver_keyboard_inputs()?;
+    let mut report = [0u8; 64];
+    for keyboard in &keyboards {
+        while keyboard.read_timeout(&mut report, 5).unwrap_or(0) > 0 {}
+    }
+
+    let mut pressed = Vec::new();
+    let mut previous = BTreeSet::new();
+    let mut reports = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut last_press = None;
+    while Instant::now() < deadline && pressed.len() < 32 {
+        let mut received_any = false;
+        for keyboard in &keyboards {
+            let received = keyboard
+                .read_timeout(&mut report, 30)
+                .map_err(|error| format!("Reading receiver keyboard input failed: {error}"))?;
+            if received < 8 {
+                continue;
+            }
+            received_any = true;
+            let current = report[2..8]
+                .iter()
+                .copied()
+                .filter(|usage| (0x04..=0xe7).contains(usage))
+                .collect::<BTreeSet<_>>();
+            for usage in current.difference(&previous) {
+                pressed.push(*usage);
+                last_press = Some(Instant::now());
+                if reports.len() < 8 {
+                    reports.push(format!("0x{usage:02X}: {:02x?}", &report[..received]));
+                }
+            }
+            previous = current;
+        }
+        if last_press.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) {
+            break;
+        }
+        if !received_any {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    if pressed.is_empty() {
+        return Ok(format!(
+            "No standard key usage arrived during the 60-second batch capture. Collections: {collections}."
+        ));
+    }
+    Ok(format!(
+        "Captured ordered HID key presses: {}. Reports: {}. Only key usages were retained; no typed text was recorded. Collections: {collections}.",
+        pressed
+            .iter()
+            .map(|usage| format!("0x{usage:02X}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        reports.join("; ")
+    ))
+}
+
 pub(crate) fn read_key_layers() -> Result<String, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()

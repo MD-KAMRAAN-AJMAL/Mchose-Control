@@ -44,6 +44,13 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--capture-receiver-key-batch") {
+        let result = crate::services::capture_receiver_key_batch()
+            .unwrap_or_else(|error| format!("Receiver key batch capture failed: {error}"));
+        let _ = std::fs::write("/tmp/mchose-receiver-key-batch.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| {
         arg == "--test-receiver-macro-playback" || arg == "--test-receiver-macro-roundtrip"
     }) {
