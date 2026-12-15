@@ -39,6 +39,7 @@ On macOS, GPUI needs Xcode's Metal tools. On Windows, install the MSVC build too
 - Punctuation and editing observations: `[`, `]`, `\\`, `;`, `'`, `` ` ``, `,`, `.`, `/`, and Delete map to slots 68, 74, 80, 63, 69, 1, 52, 58, 64, and 90, respectively.
 - Esc, Tab, Caps Lock, and Backspace map to slots 0, 2, 3, and 79, respectively.
 - In Mac mode, Fn+F1–F12 produced the standard HID usages; their slots are 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, and 72. Direct F-row presses emit multimedia functions in this mode.
+- Navigation keys map to Insert 78, Home 91, Page Up 92, Page Down 93, End 94, Left Arrow 83, Down Arrow 89, Up Arrow 88, and Right Arrow 95.
 - Profiles can save a local snapshot of the settings and raw blocks read from the keyboard. Applying or switching onboard profiles is not implemented yet.
 - Firmware updates and device-wide lighting sync remain unavailable until the official G75 Pro command map and transport are confirmed. Generic commands recovered from M HUB are not sufficient evidence that this keyboard supports the same feature set over wired USB.
 - Supported MCHOSE model registry: not yet implemented. See [`research/assessment.md`](research/assessment.md) and [`research/web-model-inventory.json`](research/web-model-inventory.json).

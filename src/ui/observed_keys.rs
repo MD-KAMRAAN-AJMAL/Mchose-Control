@@ -63,9 +63,18 @@ pub fn observed_key_label(slot: usize) -> Option<&'static str> {
         72 => "F12",
         73 => "=",
         74 => "]",
+        78 => "Insert",
         79 => "Backspace",
         80 => "\\",
+        83 => "Left Arrow",
+        88 => "Up Arrow",
+        89 => "Down Arrow",
         90 => "Delete",
+        91 => "Home",
+        92 => "Page Up",
+        93 => "Page Down",
+        94 => "End",
+        95 => "Right Arrow",
         _ => return None,
     })
 }
