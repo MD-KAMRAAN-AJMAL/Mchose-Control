@@ -10,15 +10,15 @@ pub(crate) struct KeyboardService;
 #[derive(Clone)]
 pub(crate) struct KeyboardSnapshot {
     pub(crate) device_label: String,
-    pub(crate) battery_percent: u8,
-    pub(crate) charge_status: u8,
+    pub(crate) battery_raw: u8,
+    pub(crate) battery_status_raw: u8,
     pub(crate) effect_name: &'static str,
     pub(crate) effect_mode: u8,
     pub(crate) brightness: u8,
     pub(crate) polling_rate: &'static str,
     pub(crate) latency: &'static str,
     pub(crate) win_key_locked: Option<bool>,
-    pub(crate) sleep: String,
+    pub(crate) sleep_raw: u8,
     pub(crate) mac_mode: u8,
     pub(crate) colors: Vec<(u8, u32)>,
     pub(crate) layer_entries: Vec<(&'static str, usize)>,
@@ -113,11 +113,6 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         3 => "Special",
         _ => "Unknown",
     };
-    let sleep = if perf[24] == 0 {
-        "Never".to_string()
-    } else {
-        format!("{} min", u16::from(perf[24]) * 2)
-    };
     let color_offsets = [
         (1, 21),
         (2, 42),
@@ -158,8 +153,8 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         (u32::from(rgb[0]) << 16) | (u32::from(rgb[126]) << 8) | u32::from(rgb[252]);
     Ok(KeyboardSnapshot {
         device_label: label,
-        battery_percent: battery[0],
-        charge_status: battery[1] & 0x0f,
+        battery_raw: battery[0],
+        battery_status_raw: battery[1],
         effect_name: mode_name,
         effect_mode: mode,
         brightness: perf[58],
@@ -170,7 +165,7 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
             1 => Some(true),
             _ => None,
         },
-        sleep,
+        sleep_raw: perf[24],
         mac_mode: perf[27],
         colors,
         layer_entries,
@@ -214,6 +209,34 @@ fn probe() -> Result<String, String> {
             )),
             Err(error) => output.push(format!("{name}: {error}")),
         }
+    }
+    if let Ok(colors) = read_vendor_block(&device, LIGHTING_READ, 490) {
+        for (mode, offset) in [
+            (1, 21),
+            (2, 42),
+            (3, 63),
+            (4, 84),
+            (5, 105),
+            (7, 147),
+            (8, 168),
+            (10, 210),
+            (11, 231),
+            (12, 252),
+            (13, 273),
+        ] {
+            output.push(format!(
+                "lighting effect {mode} color: #{:02X}{:02X}{:02X}",
+                colors[offset],
+                colors[offset + 1],
+                colors[offset + 2]
+            ));
+        }
+    }
+    if let Ok(battery) = read_vendor_block(&device, [0x87, 0, 0, 1, 0, 2, 0], 2) {
+        output.push(format!(
+            "battery raw value: {} · status byte {:02X}",
+            battery[0], battery[1]
+        ));
     }
     Ok(output.join("\n"))
 }

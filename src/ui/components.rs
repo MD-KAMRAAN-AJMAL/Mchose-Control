@@ -32,9 +32,12 @@ impl Dashboard {
 
         let metrics = [
             (
-                "BATTERY",
-                format!("{}%", snapshot.battery_percent),
-                format!("Charge status {}", snapshot.charge_status),
+                "BATTERY REPORT · RAW",
+                format!("0x{:02X}", snapshot.battery_raw),
+                format!(
+                    "Status byte 0x{:02X} · USB meaning unconfirmed",
+                    snapshot.battery_status_raw
+                ),
             ),
             (
                 "LIGHTING",
@@ -50,10 +53,10 @@ impl Dashboard {
                 format!("{} latency", snapshot.latency),
             ),
             (
-                "SLEEP",
-                snapshot.sleep.clone(),
+                "SLEEP VALUE · RAW",
+                format!("0x{:02X}", snapshot.sleep_raw),
                 format!(
-                    "Win key {} · Mac mode {}",
+                    "Win key {} · Mac mode {} · sleep mapping unconfirmed",
                     match snapshot.win_key_locked {
                         Some(true) => "locked",
                         Some(false) => "unlocked",

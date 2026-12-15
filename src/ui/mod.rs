@@ -162,7 +162,15 @@ impl Render for Dashboard {
             cx.notify();
         });
         let page_content = match self.page {
-            Page::Overview => self.overview(),
+            Page::Overview => div()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(Self::device_state_panel(
+                    self.device_state.as_ref(),
+                    &self.state_message,
+                ))
+                .child(self.overview()),
             Page::Lighting => self.lighting_page(cx),
             Page::Keys => pages::keys::render(),
             Page::Macros => pages::macros::render(),
@@ -361,10 +369,6 @@ impl Render for Dashboard {
                             .flex()
                             .flex_col()
                             .gap_5()
-                            .child(Self::device_state_panel(
-                                self.device_state.as_ref(),
-                                &self.state_message,
-                            ))
                             .child(page_content),
                     ),
             )
