@@ -79,6 +79,19 @@ pub(crate) fn send_key_layer_block(
     send_config_payload(device, &payload, "key mapping")
 }
 
+pub(crate) fn send_rgb_block(device: &hidapi::HidDevice, block: &[u8]) -> Result<(), String> {
+    if block.len() != 378 {
+        return Err(format!(
+            "refusing to write unexpected per-key RGB block size {}",
+            block.len()
+        ));
+    }
+    let mut payload = vec![0x06, 0x00, 0x00, 0x01, 0x00, 0x80, 0x01];
+    payload.extend_from_slice(block);
+    payload.resize(519, 0);
+    send_config_payload(device, &payload, "per-key RGB")
+}
+
 fn send_config_payload(
     device: &hidapi::HidDevice,
     payload: &[u8],

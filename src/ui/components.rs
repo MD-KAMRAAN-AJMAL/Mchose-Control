@@ -198,7 +198,7 @@ impl Dashboard {
                                     .child(snapshot.device_label.clone()),
                             ),
                     )
-                    .child(Self::status_chip("READ ONLY", GREEN, 0x193027)),
+                    .child(Self::status_chip("READ VERIFIED", GREEN, 0x193027)),
             )
             .child(
                 div()

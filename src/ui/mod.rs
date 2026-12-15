@@ -35,9 +35,9 @@ impl Page {
             Self::Overview => "Device status and protocol readiness",
             Self::Lighting => "Effects, brightness, speed, and color",
             Self::Keys => "Review and change your keyboard layout",
-            Self::Macros => "Build and manage key sequences",
+            Self::Macros => "Device macro storage is not confirmed",
             Self::Performance => "Polling rate, sleep, and connection behavior",
-            Self::Profiles => "Manage profiles saved to the keyboard",
+            Self::Profiles => "Onboard profile storage is not confirmed",
         }
     }
 }
@@ -53,6 +53,7 @@ struct Dashboard {
     control_message: String,
     selected_layer: u8,
     selected_key: usize,
+    selected_led: usize,
 }
 
 impl Dashboard {
@@ -68,6 +69,7 @@ impl Dashboard {
             control_message: "Changes are written as full-block updates with readback.".into(),
             selected_layer: 0,
             selected_key: 0,
+            selected_led: 0,
         }
     }
 
@@ -262,7 +264,7 @@ impl Render for Dashboard {
                                             .child("BOUNDED CONTROLS"),
                                     )
                                     .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
-                                        "Steady brightness is verified on this device; other controls use a K99 V2-derived protocol and need device-level confirmation.",
+                                        "Only steady brightness has been verified on this device. Other hardware writes are still being matched against the G75 Pro protocol.",
                                     )),
                             )
                             .child(

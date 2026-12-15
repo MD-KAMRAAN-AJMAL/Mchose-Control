@@ -2,7 +2,7 @@ use crate::{
     device::open_wired_device,
     protocol::{
         LIGHTING_READ, PERFORMANCE_READ, read_vendor_block, send_key_layer_block,
-        send_lighting_block, send_performance_block,
+        send_lighting_block, send_performance_block, send_rgb_block,
     },
 };
 
@@ -26,6 +26,7 @@ pub(crate) struct KeyboardSnapshot {
     pub(crate) colors: Vec<(u8, u32)>,
     pub(crate) layer_entries: Vec<(&'static str, usize)>,
     pub(crate) first_led_rgb: u32,
+    pub(crate) led_colors: Vec<u32>,
 }
 
 fn validate_performance_block(block: &[u8]) -> Result<(), String> {
@@ -164,6 +165,76 @@ impl KeyboardService {
             |device, block| send_key_layer_block(device, layer, block),
             "key mapping",
         )
+    }
+
+    pub(crate) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String> {
+        if index >= 126 {
+            return Err("LED index must be from 0 through 125.".into());
+        }
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+        let original_perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+        validate_performance_block(&original_perf)?;
+        let original_rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378)?;
+        let mut updated_perf = original_perf.clone();
+        updated_perf[9] = 1;
+        updated_perf[10] = 21;
+        let mut updated_rgb = original_rgb.clone();
+        for (channel, value) in rgb.into_iter().enumerate() {
+            updated_rgb[channel * 126 + index] = value;
+        }
+
+        if updated_perf != original_perf {
+            modify_verified_block(
+                &device,
+                PERFORMANCE_READ,
+                128,
+                validate_performance_block,
+                |block| {
+                    block[9] = 1;
+                    block[10] = 21;
+                    Ok(())
+                },
+                send_performance_block,
+                "custom lighting mode",
+            )?;
+        }
+        let write = send_rgb_block(&device, &updated_rgb);
+        if write.is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
+        let verify =
+            write.and_then(|_| read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378));
+        if matches!(verify, Ok(ref value) if value == &updated_rgb) {
+            return Ok(());
+        }
+
+        let restore_rgb = send_rgb_block(&device, &original_rgb);
+        if restore_rgb.is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
+        let rgb_restored =
+            restore_rgb.and_then(|_| read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378));
+        let perf_restored = if updated_perf != original_perf {
+            let restore = send_performance_block(&device, &original_perf);
+            if restore.is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+            }
+            restore.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, 128))
+        } else {
+            Ok(original_perf.clone())
+        };
+        if matches!(rgb_restored, Ok(ref value) if value == &original_rgb)
+            && matches!(perf_restored, Ok(ref value) if value == &original_perf)
+        {
+            Err(format!(
+                "Per-key RGB readback failed ({verify:?}); original RGB and performance blocks restored and verified."
+            ))
+        } else {
+            Err(format!(
+                "Per-key RGB readback failed ({verify:?}); restore needs verification (RGB: {rgb_restored:?}, performance: {perf_restored:?})."
+            ))
+        }
     }
 }
 
@@ -347,6 +418,13 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         .collect();
     let first_led_rgb =
         (u32::from(rgb[0]) << 16) | (u32::from(rgb[126]) << 8) | u32::from(rgb[252]);
+    let led_colors = (0..126)
+        .map(|index| {
+            (u32::from(rgb[index]) << 16)
+                | (u32::from(rgb[126 + index]) << 8)
+                | u32::from(rgb[252 + index])
+        })
+        .collect();
     Ok(KeyboardSnapshot {
         device_label: label,
         battery_raw: battery[0],
@@ -366,6 +444,7 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         colors,
         layer_entries,
         first_led_rgb,
+        led_colors,
     })
 }
 

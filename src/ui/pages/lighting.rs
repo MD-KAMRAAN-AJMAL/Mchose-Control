@@ -133,6 +133,49 @@ impl Dashboard {
                 ));
             }
         }
+        let mut led_slots = Vec::new();
+        for index in 0..126 {
+            let color = self
+                .device_state
+                .as_ref()
+                .and_then(|state| state.led_colors.get(index).copied())
+                .unwrap_or(0x252b35);
+            led_slots.push(
+                div()
+                    .id(("led-slot", index))
+                    .w(px(24.))
+                    .h(px(24.))
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(gpui::rgb(if index == self.selected_led {
+                        GREEN
+                    } else {
+                        BORDER
+                    }))
+                    .bg(gpui::rgb(color))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_led = index;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut led_colors = Vec::new();
+        for (label, color) in [
+            ("Red", [255, 0, 0]),
+            ("Green", [0, 255, 0]),
+            ("Blue", [0, 0, 255]),
+            ("White", [255, 255, 255]),
+        ] {
+            let index = self.selected_led;
+            led_colors.push(lighting_button(
+                label,
+                std::sync::Arc::new(move || {
+                    crate::services::KeyboardService::set_per_key_color(index, color)
+                }),
+                cx,
+            ));
+        }
         let read = cx.listener(|this, _, _, cx| {
             this.lighting_message = "Reading current brightness…".into();
             run_lighting_action(
@@ -175,6 +218,18 @@ impl Dashboard {
                 lighting_section("Speed · current mode", speeds),
             )
             .when(has_color_field, |this| this.child(lighting_section("Color · current mode", colors)))
+            .child(
+                Self::surface()
+                    .p_5()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(Self::section_label("CUSTOM PER-LED RGB · 126 SLOTS"))
+                    .child(div().text_sm().text_color(gpui::rgb(TEXT)).child(format!("Selected LED {}", self.selected_led)))
+                    .child(div().flex().flex_wrap().gap_1().children(led_slots))
+                    .child(div().flex().flex_wrap().gap_2().children(led_colors))
+                    .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Applying a color switches to custom per-key mode. The original RGB and performance blocks are restored if readback fails. The write path follows the K99 V2 wired protocol and is not verified on this model.")),
+            )
             .child(
                 div()
                     .flex()
@@ -292,7 +347,7 @@ impl Dashboard {
             .child(Self::quick_card(
                 "PROTOCOL",
                 "Full-block safe update",
-                "The app reads the full performance block, changes only the brightness byte, then verifies every byte after writing. Other lighting effects are still locked pending validation.",
+                "Steady brightness is verified on the connected keyboard. Other effect and per-LED writes are implemented from the K99 V2 wired layout, with full-block readback and attempted rollback, but remain unverified on this model.",
                 "STEADY MODE",
             ))
     }
