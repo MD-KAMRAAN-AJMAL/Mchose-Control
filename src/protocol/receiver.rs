@@ -1,8 +1,8 @@
 //! Framing for the G75 Pro 2.4 GHz receiver protocol.
 //!
 //! The request and packet layout are ported from the community MchoseBar
-//! implementation. The macro table codec remains provisional: its structure
-//! is inferred from K99 V2 research and must be confirmed against G75 Pro.
+//! implementation. The macro table shape was cross-checked against Linux
+//! MCHOSE drivers and a guarded G75 Pro receiver write/read/restore test.
 
 pub(crate) const REPORT_ID: u8 = 0x13;
 pub(crate) const REPORT_LEN: usize = 19;
@@ -51,27 +51,6 @@ pub(crate) fn write_packets(command: u8, layer: u8, payload: &[u8]) -> Vec<[u8; 
             packet
         })
         .collect()
-}
-
-/// Provisional K99 V2-style macro table encoder. Macro slots contain a
-/// little-endian directory followed by length-prefixed UTF-8 names and 4-byte
-/// key events. G75 Pro receiver compatibility is not yet verified.
-pub(crate) fn provisional_macro_table(name: &str) -> Result<Vec<u8>, String> {
-    let name = name.as_bytes();
-    if !(2..=15).contains(&name.len()) {
-        return Err("Test macro name must be 2–15 UTF-8 bytes.".into());
-    }
-    // A harmless, unassigned two-event A tap, with a 50 ms gap.
-    let body_len = 1 + name.len() + 8;
-    let mut table = vec![0u8; 4 + body_len];
-    table[..2].copy_from_slice(&4u16.to_le_bytes());
-    table[2..4].copy_from_slice(&(body_len as u16).to_le_bytes());
-    table[4] = name.len() as u8;
-    table[5..5 + name.len()].copy_from_slice(name);
-    let event_at = 5 + name.len();
-    table[event_at..event_at + 4].copy_from_slice(&[0, 0, 50, 4]);
-    table[event_at + 4..event_at + 8].copy_from_slice(&[0x80, 0, 0, 4]);
-    Ok(table)
 }
 
 pub(crate) fn parse_packet(raw: &[u8], expected_command: u8) -> Result<ReceiverPacket, String> {

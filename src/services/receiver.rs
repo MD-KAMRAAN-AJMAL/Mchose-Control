@@ -133,11 +133,12 @@ pub(crate) fn read_key_layers() -> Result<String, String> {
             .map(|(index, _)| index.to_string())
             .collect::<Vec<_>>();
         output.push(format!(
-            "Layer {layer}: {}/{} packets, {} bytes; {populated} populated key records; HID A usage at slots [{}]; raw {:02x?}",
+            "Layer {layer}: {}/{} packets, {} bytes; {populated} populated key records; HID A usage at slots [{}]; reserved tail {:02x?}; raw {:02x?}",
             result.packets.len(),
             total,
             bytes.len(),
             a_slots.join(", "),
+            &bytes[KEY_DATA_LEN..504],
             &bytes[..KEY_DATA_LEN]
         ));
     }
@@ -190,7 +191,11 @@ pub(crate) fn write_macros_and_assign(
                 .iter()
                 .any(|byte| *byte != 0)
         {
-            return Err("Macro table readback did not match the saved macros.".into());
+            return Err(format!(
+                "Macro table readback differed. Expected {:02x?}, received {:02x?}.",
+                updated_macros.get(..20).unwrap_or(&updated_macros),
+                macro_readback.get(..20).unwrap_or(&macro_readback)
+            ));
         }
 
         keys_touched = true;
@@ -317,70 +322,129 @@ fn hid_usage(label: &str) -> Option<u8> {
     }
 }
 
-/// Guarded protocol experiment: store one unassigned inert macro, read it back,
-/// then restore the exact captured table and verify restoration.
-pub(crate) fn test_macro_roundtrip() -> Result<String, String> {
+/// Temporarily bind a B-tap macro to the existing A key, observe only A/B
+/// receiver key usages for 30 seconds, then restore both captured tables.
+pub(crate) fn test_macro_playback() -> Result<String, String> {
+    let (label, macro_backup, key_backup, a_slot) = {
+        let _transaction = RECEIVER_TRANSACTION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_api, device, label) = crate::device::open_receiver()?;
+        let macro_backup = read_complete_macro_table(&device)?;
+        if macro_backup.iter().any(|byte| *byte != 0) {
+            return Err(
+                "Refusing the isolated macro test because the device already has macros; no bytes were written.".into(),
+            );
+        }
+        let key_backup = read_key_layer_table(&device, 0)?;
+        let a_slots = key_backup[..KEY_DATA_LEN]
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, record)| *record == [0, 0, 0, 4])
+            .map(|(slot, _)| slot)
+            .collect::<Vec<_>>();
+        if a_slots.len() != 1 {
+            return Err(format!(
+                "Refusing the assignment test: expected one unmodified A key slot, found {}.",
+                a_slots.len()
+            ));
+        }
+        (label, macro_backup, key_backup, a_slots[0])
+    };
+
+    let probe = crate::services::local_library::LocalMacro {
+        name: "MBProbe".into(),
+        default_delay_ms: 50,
+        steps: vec![crate::services::local_library::MacroStep::Key("B".into())],
+    };
+    let setup_result = write_macros_and_assign(&[probe], "MBProbe", 0, a_slot, 1);
+    if let Err(error) = setup_result {
+        let restore_result = restore_receiver_macro_and_key_tables(&macro_backup, &key_backup, 0);
+        return match restore_result {
+            Ok(()) => Ok(format!(
+                "{label}\nPlayback setup failed ({error}); original macro and key tables were restored and verified."
+            )),
+            Err(restore_error) => Err(format!(
+                "CRITICAL: playback setup failed ({error}); restoration could not be verified ({restore_error})."
+            )),
+        };
+    }
+
+    let input_result = capture_macro_key_output();
+    let restore_result = restore_receiver_macro_and_key_tables(&macro_backup, &key_backup, 0);
+    match (input_result, restore_result) {
+        (Ok((saw_a, saw_b, count)), Ok(())) if saw_a && saw_b => Ok(format!(
+            "{label}\nPASS: macro and A-key assignment read back; input capture saw physical A and macro output B across {count} HID reports. Original macro and key tables were restored and verified."
+        )),
+        (Ok((saw_a, saw_b, count)), Ok(())) => Ok(format!(
+            "{label}\nAssignment readback passed; playback was not confirmed (A seen: {saw_a}, B output seen: {saw_b}, {count} reports). Original macro and key tables were restored and verified."
+        )),
+        (Err(test_error), Ok(())) => Ok(format!(
+            "{label}\nPlayback capture failed ({test_error}); original macro and key tables were restored and verified."
+        )),
+        (test_result, Err(restore_error)) => Err(format!(
+            "CRITICAL: macro/key restoration could not be verified ({restore_error}); playback result: {}",
+            test_result
+                .err()
+                .unwrap_or_else(|| "input capture completed".into())
+        )),
+    }
+}
+
+fn capture_macro_key_output() -> Result<(bool, bool, usize), String> {
+    use std::time::Instant;
+    let (_api, keyboards, collections) = crate::device::open_receiver_keyboard_inputs()?;
+    let mut report = [0u8; 64];
+    for keyboard in &keyboards {
+        while keyboard.read_timeout(&mut report, 5).unwrap_or(0) > 0 {}
+    }
+    std::fs::write(
+        "/tmp/mchose-receiver-macro-playback-ready.txt",
+        format!("Ready: press the physical A key once; macro output should be B. {collections}"),
+    )
+    .map_err(|error| format!("Could not create playback-ready marker: {error}"))?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut saw_a = false;
+    let mut saw_b = false;
+    let mut count = 0usize;
+    while Instant::now() < deadline && !(saw_a && saw_b) {
+        for keyboard in &keyboards {
+            let received = keyboard
+                .read_timeout(&mut report, 50)
+                .map_err(|error| format!("Reading receiver keyboard input failed: {error}"))?;
+            if received == 0 {
+                continue;
+            }
+            count += 1;
+            saw_a |= report[..received].contains(&4);
+            saw_b |= report[..received].contains(&5);
+        }
+    }
+    let _ = std::fs::remove_file("/tmp/mchose-receiver-macro-playback-ready.txt");
+    Ok((saw_a, saw_b, count))
+}
+
+fn restore_receiver_macro_and_key_tables(
+    macro_backup: &[u8],
+    key_backup: &[u8],
+    layer: u8,
+) -> Result<(), String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, label) = crate::device::open_receiver()?;
-    let backup = read_complete_macro_table(&device)?;
-    if backup.len() != crate::protocol::RECEIVER_MACRO_TABLE_LEN {
-        return Err(format!(
-            "Refusing to write: receiver macro backup is {} bytes; expected {}.",
-            backup.len(),
-            crate::protocol::RECEIVER_MACRO_TABLE_LEN
-        ));
+    let (_api, device, _) = crate::device::open_receiver()?;
+    let key_payload = key_write_payload(&key_backup[..KEY_DATA_LEN]);
+    write_key_layer(&device, layer, &key_payload)?;
+    let key_readback = read_key_layer_table(&device, layer)?;
+    if key_readback[..KEY_DATA_LEN] != key_backup[..KEY_DATA_LEN] {
+        return Err("Restored key table differs from its captured data.".into());
     }
-    if backup.iter().any(|byte| *byte != 0) {
-        return Err(
-            "Refusing the initial codec test: macro storage is non-empty, and this probe cannot safely preserve unknown entries.".into(),
-        );
+    write_macro_table(&device, macro_backup)?;
+    let macro_readback = read_complete_macro_table(&device)?;
+    if macro_readback != macro_backup {
+        return Err("Restored macro table differs from its captured data.".into());
     }
-    let test_table = crate::protocol::provisional_receiver_macro_table("MCProbe")?;
-    let mut log = vec![
-        label,
-        "Provisional receiver macro write test; test macro is not assigned to a key.".into(),
-    ];
-    let write_result = write_macro_table(&device, &test_table)
-        .and_then(|()| read_complete_macro_table(&device))
-        .and_then(|actual| {
-            if actual.get(..test_table.len()) == Some(test_table.as_slice())
-                && actual[test_table.len()..].iter().all(|byte| *byte == 0)
-            {
-                Ok(())
-            } else {
-                Err(format!(
-                    "Macro write packets were acknowledged, but readback differs. Expected first 20 bytes {:02x?}; receiver returned {:02x?}.",
-                    test_table.get(..20).unwrap_or(&test_table),
-                    actual.get(..20).unwrap_or(&actual)
-                ))
-            }
-        });
-    let restore_result = write_macro_table(&device, &backup)
-        .and_then(|()| read_complete_macro_table(&device))
-        .and_then(|actual| {
-            if actual == backup {
-                Ok(())
-            } else {
-                Err("Restoration readback differs from the original macro table.".into())
-            }
-        });
-    match (write_result, restore_result) {
-        (Ok(()), Ok(())) => log.push(
-            "PASS: test macro read back exactly; original all-zero table was restored and verified.".into(),
-        ),
-        (Err(test_error), Ok(())) => log.push(format!(
-            "Test did not pass ({test_error}); original table was restored and verified."
-        )),
-        (test_result, Err(restore_error)) => {
-            log.push(format!("CRITICAL: restore could not be verified: {restore_error}"));
-            if let Err(error) = test_result {
-                log.push(format!("Initial test result: {error}"));
-            }
-        }
-    }
-    Ok(log.join("\n"))
+    Ok(())
 }
 
 fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {

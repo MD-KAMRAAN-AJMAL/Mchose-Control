@@ -37,10 +37,12 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
-    if std::env::args().any(|arg| arg == "--test-receiver-macro-roundtrip") {
-        let result = crate::services::test_receiver_macro_roundtrip()
+    if std::env::args().any(|arg| {
+        arg == "--test-receiver-macro-playback" || arg == "--test-receiver-macro-roundtrip"
+    }) {
+        let result = crate::services::test_receiver_macro_playback()
             .unwrap_or_else(|error| format!("Macro test failed safely: {error}"));
-        let _ = std::fs::write("/tmp/mchose-receiver-macro-test.txt", &result);
+        let _ = std::fs::write("/tmp/mchose-receiver-macro-playback.txt", &result);
         println!("{result}");
         return;
     }

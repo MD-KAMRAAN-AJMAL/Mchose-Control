@@ -19,34 +19,54 @@ do not establish a usable wired G75 Pro protocol.
 
 ## 2.4 GHz receiver
 
-The community G75 Pro macOS project documents a separate receiver protocol:
-VID:PID `41E4:2001`, usage page `FF02`, report ID `0x13`, 19-byte frames, and
-14-byte response chunks. It names macro read command `0x43` and macro write
-command `0x03`, but does not define the macro payload or implement profile
-commands. The receiver now answers command `0x43` with 37 packets / 512 zero
-bytes, and the documented frame checksum validates. A guarded experiment wrote
-an unassigned two-event test macro using the K99 V2 macro-table encoding. The
-receiver acknowledged both write frames, but the subsequent macro read did not
-contain the test entry. The original all-zero table was written back and its
-readback matched byte-for-byte. This confirms the packet transport and restore
-path, but **does not confirm G75 Pro macro storage, payload layout, key
-assignment, or execution**. Device uploads remain disabled; local drafts are
-still available. The experimental command is
-`--test-receiver-macro-roundtrip`; it refuses non-empty or incomplete backups.
+The community G75 Pro macOS project documents receiver VID:PID `41E4:2001`,
+usage page `FF02`, report ID `0x13`, 19-byte frames, and 14-byte response
+chunks. It names macro read command `0x43` and write command `0x03`, but does
+not define the macro payload or implement profile commands. The receiver
+returns a 512-byte macro table and three 113-slot key-layer tables. The app's
+current macro-table decoder/encoder was inferred from public MCHOSE-compatible
+protocols, then exercised against this receiver.
 
-## Support boundary
+The app now supports saving named key/delay macros to the receiver and
+assigning one to a selected layer/raw key slot. A reversible check verified
+macro-table and key-layer readback, then restored the captured original tables
+and verified them byte-for-byte. This confirms storage and key assignment for
+the tested receiver path. It does not establish execution. A temporary A→B
+playback attempt read back the assignment and saw the physical A input, but no
+B output across 40 HID reports; the original tables were restored and verified.
+Possible causes include a macro event encoding mismatch or an input-report
+capture limitation. Until playback is confirmed, describe macro execution as
+unverified and avoid claiming full feature parity.
 
-The official MCHOSE manual lists G75 / G75 Pro but does not specify onboard
-profile commands. The generic M HUB guide lists macros and onboard profiles as
-platform features, which does not establish that each feature is supported by
-this G75 Pro model or connection mode. No G75 Pro profile command or receiver
-trace has been found. Keep onboard profile switching disabled until a model-
-specific command path and readback are established. Existing profiles are
-computer-local settings snapshots, not device profile slots.
+The 2.4 GHz receiver must be awake before vendor-channel requests; asleep
+requests time out. The current app asks users to wake the keyboard with a key
+press. Do not use the wired G75 Pro macro commands on the receiver or infer
+profile support from generic protocol sources.
+
+## Linux project comparison
+
+[`ddmt0000/MCHOSE-HUB`](https://github.com/ddmt0000/MCHOSE-HUB) documents a
+Rust implementation for K99 V2, wired and Compx 2.4 GHz receiver. Its macro
+codec helps compare event-table conventions, but its README explicitly limits
+model support and does not establish G75 Pro compatibility.
+
+[`brayanspagnol/OpenMHub`](https://github.com/brayanspagnol/OpenMHub) documents
+UT98/G98 V2 support. Its Sinowealth driver contains a G75 Pro-style identity
+value but its supported-model list excludes G75 Pro. Its macro read/write and
+assignment commands are useful protocol clues only; they are not proof that
+the G75 Pro uses the same payload or that playback works here.
+
+## Profiles
+
+No G75 Pro onboard profile command or receiver trace has been identified. The
+app's profiles are computer-local settings snapshots, not device profile
+slots. Keep onboard profile switching disabled until a model-specific command
+path and readback are established.
 
 Sources: `research/web-driver/cizhou-main.js`,
 `research/community-mchosebar/Sources/Core/Protocol.swift`,
-`research/community-mchosebar/Sources/Core/HIDTransport.swift`, and the
-K99 V2-only public protocol notes at
-https://github.com/ddmt0000/MCHOSE-HUB/blob/main/docs/protocol.md. The K99
-macro payload encoder is an unverified inference for G75 Pro.
+`research/community-mchosebar/Sources/Core/HIDTransport.swift`,
+[`ddmt0000/MCHOSE-HUB`](https://github.com/ddmt0000/MCHOSE-HUB),
+[`OpenMHub Sinowealth driver`](https://github.com/brayanspagnol/OpenMHub/blob/main/app/renderer/drivers/sinowealth.js),
+and its [README](https://github.com/brayanspagnol/OpenMHub). The K99 V2 macro
+payload encoder remains an inference for G75 Pro.
