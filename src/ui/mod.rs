@@ -291,7 +291,7 @@ impl Render for Dashboard {
                                             .text_sm()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(gpui::rgb(TEXT))
-                                            .child("MCHOSE HUB"),
+                                            .child("MCHOSE CONTROL"),
                                     )
                                     .child(
                                         div()
@@ -333,7 +333,7 @@ impl Render for Dashboard {
                                 div()
                                     .text_xs()
                                     .text_color(gpui::rgb(0x5b6270))
-                                    .child("v0.2 · Obsidian Studio"),
+                                    .child("v1.0.0 · Obsidian Studio"),
                             ),
                     ),
             )
