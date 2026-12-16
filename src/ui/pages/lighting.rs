@@ -268,22 +268,21 @@ impl Dashboard {
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_6()
             .child(
-                Self::surface()
-                    .p_5()
+                div()
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap_3()
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(Self::section_label("PRESET EFFECTS · MODE 0–21"))
-                            .child(Self::status_chip(
+                            .child(Self::section_label("EFFECT"))
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(
                                 format!(
-                                    "{} · Lvl {}/9 · {}",
+                                    "{}  /  Brightness {} of 9  /  {}",
                                     self.device_state
                                         .as_ref()
                                         .map(|s| s.effect_name)
@@ -291,8 +290,6 @@ impl Dashboard {
                                     active_brightness,
                                     if active_multi { "Multi-color" } else { "Single color" }
                                 ),
-                                ACCENT_BRIGHT,
-                                ACCENT_SURFACE,
                             )),
                     )
                     .child(div().flex().flex_wrap().gap_2().children(effect_buttons)),
@@ -303,32 +300,32 @@ impl Dashboard {
                     .flex_wrap()
                     .gap_4()
                     .child(
-                        Self::surface()
+                        div()
                             .flex_1()
                             .min_w(px(280.))
                             .p_5()
                             .flex()
                             .flex_col()
                             .gap_3()
-                            .child(Self::section_label("BRIGHTNESS LEVEL (1–9)"))
+                            .child(Self::section_label("BRIGHTNESS"))
                             .child(div().flex().flex_wrap().gap_2().children(brightness_buttons)),
                     )
                     .child(
-                        Self::surface()
+                        div()
                             .flex_1()
                             .min_w(px(280.))
                             .p_5()
                             .flex()
                             .flex_col()
                             .gap_3()
-                            .child(Self::section_label("ANIMATION SPEED & COLOR MODE"))
+                            .child(Self::section_label("MOTION & COLOR"))
                             .child(div().flex().flex_wrap().gap_2().children(speed_buttons))
                             .child(div().flex().flex_wrap().gap_2().children(color_modes)),
                     ),
             )
             .when(has_color_field, |page| {
                 page.child(
-                    Self::surface()
+                    div()
                         .p_5()
                         .flex()
                         .flex_col()
@@ -338,19 +335,19 @@ impl Dashboard {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child(Self::section_label("EFFECT SINGLE COLOR"))
+                                .child(Self::section_label("EFFECT COLOR"))
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(gpui::rgb(MUTED))
-                                        .child("Picking a color automatically sets Single Color so it displays immediately"),
+                                        .child("Choosing a swatch switches to single color."),
                                 ),
                         )
                         .child(div().flex().flex_wrap().gap_2().children(effect_color_buttons)),
                 )
             })
             .child(
-                Self::surface()
+                div()
                     .p_5()
                     .flex()
                     .flex_col()
@@ -367,7 +364,7 @@ impl Dashboard {
                                     .flex()
                                     .flex_col()
                                     .gap_1()
-                                    .child(Self::section_label("CUSTOM PER-KEY RGB STUDIO (MODE 21)"))
+                                    .child(Self::section_label("PER-KEY LIGHTING"))
                                     .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(format!(
                                         "Selected: {} (LED slot {:02}) · Choose a brush color and click any physical key",
                                         selected_key_label, selected_slot

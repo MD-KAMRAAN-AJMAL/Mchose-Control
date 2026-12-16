@@ -43,13 +43,16 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         });
 
         profiles.push(
-            Dashboard::surface()
-                .p_4()
+            div()
+                .w_full()
+                .py_4()
                 .flex()
                 .flex_wrap()
-                .gap_4()
+                .gap_3()
                 .items_center()
                 .justify_between()
+                .border_b_1()
+                .border_color(gpui::rgb(BORDER))
                 .child(
                     div()
                         .flex_1()
@@ -155,16 +158,24 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .flex_col()
         .gap_4()
         .child(
-            Dashboard::surface()
-                .p_5()
+            div()
+                .w_full()
+                .pb_4()
+                .mb_2()
+                .border_b_1()
+                .border_color(gpui::rgb(BORDER))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap_4()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(gpui::px(240.))
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_2()
                         .child(
                             div()
                                 .text_sm()
@@ -176,7 +187,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             div()
                                 .text_xs()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Each profile captures performance, lighting colors, all 3 key layers, and per-key RGB."),
+                            .child("Snapshots include performance, lighting, three key layers, and per-key RGB."),
                         ),
                 )
                 .child(
@@ -197,11 +208,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         )
         .when(this.library.profiles.is_empty(), |page| {
             page.child(
-                Dashboard::surface()
-                    .p_5()
-                    .text_xs()
-                    .text_color(gpui::rgb(MUTED))
-                    .child("No saved profiles yet. Click '+ Save Current Keyboard State' to store your active G75 Pro configuration."),
+                div()
+                    .py_8()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child("No profiles saved"))
+                    .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Save the keyboard’s current setup to keep a local snapshot.")),
             )
         })
         .children(profiles)

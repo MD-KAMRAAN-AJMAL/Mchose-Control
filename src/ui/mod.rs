@@ -143,12 +143,8 @@ impl Dashboard {
             .text_color(gpui::rgb(if active { TEXT } else { MUTED }))
             .cursor_pointer()
             .hover(|s| {
-                s.bg(gpui::rgb(if active {
-                    ACCENT_SURFACE
-                } else {
-                    PANEL
-                }))
-                .text_color(gpui::rgb(TEXT))
+                s.bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL }))
+                    .text_color(gpui::rgb(TEXT))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page = page;
@@ -251,7 +247,7 @@ impl Render for Dashboard {
             .text_color(gpui::rgb(TEXT))
             .child(
                 div()
-                    .w(px(224.))
+                    .w(px(204.))
                     .h_full()
                     .bg(gpui::rgb(SIDEBAR_BG))
                     .border_r_1()
@@ -259,7 +255,7 @@ impl Render for Dashboard {
                     .p_4()
                     .flex()
                     .flex_col()
-                    .gap_5()
+                    .gap_4()
                     .child(
                         div()
                             .flex()
@@ -346,7 +342,7 @@ impl Render for Dashboard {
                     .flex_col()
                     .child(
                         div()
-                            .h(px(68.))
+                            .h(px(60.))
                             .px_7()
                             .bg(gpui::rgb(SIDEBAR_BG))
                             .border_b_1()
@@ -422,10 +418,10 @@ impl Render for Dashboard {
                             .id("page-scroll")
                             .flex_1()
                             .overflow_y_scroll()
-                            .p_6()
+                            .p_5()
                             .flex()
                             .flex_col()
-                            .gap_5()
+                            .gap_4()
                             .child(page_content),
                     )
                     .child(

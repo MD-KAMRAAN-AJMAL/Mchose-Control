@@ -7,7 +7,7 @@ use super::super::*;
 
 pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gpui::Div {
     let mut layer_buttons = Vec::new();
-    for (index, label) in [(0u8, "Default Layer"), (1, "Fn Layer"), (2, "Fn2 Layer")] {
+    for (index, label) in [(0u8, "Default"), (1, "Fn"), (2, "Fn2")] {
         layer_buttons.push(Dashboard::pill_button(
             ("key-layer", usize::from(index)),
             label,
@@ -189,16 +189,22 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     div()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap_5()
         .child(
-            Dashboard::surface()
-                .p_4()
+            div()
+                .w_full()
+                .px_4()
+                .py_3()
+                .rounded_lg()
+                .bg(gpui::rgb(PANEL))
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_3()
-                .child(div().flex().flex_wrap().gap_2().children(layer_buttons))
+                .child(div().flex().items_center().gap_3()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child("Layer"))
+                    .child(div().flex().flex_wrap().gap_2().children(layer_buttons)))
                 .child(
                     div()
                         .flex()
@@ -263,7 +269,6 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         )),
                 ),
         )
-        .child(Dashboard::section_label("KEYBOARD LAYOUT  ·  SELECT A KEY"))
         .when(
             this.device_state
                 .as_ref()
@@ -272,12 +277,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 page.child(
                     div()
                         .px_4()
-                        .py_3()
+                        .py_2()
                         .rounded_lg()
                         .bg(gpui::rgb(AMBER_SURFACE))
-                        .border_1()
-                        .border_color(gpui::rgb(AMBER))
-                        .text_xs()
+                        .text_sm()
                         .text_color(gpui::rgb(TEXT))
                         .child("Built-in Mac Mode (0x02) is currently active on hardware. Applying any Layer 0 remap automatically switches macSwitch to 0 (Windows/Custom Mode) so your binding executes physically."),
                 )
@@ -285,16 +288,18 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         )
         .child(keyboard)
         .child(
-            Dashboard::surface()
+            div()
                 .p_5()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap_3()
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
+                        .gap_3()
                         .child(
                             div()
                                 .flex()
@@ -314,7 +319,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_sm()
                                         .text_color(gpui::rgb(ACCENT_BRIGHT))
                                         .child(format!("Current binding: {current_decoded}")),
                                 ),
@@ -349,7 +354,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         }),
                 )
                 .child(div().h(px(1.)).w_full().bg(gpui::rgb(BORDER)))
-                .child(Dashboard::section_label("CHOOSE A BINDING"))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!("Choose an action for {}", selected_name)))
                 .child(div().flex().flex_wrap().gap_2().children(categories))
                 .child(div().flex().flex_wrap().gap_2().children(action_buttons))
                 .when(this.action_busy, |card| {

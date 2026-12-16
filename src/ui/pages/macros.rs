@@ -63,11 +63,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         macro_cards.push(
             div()
                 .id(("macro-card", index))
-                .p_4()
-                .rounded_xl()
-                .border_1()
+                .px_1()
+                .py_3()
+                .border_b_1()
                 .border_color(gpui::rgb(if selected { ACCENT_BRIGHT } else { BORDER }))
-                .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL }))
+                .bg(gpui::rgb(BG))
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -220,10 +220,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     .justify_between()
                     .px_3()
                     .py_2()
-                    .rounded_lg()
-                    .bg(gpui::rgb(PANEL_2))
-                    .border_1()
-                    .border_color(gpui::rgb(BORDER))
+                    .rounded_md()
+                    .bg(gpui::rgb(PANEL))
                     .child(div().text_xs().text_color(gpui::rgb(TEXT)).child(text))
                     .child(
                         div()
@@ -483,11 +481,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .flex_col()
         .gap_4()
         .child(
-            Dashboard::surface()
-                .p_5()
+            div()
+                .p_2()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap_2()
                 .child(
                     div()
                         .flex()
@@ -498,7 +496,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(Dashboard::section_label("ASSIGNMENT · SELECT A TRIGGER KEY"))
+                    .child(Dashboard::section_label("ASSIGN TO A KEY"))
                                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!(
                                     "Target Trigger: Key '{}' (Slot {:02}) · {} Layer",
                                     target_key_name,
@@ -506,7 +504,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     ["Default", "Fn", "Fn2"][this.selected_layer as usize]
                                 ))),
                         )
-                        .child(div().flex().gap_2().children(layer_buttons)),
+                    .child(div().flex().gap_2().children(layer_buttons)),
                 )
                 .child(target_keyboard)
                 .child(
@@ -526,10 +524,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .flex_wrap()
                 .gap_4()
                 .child(
-                    Dashboard::surface()
+                    div()
                         .flex_1()
                         .min_w(px(340.))
-                        .p_5()
+                        .py_2()
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -570,10 +568,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 )
                 .when(active_macro.is_some(), |row| {
                     row.child(
-                        Dashboard::surface()
+                        div()
                             .flex_1()
                             .min_w(px(380.))
-                            .p_5()
+                            .py_2()
                             .flex()
                             .flex_col()
                             .gap_3()
@@ -582,7 +580,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(Dashboard::section_label("SEQUENCE EDITOR"))
+                                    .child(Dashboard::section_label("BUILD SEQUENCE"))
                                     .child(
                                         div()
                                             .flex()

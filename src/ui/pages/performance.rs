@@ -218,11 +218,17 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     .child("Connect and sync the G75 Pro to view current settings. Changes are verified against the keyboard."),
             )
         })
-        .child(performance_card("Polling rate", "USB-C and 2.4 GHz report frequency", rate_buttons))
-        .child(performance_card("Response", "Choose the balance between speed and standard latency", latency_buttons))
-        .child(performance_card("Operating mode", "Custom layers and macros require Windows / Custom mode", mac_buttons))
-        .child(performance_card("Windows key", "Lock or unlock the Windows key in custom mode", win_buttons))
-        .child(performance_card("Wireless power", "Set how long the keyboard waits before sleeping", sleep_buttons))
+        .child(performance_group("DEVICE RESPONSE", vec![
+            performance_row("Polling rate", "USB-C and 2.4 GHz report frequency", rate_buttons),
+            performance_row("Latency", "Choose the response profile", latency_buttons),
+        ]))
+        .child(performance_group("KEYBOARD BEHAVIOR", vec![
+            performance_row("Operating mode", "Custom mode enables remaps and macros", mac_buttons),
+            performance_row("Windows key", "Lock is available in custom mode", win_buttons),
+        ]))
+        .child(performance_group("WIRELESS", vec![
+            performance_row("Sleep after", "Idle timeout for the wireless keyboard", sleep_buttons),
+        ]))
         .child(
             Dashboard::surface()
                 .p_5()
@@ -238,28 +244,56 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         )
 }
 
-fn performance_card(
+fn performance_group(title: &'static str, rows: Vec<gpui::Div>) -> gpui::Div {
+    Dashboard::surface()
+        .px_5()
+        .py_2()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .py_3()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(gpui::rgb(MUTED))
+                .child(title),
+        )
+        .children(rows)
+}
+
+fn performance_row(
     title: &'static str,
     description: &'static str,
     buttons: Vec<gpui::AnyElement>,
 ) -> gpui::Div {
-    Dashboard::surface()
-        .p_5()
+    div()
+        .w_full()
+        .py_4()
+        .border_t_1()
+        .border_color(gpui::rgb(BORDER))
         .flex()
-        .flex_col()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
         .gap_3()
         .child(
             div()
+                .flex_1()
+                .min_w(px(180.))
+                .flex()
+                .flex_col()
+                .gap_1()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui::rgb(TEXT))
-                .child(title),
+                .child(title)
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(gpui::rgb(MUTED))
+                        .child(description),
+                ),
         )
-        .child(
-            div()
-                .text_xs()
-                .text_color(gpui::rgb(MUTED))
-                .child(description),
-        )
-        .child(div().flex().flex_wrap().gap_2().children(buttons))
+        .child(div().flex().flex_wrap().gap_1().children(buttons))
 }
