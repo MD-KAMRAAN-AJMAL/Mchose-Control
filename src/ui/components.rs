@@ -65,16 +65,33 @@ impl Dashboard {
                         .child(message.to_string()),
                 )
                 .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
-                    "Read-only · protocol based on the documented K99 V2 wired layout; model not confirmed",
+                    "Supports MCHOSE G75 Pro over USB-C wired cable or 2.4 GHz wireless receiver.",
                 ));
         };
 
+        let sleep_label = if snapshot.sleep_raw == 0 {
+            "Never".to_string()
+        } else {
+            format!("{} min", snapshot.sleep_raw / 2)
+        };
+        let mode_label = if snapshot.mac_mode == 2 {
+            "Mac mode (built-in layout)"
+        } else if snapshot.mac_mode == 0 {
+            "Windows / Custom (macros active)"
+        } else {
+            "Other mode"
+        };
         let metrics = [
             (
-                "BATTERY REPORT · RAW",
-                format!("0x{:02X}", snapshot.battery_raw),
+                if snapshot.is_wireless {
+                    "BATTERY · 2.4 GHZ"
+                } else {
+                    "CONNECTION · WIRED"
+                },
+                format!("{}%", snapshot.battery_raw.min(100)),
                 format!(
-                    "Status byte 0x{:02X} · USB meaning unconfirmed",
+                    "{} · status 0x{:02X}",
+                    if snapshot.is_wireless { "2.4 GHz wireless" } else { "USB-C wired" },
                     snapshot.battery_status_raw
                 ),
             ),
@@ -82,8 +99,10 @@ impl Dashboard {
                 "LIGHTING",
                 snapshot.effect_name.to_string(),
                 format!(
-                    "Mode {} · {}% brightness",
-                    snapshot.effect_mode, snapshot.brightness
+                    "Level {}/9 · speed {}/5 · {}",
+                    snapshot.brightness,
+                    snapshot.lighting_speed + 1,
+                    if snapshot.lighting_multicolor { "Multi-color" } else { "Single color" }
                 ),
             ),
             (
@@ -92,16 +111,15 @@ impl Dashboard {
                 format!("{} latency", snapshot.latency),
             ),
             (
-                "SLEEP VALUE · RAW",
-                format!("0x{:02X}", snapshot.sleep_raw),
+                "SLEEP & MODE",
+                sleep_label,
                 format!(
-                    "Win key {} · Mac mode {} · sleep mapping unconfirmed",
+                    "{mode_label} · Win key {}",
                     match snapshot.win_key_locked {
                         Some(true) => "locked",
                         Some(false) => "unlocked",
                         None => "unknown",
                     },
-                    snapshot.mac_mode
                 ),
             ),
         ];

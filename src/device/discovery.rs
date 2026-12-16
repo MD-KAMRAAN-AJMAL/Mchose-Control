@@ -48,19 +48,25 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
                     .into_iter()
                     .collect::<Vec<_>>()
                     .join(" · ");
-                let permission = if vendor_id == 0x258a && product_id == 0x010c {
+                let permission = if (vendor_id == 0x258a && product_id == 0x010c)
+                    || (vendor_id == 0x41e4 && product_id == 0x2001)
+                {
+                    let target_page = if vendor_id == 0x41e4 { 0xff02 } else { 0xff00 };
                     usage_records
                         .iter()
-                        .find(|(_, page, _)| *page == 0xff00)
+                        .find(|(_, page, _)| *page == target_page)
                         .and_then(|(interface, _, _)| {
                             api.device_list().find(|d| {
                                 d.vendor_id() == vendor_id
                                     && d.product_id() == product_id
                                     && d.interface_number() == *interface
-                                    && d.usage_page() == 0xff00
+                                    && d.usage_page() == target_page
                             })
                         })
                         .map(|d| match api.open_path(d.path()) {
+                            Ok(_) if vendor_id == 0x41e4 => {
+                                "2.4 GHz receiver open · MCHOSE G75 Pro".to_string()
+                            }
                             Ok(_) => {
                                 "Vendor HID open · shared USB ID; model protocol checked separately"
                                     .to_string()

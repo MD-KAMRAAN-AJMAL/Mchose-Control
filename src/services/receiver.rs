@@ -13,7 +13,17 @@ static RECEIVER_TRANSACTION: Mutex<()> = Mutex::new(());
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const BATTERY_READ: u8 = 0x4a;
 const PERFORMANCE_READ: u8 = 0x44;
+const PERFORMANCE_WRITE: u8 = 0x04;
+const DIY_RGB_READ: u8 = 0x42;
+const DIY_RGB_WRITE: u8 = 0x02;
+const LIGHT_COLOR_READ: u8 = 0x49;
+const LIGHT_COLOR_WRITE: u8 = 0x09;
 const MACRO_WRITE: u8 = 0x03;
+
+use crate::services::{
+    keyboard::{KeyboardSnapshot, build_snapshot, color_offset, validate_performance_block},
+    local_library::LocalProfile,
+};
 
 fn keyboard_report_usages(report: &[u8]) -> BTreeSet<u8> {
     // The receiver exposes a 20-byte vendor report alongside the standard
@@ -56,7 +66,7 @@ pub(crate) fn read_macro_raw() -> Result<String, String> {
     let mut output = vec![
         label,
         format!(
-            "Read-only receiver macro query (request 0x43 with M HUB selector 10 03 02; accepted reply 0x43); no configuration writes sent."
+            "Read-only receiver macro query (page-0 request 0x43; accepted reply 0x43); no configuration writes sent."
         ),
         format!(
             "Wake reads: battery packets {}, performance packets {}.",
@@ -321,6 +331,7 @@ pub(crate) fn write_macros_and_assign(
         .unwrap_or_else(|error| error.into_inner());
     let (_api, device, _) = crate::device::open_receiver()?;
     let original_macros = read_complete_macro_table(&device)?;
+    let original_perf = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
     let original_keys = read_key_layer_table(&device, layer)?;
     let mut macros = crate::protocol::decode_macro_table(&original_macros)?;
     for draft in drafts {
@@ -341,30 +352,28 @@ pub(crate) fn write_macros_and_assign(
     let macro_index = u8::try_from(macro_index)
         .map_err(|_| "Receiver macro index exceeds the one-byte key record limit.")?;
     let assignment = crate::protocol::receiver_macro_key_record(macro_index, mode)?;
-    let expected_assignment = crate::protocol::receiver_macro_key_readback_record(
-        &updated_macros,
-        usize::from(macro_index),
-        mode,
-    )?;
     updated_keys[offset..offset + 4].copy_from_slice(&assignment);
     let key_write = key_write_payload(&updated_keys);
 
     let mut macro_touched = false;
     let mut keys_touched = false;
+    let mut perf_touched = false;
     let operation: Result<(), String> = (|| {
         macro_touched = true;
         write_macro_table(&device, &updated_macros)?;
         let macro_readback = read_complete_macro_table(&device)?;
-        if macro_readback[..updated_macros.len()] != updated_macros {
+        let mut expected_macros = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
+        expected_macros[..updated_macros.len()].copy_from_slice(&updated_macros);
+        if macro_readback != expected_macros {
             let first_difference = macro_readback
                 .iter()
-                .zip(updated_macros.iter().chain(std::iter::repeat(&0)))
+                .zip(expected_macros.iter())
                 .position(|(actual, expected)| actual != expected);
             let (offset, expected, actual) = first_difference
                 .map(|offset| {
                     (
                         offset,
-                        updated_macros.get(offset).copied().unwrap_or(0),
+                        expected_macros.get(offset).copied().unwrap_or(0),
                         macro_readback.get(offset).copied().unwrap_or(0),
                     )
                 })
@@ -377,12 +386,10 @@ pub(crate) fn write_macros_and_assign(
         keys_touched = true;
         write_key_layer(&device, layer, &key_write)?;
         let key_readback = read_key_layer_table(&device, layer)?;
-        let mut expected_key_readback = updated_keys.clone();
-        expected_key_readback[offset..offset + 4].copy_from_slice(&expected_assignment);
-        if key_readback[..KEY_DATA_LEN] != expected_key_readback {
+        if key_readback[..KEY_DATA_LEN] != updated_keys {
             let differing_record = key_readback[..KEY_DATA_LEN]
                 .chunks_exact(4)
-                .zip(expected_key_readback.chunks_exact(4))
+                .zip(updated_keys.chunks_exact(4))
                 .enumerate()
                 .find(|(_, (actual, expected))| actual != expected);
             return Err(differing_record
@@ -393,11 +400,37 @@ pub(crate) fn write_macros_and_assign(
                 })
                 .unwrap_or_else(|| "Macro key assignment did not match the key-layer readback.".into()));
         }
+
+        // G75 Pro firmware ignores Layer 0 custom bindings/macros while macSwitch != 0.
+        if original_perf[27] != 0 {
+            perf_touched = true;
+            let mut updated_perf = original_perf.clone();
+            updated_perf[27] = 0;
+            write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &updated_perf)?;
+            let perf_readback = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
+            if perf_readback != updated_perf {
+                return Err("Switching out of Mac mode to activate macros could not be verified.".into());
+            }
+        }
         Ok(())
     })();
 
     if let Err(operation_error) = operation {
         let mut rollback_errors = Vec::new();
+        if perf_touched {
+            if let Err(error) = write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &original_perf)
+                .and_then(|()| read_assembled(&device, PERFORMANCE_READ, 128, "performance"))
+                .and_then(|readback| {
+                    if readback == original_perf {
+                        Ok(())
+                    } else {
+                        Err("Performance block restore differed from the captured data.".into())
+                    }
+                })
+            {
+                rollback_errors.push(format!("performance: {error}"));
+            }
+        }
         if keys_touched {
             let backup = key_write_payload(&original_keys[..KEY_DATA_LEN]);
             if let Err(error) = write_key_layer(&device, layer, &backup)
@@ -494,6 +527,7 @@ fn hid_usage(label: &str) -> Option<u8> {
         "Shift" => Some(0xe1),
         "Control" => Some(0xe0),
         "Alt" => Some(0xe2),
+        "Command" => Some(0xe3),
         "Enter" => Some(40),
         "Space" => Some(44),
         "Backspace" => Some(42),
@@ -514,16 +548,13 @@ fn hid_usage(label: &str) -> Option<u8> {
 /// Temporarily bind a B-tap macro to the existing A key, observe only A/B
 /// receiver key usages for 60 seconds, then restore both captured tables.
 pub(crate) fn test_macro_playback() -> Result<String, String> {
-    let (label, macro_backup, key_backup, a_slot) = {
+    let (label, macro_backup, key_backup, perf_backup, a_slot) = {
         let _transaction = RECEIVER_TRANSACTION
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let (_api, device, label) = crate::device::open_receiver()?;
-        // The G75 Pro receiver can have its vendor channel asleep even while
-        // keyboard input is still passing through. These read-only queries
-        // are the same wake sequence used before the macro-table probe.
-        let _ = read_receiver_payload(&device, BATTERY_READ)?;
-        let _ = read_receiver_payload(&device, PERFORMANCE_READ)?;
+        wake_receiver(&device)?;
+        let perf_backup = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
         let macro_backup = read_complete_macro_table(&device)?;
         if macro_backup.iter().any(|byte| *byte != 0) {
             return Err(
@@ -543,7 +574,7 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
                 a_slots.len()
             ));
         }
-        (label, macro_backup, key_backup, a_slots[0])
+        (label, macro_backup, key_backup, perf_backup, a_slots[0])
     };
 
     let probe = crate::services::local_library::LocalMacro {
@@ -553,10 +584,11 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
     };
     let setup_result = write_macros_and_assign(&[probe], "MBProbe", 0, a_slot, 1);
     if let Err(error) = setup_result {
-        let restore_result = restore_receiver_macro_and_key_tables(&macro_backup, &key_backup, 0);
+        let restore_result =
+            restore_receiver_macro_key_and_perf(&macro_backup, &key_backup, 0, &perf_backup);
         return match restore_result {
             Ok(()) => Ok(format!(
-                "{label}\nPlayback setup failed ({error}); original macro and key tables were restored and verified."
+                "{label}\nPlayback setup failed ({error}); original macro, key, and performance tables were restored and verified."
             )),
             Err(restore_error) => Err(format!(
                 "CRITICAL: playback setup failed ({error}); restoration could not be verified ({restore_error})."
@@ -565,16 +597,17 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
     }
 
     let input_result = capture_macro_key_output();
-    let restore_result = restore_receiver_macro_and_key_tables(&macro_backup, &key_backup, 0);
+    let restore_result =
+        restore_receiver_macro_key_and_perf(&macro_backup, &key_backup, 0, &perf_backup);
     match (input_result, restore_result) {
         (Ok(usages), Ok(())) => Ok(format!(
-            "{label}\nMacro table and macro key record read back. After the single-key prompt, captured HID key-down usages: {usages:02x?}. Compare this sequence with the physical key press to confirm playback; raw readback alone does not prove firmware execution. Original macro and key tables were restored and verified."
+            "{label}\nMacro table, macro key record, and Windows-layer mode read back. After the single-key prompt, captured HID key-down usages: {usages:02x?}. Compare this sequence with the physical key press to confirm playback. Original macro, key, and performance tables were restored and verified."
         )),
         (Err(test_error), Ok(())) => Ok(format!(
-            "{label}\nPlayback capture failed ({test_error}); original macro and key tables were restored and verified."
+            "{label}\nPlayback capture failed ({test_error}); original macro, key, and performance tables were restored and verified."
         )),
         (test_result, Err(restore_error)) => Err(format!(
-            "CRITICAL: macro/key restoration could not be verified ({restore_error}); playback result: {}",
+            "CRITICAL: macro/key/performance restoration could not be verified ({restore_error}); playback result: {}",
             test_result
                 .err()
                 .unwrap_or_else(|| "input capture completed".into())
@@ -585,12 +618,13 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
 /// Temporarily remap the protocol slot carrying HID A to HID B, so the user
 /// can verify that this receiver slot changes the physical A key.
 pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
-    let (label, layer, key_backup, a_slot) = {
+    let (label, layer, key_backup, perf_backup, a_slot) = {
         let _transaction = RECEIVER_TRANSACTION
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let (_api, device, label) = crate::device::open_receiver()?;
-        let _ = read_complete_macro_table(&device)?;
+        wake_receiver(&device)?;
+        let perf_backup = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
         let layer = 0;
         let key_backup = read_key_layer_table(&device, layer)?;
         let a_slots = key_backup[..KEY_DATA_LEN]
@@ -605,7 +639,7 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
                 a_slots.len()
             ));
         }
-        (label, layer, key_backup, a_slots[0])
+        (label, layer, key_backup, perf_backup, a_slots[0])
     };
 
     let mut updated_keys = key_backup[..KEY_DATA_LEN].to_vec();
@@ -620,16 +654,25 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
         if readback[..KEY_DATA_LEN] != updated_keys {
             return Err("Temporary A-to-B key-layer readback differed.".into());
         }
+        if perf_backup[27] != 0 {
+            let mut updated_perf = perf_backup.clone();
+            updated_perf[27] = 0;
+            write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &updated_perf)?;
+            let perf_readback = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
+            if perf_readback != updated_perf {
+                return Err("Temporary Windows-mode switch readback differed.".into());
+            }
+        }
         Ok(())
     })();
     if let Err(error) = setup_result {
-        let restore = restore_receiver_key_table(&key_backup, layer);
+        let restore = restore_receiver_key_and_perf(&key_backup, layer, &perf_backup);
         return match restore {
             Ok(()) => Ok(format!(
-                "{label}\nSlot-check setup failed ({error}); original key layer was restored and verified."
+                "{label}\nSlot-check setup failed ({error}); original key and performance tables were restored and verified."
             )),
             Err(restore_error) => Err(format!(
-                "CRITICAL: slot-check setup failed ({error}); key-layer restore failed ({restore_error})."
+                "CRITICAL: slot-check setup failed ({error}); key/performance restore failed ({restore_error})."
             )),
         };
     }
@@ -646,8 +689,14 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
         )
         .map_err(|error| format!("Could not create slot-test marker: {error}"))?;
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut finish_after: Option<Instant> = None;
         let mut reports = Vec::new();
         while std::time::Instant::now() < deadline {
+            if let Some(end) = finish_after
+                && Instant::now() >= end
+            {
+                break;
+            }
             for keyboard in &keyboards {
                 let received = keyboard
                     .read_timeout(&mut report, 50)
@@ -656,6 +705,9 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
                     && reports.len() < 20
                     && report[..received].iter().any(|byte| *byte != 0)
                 {
+                    if finish_after.is_none() {
+                        finish_after = Some(Instant::now() + Duration::from_millis(900));
+                    }
                     reports.push(format!("{:02x?}", &report[..received]));
                 }
             }
@@ -663,18 +715,18 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
         let _ = std::fs::remove_file("/tmp/mchose-receiver-slot-test-ready.txt");
         Ok(reports)
     })();
-    let restore_result = restore_receiver_key_table(&key_backup, layer);
+    let restore_result = restore_receiver_key_and_perf(&key_backup, layer, &perf_backup);
     match (input_result, restore_result) {
         (Ok(reports), Ok(())) => Ok(format!(
-            "{label}\nTemporarily remapped default-layer raw slot {a_slot} from A to B; captured {} non-empty reports: {}\nOriginal key layer restored and verified.",
+            "{label}\nTemporarily remapped default-layer raw slot {a_slot} from A to B; captured {} non-empty reports: {}\nOriginal key layer and performance settings restored and verified.",
             reports.len(),
             reports.join("; ")
         )),
         (Err(error), Ok(())) => Ok(format!(
-            "{label}\nSlot input capture failed ({error}); original key layer restored and verified."
+            "{label}\nSlot input capture failed ({error}); original key layer and performance settings restored and verified."
         )),
         (_, Err(error)) => Err(format!(
-            "CRITICAL: original key layer restoration could not be verified ({error})."
+            "CRITICAL: original key/performance restoration could not be verified ({error})."
         )),
     }
 }
@@ -723,45 +775,398 @@ fn capture_macro_key_output() -> Result<Vec<u8>, String> {
     Ok(usages)
 }
 
-fn restore_receiver_macro_and_key_tables(
-    macro_backup: &[u8],
+fn restore_receiver_key_and_perf(
     key_backup: &[u8],
     layer: u8,
+    perf_backup: &[u8],
 ) -> Result<(), String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (_api, device, _) = crate::device::open_receiver()?;
-    let key_payload = key_write_payload(&key_backup[..KEY_DATA_LEN]);
-    write_key_layer(&device, layer, &key_payload)?;
+    write_key_layer(&device, layer, &key_write_payload(&key_backup[..KEY_DATA_LEN]))?;
     let key_readback = read_key_layer_table(&device, layer)?;
     if key_readback[..KEY_DATA_LEN] != key_backup[..KEY_DATA_LEN] {
         return Err("Restored key table differs from its captured data.".into());
     }
+    write_receiver_packets(&device, PERFORMANCE_WRITE, 0, perf_backup)?;
+    let perf_readback = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
+    if perf_readback != perf_backup {
+        return Err("Restored performance block differs from its captured data.".into());
+    }
+    Ok(())
+}
+
+fn restore_receiver_macro_key_and_perf(
+    macro_backup: &[u8],
+    key_backup: &[u8],
+    layer: u8,
+    perf_backup: &[u8],
+) -> Result<(), String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
     write_macro_table(&device, macro_backup)?;
     let macro_readback = read_complete_macro_table(&device)?;
     if macro_readback != macro_backup {
         return Err("Restored macro table differs from its captured data.".into());
     }
-    Ok(())
-}
-
-fn restore_receiver_key_table(key_backup: &[u8], layer: u8) -> Result<(), String> {
-    let _transaction = RECEIVER_TRANSACTION
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    let key_payload = key_write_payload(&key_backup[..KEY_DATA_LEN]);
-    write_key_layer(&device, layer, &key_payload)?;
+    write_key_layer(&device, layer, &key_write_payload(&key_backup[..KEY_DATA_LEN]))?;
     let key_readback = read_key_layer_table(&device, layer)?;
     if key_readback[..KEY_DATA_LEN] != key_backup[..KEY_DATA_LEN] {
         return Err("Restored key table differs from its captured data.".into());
     }
+    write_receiver_packets(&device, PERFORMANCE_WRITE, 0, perf_backup)?;
+    let perf_readback = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
+    if perf_readback != perf_backup {
+        return Err("Restored performance block differs from its captured data.".into());
+    }
     Ok(())
 }
 
+pub(super) fn read_control_state() -> Result<KeyboardSnapshot, String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, label) = crate::device::open_receiver()?;
+    let battery = wake_receiver(&device)?;
+    let perf = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
+    let colors_raw = read_assembled(&device, LIGHT_COLOR_READ, 490, "lighting color")?;
+    let mut layers = Vec::with_capacity(3);
+    for layer in 0..3 {
+        layers.push(read_key_layer_table(&device, layer)?);
+    }
+    let rgb = read_assembled(&device, DIY_RGB_READ, 378, "per-key RGB")?;
+    build_snapshot(label, true, battery, perf, colors_raw, layers, rgb)
+}
+
+pub(super) fn read_steady_brightness() -> Result<u8, String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    let perf = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
+    validate_performance_block(&perf)?;
+    if perf[10] != 1 {
+        return Err(format!(
+            "Current lighting mode is {}; only steady mode brightness is exposed here.",
+            perf[10]
+        ));
+    }
+    Ok(perf[58])
+}
+
+pub(super) fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
+    let mut updated_value = 0u8;
+    modify_performance(|perf| {
+        if perf[10] != 1 {
+            return Err(format!(
+                "Brightness write stopped: current mode {} is not steady mode 1.",
+                perf[10]
+            ));
+        }
+        updated_value = (i16::from(perf[58]) + delta).clamp(1, 9) as u8;
+        perf[58] = updated_value;
+        Ok(())
+    })?;
+    Ok(updated_value)
+}
+
+pub(super) fn modify_performance(
+    mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    modify_receiver_verified(
+        &device,
+        PERFORMANCE_READ,
+        128,
+        PERFORMANCE_WRITE,
+        validate_performance_block,
+        mutate,
+        "performance",
+    )
+}
+
+pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
+    let offset =
+        color_offset(mode).ok_or_else(|| format!("Effect {mode} has no single-color slot."))?;
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    modify_receiver_verified(
+        &device,
+        LIGHT_COLOR_READ,
+        490,
+        LIGHT_COLOR_WRITE,
+        |_| Ok(()),
+        |block| {
+            block[offset..offset + 3].copy_from_slice(&rgb);
+            Ok(())
+        },
+        "lighting color",
+    )
+}
+
+pub(super) fn set_key_mapping(layer: u8, index: usize, code: [u8; 4]) -> Result<(), String> {
+    if layer > 2 || index >= KEY_RECORDS {
+        return Err("Key layer or key index is out of range.".into());
+    }
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    write_verified_key_slot(&device, layer, index, code)?;
+    if layer == 0 {
+        ensure_windows_custom_mode(&device)?;
+    }
+    Ok(())
+}
+
+pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String> {
+    if index >= 126 {
+        return Err("LED index must be from 0 through 125.".into());
+    }
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    modify_receiver_verified(
+        &device,
+        PERFORMANCE_READ,
+        128,
+        PERFORMANCE_WRITE,
+        validate_performance_block,
+        |block| {
+            block[9] = 1;
+            block[10] = 21;
+            Ok(())
+        },
+        "custom lighting mode",
+    )?;
+    modify_receiver_verified(
+        &device,
+        DIY_RGB_READ,
+        378,
+        DIY_RGB_WRITE,
+        |_| Ok(()),
+        |block| {
+            for (channel, value) in rgb.into_iter().enumerate() {
+                block[channel * 126 + index] = value;
+            }
+            Ok(())
+        },
+        "per-key RGB",
+    )
+}
+
+pub(super) fn apply_mac_custom_layout() -> Result<(), String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    ensure_windows_custom_mode(&device)?;
+    write_verified_key_slot(&device, 0, 11, [0, 4, 0, 0])?;
+    write_verified_key_slot(&device, 0, 17, [0, 8, 0, 0])
+}
+
+pub(super) fn restore_win_modifiers() -> Result<(), String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    write_verified_key_slot(&device, 0, 11, [0, 8, 0, 0])?;
+    write_verified_key_slot(&device, 0, 17, [0, 4, 0, 0])
+}
+
+pub(super) fn apply_profile_blocks(profile: &LocalProfile) -> Result<(), String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    modify_receiver_verified(
+        &device,
+        PERFORMANCE_READ,
+        128,
+        PERFORMANCE_WRITE,
+        validate_performance_block,
+        |block| {
+            *block = profile.raw_performance.clone();
+            Ok(())
+        },
+        "profile performance",
+    )?;
+    modify_receiver_verified(
+        &device,
+        LIGHT_COLOR_READ,
+        490,
+        LIGHT_COLOR_WRITE,
+        |_| Ok(()),
+        |block| {
+            *block = profile.raw_lighting.clone();
+            Ok(())
+        },
+        "profile lighting colors",
+    )?;
+    for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
+        let layer = layer_idx as u8;
+        let original = read_key_layer_table(&device, layer)?;
+        let expected = &layer_data[..KEY_DATA_LEN];
+        if original[..KEY_DATA_LEN] == *expected {
+            continue;
+        }
+        write_key_layer(&device, layer, &key_write_payload(expected))?;
+        let readback = read_key_layer_table(&device, layer)?;
+        if &readback[..KEY_DATA_LEN] != expected {
+            let _ = write_key_layer(&device, layer, &key_write_payload(&original[..KEY_DATA_LEN]));
+            return Err(format!("Profile key layer {layer} readback differed; restored original."));
+        }
+    }
+    modify_receiver_verified(
+        &device,
+        DIY_RGB_READ,
+        378,
+        DIY_RGB_WRITE,
+        |_| Ok(()),
+        |block| {
+            *block = profile.raw_rgb.clone();
+            Ok(())
+        },
+        "profile per-key RGB",
+    )
+}
+
+fn ensure_windows_custom_mode(device: &hidapi::HidDevice) -> Result<(), String> {
+    modify_receiver_verified(
+        device,
+        PERFORMANCE_READ,
+        128,
+        PERFORMANCE_WRITE,
+        validate_performance_block,
+        |block| {
+            block[27] = 0;
+            Ok(())
+        },
+        "Windows/Custom mode",
+    )
+}
+
+fn write_verified_key_slot(
+    device: &hidapi::HidDevice,
+    layer: u8,
+    index: usize,
+    code: [u8; 4],
+) -> Result<(), String> {
+    let original = read_key_layer_table(device, layer)?;
+    let mut updated = original[..KEY_DATA_LEN].to_vec();
+    updated[index * 4..index * 4 + 4].copy_from_slice(&code);
+    if updated == original[..KEY_DATA_LEN] {
+        return Ok(());
+    }
+    write_key_layer(device, layer, &key_write_payload(&updated))?;
+    let readback = read_key_layer_table(device, layer)?;
+    if readback[..KEY_DATA_LEN] == updated {
+        return Ok(());
+    }
+    let _ = write_key_layer(device, layer, &key_write_payload(&original[..KEY_DATA_LEN]));
+    Err(format!(
+        "Key-layer {layer} slot {index} readback differed; original layer restored."
+    ))
+}
+
+fn wake_receiver(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
+    for attempt in 0..2 {
+        let result = read_receiver_payload(device, BATTERY_READ)?;
+        if result.count.is_some() && !result.packets.is_empty() {
+            let total = result.count.unwrap_or_default();
+            let payload: Vec<u8> = (0..total)
+                .flat_map(|seq| result.packets.get(&seq).into_iter().flatten().copied())
+                .collect();
+            if payload.len() >= 2 {
+                return Ok(payload[..2].to_vec());
+            }
+        }
+        if attempt == 0 {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    Err("Keyboard receiver did not answer within 5s. Tap a key to wake the G75 Pro and try again.".into())
+}
+
+fn read_assembled(
+    device: &hidapi::HidDevice,
+    command: u8,
+    expected_len: usize,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    let result = read_receiver_payload(device, command)?;
+    let total = result
+        .count
+        .ok_or_else(|| format!("No response to receiver {label} read (0x{command:02X})."))?;
+    if total == 0 || result.packets.len() != total {
+        return Err(format!(
+            "Incomplete {label} response: received {} of {total} packets.",
+            result.packets.len()
+        ));
+    }
+    let payload = (0..total)
+        .flat_map(|sequence| result.packets.get(&sequence).into_iter().flatten().copied())
+        .collect::<Vec<_>>();
+    if payload.len() < expected_len {
+        return Err(format!(
+            "Receiver {label} read returned {} bytes; expected at least {expected_len}.",
+            payload.len()
+        ));
+    }
+    Ok(payload[..expected_len].to_vec())
+}
+
+fn modify_receiver_verified(
+    device: &hidapi::HidDevice,
+    read_command: u8,
+    expected_len: usize,
+    write_command: u8,
+    validate: impl Fn(&[u8]) -> Result<(), String>,
+    mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+    label: &str,
+) -> Result<(), String> {
+    let original = read_assembled(device, read_command, expected_len, label)?;
+    validate(&original)?;
+    let mut updated = original.clone();
+    mutate(&mut updated)?;
+    if updated == original {
+        return Ok(());
+    }
+    let write_result = write_receiver_packets(device, write_command, 0, &updated);
+    let readback = write_result.and_then(|()| read_assembled(device, read_command, expected_len, label));
+    if matches!(&readback, Ok(value) if value == &updated) {
+        return Ok(());
+    }
+    let restore = write_receiver_packets(device, write_command, 0, &original)
+        .and_then(|()| read_assembled(device, read_command, expected_len, label));
+    match restore {
+        Ok(value) if value == original => Err(format!(
+            "{label} readback failed ({readback:?}); original block restored and verified."
+        )),
+        Ok(_) => Err(format!("{label} readback failed; restore differed from original.")),
+        Err(error) => Err(format!("{label} readback failed; restore failed: {error}")),
+    }
+}
+
 fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
-    let _ = read_receiver_payload(device, BATTERY_READ)?;
+    wake_receiver(device)?;
     let _ = read_receiver_payload(device, PERFORMANCE_READ)?;
     let result = read_receiver_payload_with_request(
         device,
@@ -816,7 +1221,10 @@ fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>
 }
 
 fn write_macro_table(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), String> {
-    write_receiver_packets(device, MACRO_WRITE, 0, payload)
+    let mut padded = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
+    let copy_len = payload.len().min(padded.len());
+    padded[..copy_len].copy_from_slice(&payload[..copy_len]);
+    write_receiver_packets(device, MACRO_WRITE, 0, &padded)
 }
 
 fn write_key_layer(device: &hidapi::HidDevice, layer: u8, payload: &[u8]) -> Result<(), String> {
@@ -835,22 +1243,22 @@ fn write_receiver_packets(
     {
         device
             .send_output_report(packet)
-            .map_err(|error| format!("Macro write packet {sequence} failed: {error}"))?;
+            .map_err(|error| format!("Receiver 0x{command:02X} write packet {sequence} failed: {error}"))?;
         let deadline = Instant::now() + Duration::from_millis(800);
         let mut report = [0u8; 64];
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(format!("No ACK for macro write packet {sequence}."));
+                return Err(format!("No ACK for receiver 0x{command:02X} packet {sequence}."));
             }
             let received = device
                 .read_timeout(
                     &mut report,
                     remaining.as_millis().min(i32::MAX as u128) as i32,
                 )
-                .map_err(|error| format!("Reading macro write ACK {sequence} failed: {error}"))?;
+                .map_err(|error| format!("Reading receiver 0x{command:02X} ACK {sequence} failed: {error}"))?;
             if received == 0 {
-                return Err(format!("No ACK for macro write packet {sequence}."));
+                return Err(format!("No ACK for receiver 0x{command:02X} packet {sequence}."));
             }
             let Ok(ack) = crate::protocol::parse_receiver_packet(&report[..received], command)
             else {

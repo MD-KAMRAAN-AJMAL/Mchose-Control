@@ -1,9 +1,10 @@
 use crate::{
-    device::open_wired_device,
+    device::{has_wired_device, open_wired_device},
     protocol::{
         LIGHTING_READ, PERFORMANCE_READ, read_vendor_block, send_key_layer_block,
         send_lighting_block, send_performance_block, send_rgb_block,
     },
+    services::local_library::LocalProfile,
 };
 
 static DEVICE_TRANSACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -13,11 +14,14 @@ pub(crate) struct KeyboardService;
 #[derive(Clone)]
 pub(crate) struct KeyboardSnapshot {
     pub(crate) device_label: String,
+    pub(crate) is_wireless: bool,
     pub(crate) battery_raw: u8,
     pub(crate) battery_status_raw: u8,
     pub(crate) effect_name: &'static str,
     pub(crate) effect_mode: u8,
     pub(crate) brightness: u8,
+    pub(crate) lighting_speed: u8,
+    pub(crate) lighting_multicolor: bool,
     pub(crate) polling_rate: &'static str,
     pub(crate) latency: &'static str,
     pub(crate) win_key_locked: Option<bool>,
@@ -33,7 +37,7 @@ pub(crate) struct KeyboardSnapshot {
     pub(crate) raw_rgb: Vec<u8>,
 }
 
-fn validate_performance_block(block: &[u8]) -> Result<(), String> {
+pub(super) fn validate_performance_block(block: &[u8]) -> Result<(), String> {
     if block.len() != 128 || block[126..128] != [0x5a, 0xa5] {
         return Err(
             "This keyboard did not return the verified performance-block signature.".into(),
@@ -56,10 +60,18 @@ impl KeyboardService {
         probe_mhub_commands()
     }
     pub(crate) fn read_steady_brightness() -> Result<u8, String> {
-        current_steady_brightness()
+        if has_wired_device() {
+            current_steady_brightness()
+        } else {
+            super::receiver::read_steady_brightness()
+        }
     }
     pub(crate) fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
-        adjust_steady_brightness(delta)
+        if has_wired_device() {
+            adjust_steady_brightness(delta)
+        } else {
+            super::receiver::adjust_steady_brightness(delta)
+        }
     }
     pub(crate) fn brightness_write_test() -> Result<String, String> {
         brightness_write_test()
@@ -68,10 +80,14 @@ impl KeyboardService {
         rgb_write_test()
     }
     pub(crate) fn read_control_state() -> Result<KeyboardSnapshot, String> {
-        read_control_state()
+        if has_wired_device() {
+            read_control_state()
+        } else {
+            super::receiver::read_control_state()
+        }
     }
     pub(crate) fn set_polling_rate(index: u8) -> Result<(), String> {
-        modify_performance(|block| {
+        modify_performance_active(|block| {
             if !(1..=3).contains(&index) {
                 return Err("Polling rate must be 250, 500, or 1000 Hz.".into());
             }
@@ -80,7 +96,7 @@ impl KeyboardService {
         })
     }
     pub(crate) fn set_latency_mode(mode: u8) -> Result<(), String> {
-        modify_performance(|block| {
+        modify_performance_active(|block| {
             if !matches!(mode, 0 | 2) {
                 return Err("Latency mode must be speed (0) or standard (2).".into());
             }
@@ -89,19 +105,31 @@ impl KeyboardService {
         })
     }
     pub(crate) fn set_win_key_lock(locked: bool) -> Result<(), String> {
-        modify_performance(|block| {
+        modify_performance_active(|block| {
             block[15] = u8::from(locked);
             Ok(())
         })
     }
     pub(crate) fn set_mac_mode(enabled: bool) -> Result<(), String> {
-        modify_performance(|block| {
-            block[27] = u8::from(enabled);
+        modify_performance_active(|block| {
+            block[27] = if enabled { 2 } else { 0 };
+            if enabled {
+                block[15] = 0;
+            }
+            Ok(())
+        })
+    }
+    pub(crate) fn set_sleep_minutes(minutes: u8) -> Result<(), String> {
+        if minutes > 20 {
+            return Err("Sleep timeout must be between 0 (Never) and 20 minutes.".into());
+        }
+        modify_performance_active(|block| {
+            block[24] = minutes * 2;
             Ok(())
         })
     }
     pub(crate) fn set_lighting_mode(mode: u8) -> Result<(), String> {
-        modify_performance(|block| {
+        modify_performance_active(|block| {
             if !matches!(mode, 0 | 1..=5 | 7..=8 | 10..=13 | 15..=17 | 21) {
                 return Err(format!(
                     "Lighting mode {mode} is not in the documented mode list."
@@ -116,7 +144,7 @@ impl KeyboardService {
         if value > 100 {
             return Err("Brightness must be between 0 and 100.".into());
         }
-        modify_performance(|block| {
+        modify_performance_active(|block| {
             let offset = light_slot(block[10])
                 .ok_or_else(|| "Current lighting mode has no brightness slot.".to_string())?;
             block[offset] = value;
@@ -127,7 +155,7 @@ impl KeyboardService {
         if value > 4 {
             return Err("Lighting speed must be between 0 and 4.".into());
         }
-        modify_performance(|block| {
+        modify_performance_active(|block| {
             let offset = light_slot(block[10])
                 .ok_or_else(|| "Current lighting mode has no speed slot.".to_string())?;
             let packed = block[offset + 1];
@@ -138,7 +166,21 @@ impl KeyboardService {
             Ok(())
         })
     }
+    pub(crate) fn set_lighting_multicolor(multi: bool) -> Result<(), String> {
+        modify_performance_active(|block| {
+            let offset = light_slot(block[10])
+                .ok_or_else(|| "Current lighting mode has no multi-color setting.".to_string())?;
+            let packed = block[offset + 1];
+            let hi = packed >> 4;
+            let speed = if hi <= 4 { hi } else { packed & 0x0f };
+            block[offset + 1] = (speed << 4) | if multi { 7 } else { 0 };
+            Ok(())
+        })
+    }
     pub(crate) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::set_effect_color(mode, rgb);
+        }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
         let offset =
@@ -157,6 +199,9 @@ impl KeyboardService {
         )
     }
     pub(crate) fn set_key_mapping(layer: u8, index: usize, code: [u8; 4]) -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::set_key_mapping(layer, index, code);
+        }
         if layer > 2 || index >= 113 {
             return Err("Key layer or key index is out of range.".into());
         }
@@ -177,7 +222,100 @@ impl KeyboardService {
         )
     }
 
+    /// Switch to Windows/Custom mode (`macSwitch = 0`) so Layer 0 remaps and
+    /// macros execute physically, while placing Option on slot 11 and Command on
+    /// slot 17 to match Mac keycaps.
+    pub(crate) fn apply_mac_custom_layout() -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::apply_mac_custom_layout();
+        }
+        Self::set_mac_mode(false)?;
+        Self::set_key_mapping(0, 11, [0, 4, 0, 0])?;
+        Self::set_key_mapping(0, 17, [0, 8, 0, 0])
+    }
+
+    /// Restore standard Layer 0 bottom-left Win (slot 11) and Alt (slot 17)
+    /// modifier bindings.
+    pub(crate) fn restore_win_modifiers() -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::restore_win_modifiers();
+        }
+        Self::set_key_mapping(0, 11, [0, 8, 0, 0])?;
+        Self::set_key_mapping(0, 17, [0, 4, 0, 0])
+    }
+
+    pub(crate) fn apply_profile(profile: &LocalProfile) -> Result<(), String> {
+        validate_performance_block(&profile.raw_performance)?;
+        if profile.raw_lighting.len() != 490
+            || profile.raw_layers.len() != 3
+            || profile.raw_layers.iter().any(|layer| layer.len() < 452)
+            || profile.raw_rgb.len() != 378
+        {
+            return Err("Saved profile does not contain complete G75 Pro data blocks.".into());
+        }
+        if !has_wired_device() {
+            return super::receiver::apply_profile_blocks(profile);
+        }
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+        modify_verified_block(
+            &device,
+            PERFORMANCE_READ,
+            128,
+            validate_performance_block,
+            |block| {
+                *block = profile.raw_performance.clone();
+                Ok(())
+            },
+            send_performance_block,
+            "profile performance",
+        )?;
+        modify_verified_block(
+            &device,
+            LIGHTING_READ,
+            490,
+            |_| Ok(()),
+            |block| {
+                *block = profile.raw_lighting.clone();
+                Ok(())
+            },
+            send_lighting_block,
+            "profile lighting colors",
+        )?;
+        for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
+            let layer = layer_idx as u8;
+            let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+            modify_verified_block(
+                &device,
+                header,
+                452,
+                |_| Ok(()),
+                |block| {
+                    *block = layer_data[..452].to_vec();
+                    Ok(())
+                },
+                |device, block| send_key_layer_block(device, layer, block),
+                "profile key layer",
+            )?;
+        }
+        modify_verified_block(
+            &device,
+            [0x86, 0, 0, 1, 0, 0x7a, 1],
+            378,
+            |_| Ok(()),
+            |block| {
+                *block = profile.raw_rgb.clone();
+                Ok(())
+            },
+            send_rgb_block,
+            "profile per-key RGB",
+        )
+    }
+
     pub(crate) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::set_per_key_color(index, rgb);
+        }
         if index >= 126 {
             return Err("LED index must be from 0 through 125.".into());
         }
@@ -248,6 +386,16 @@ impl KeyboardService {
     }
 }
 
+fn modify_performance_active(
+    mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
+    if has_wired_device() {
+        modify_performance(mutate)
+    } else {
+        super::receiver::modify_performance(mutate)
+    }
+}
+
 fn modify_performance(
     mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -307,7 +455,7 @@ fn modify_verified_block(
     }
 }
 
-fn light_slot(mode: u8) -> Option<usize> {
+pub(super) fn light_slot(mode: u8) -> Option<usize> {
     match mode {
         1..=5 => Some(58 + (usize::from(mode) - 1) * 2),
         7 | 8 => Some(70 + (usize::from(mode) - 7) * 2),
@@ -318,7 +466,7 @@ fn light_slot(mode: u8) -> Option<usize> {
     }
 }
 
-fn color_offset(mode: u8) -> Option<usize> {
+pub(super) fn color_offset(mode: u8) -> Option<usize> {
     match mode {
         1 => Some(21),
         2 => Some(42),
@@ -353,6 +501,31 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         )?);
     }
     let rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378)?;
+    build_snapshot(label, false, battery, perf, colors_raw, layers, rgb)
+}
+
+pub(super) fn build_snapshot(
+    device_label: String,
+    is_wireless: bool,
+    battery: Vec<u8>,
+    perf: Vec<u8>,
+    colors_raw: Vec<u8>,
+    layers: Vec<Vec<u8>>,
+    rgb: Vec<u8>,
+) -> Result<KeyboardSnapshot, String> {
+    if battery.len() < 2 {
+        return Err("Battery response was shorter than expected.".into());
+    }
+    validate_performance_block(&perf)?;
+    if colors_raw.len() < 490 {
+        return Err("Lighting color table was shorter than expected.".into());
+    }
+    if layers.len() != 3 || layers.iter().any(|layer| layer.len() < 452) {
+        return Err("Key layer table was incomplete.".into());
+    }
+    if rgb.len() < 378 {
+        return Err("Per-key RGB table was shorter than expected.".into());
+    }
 
     let effect_names = [
         (0, "Off"),
@@ -373,6 +546,13 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         (21, "Custom"),
     ];
     let mode = perf[10];
+    let active_slot = light_slot(mode);
+    let brightness = active_slot.map(|slot| perf[slot]).unwrap_or(perf[58]);
+    let packed_mode = active_slot.map(|slot| perf[slot + 1]).unwrap_or(0);
+    let hi = packed_mode >> 4;
+    let lo = packed_mode & 0x0f;
+    let lighting_speed = (if hi <= 4 { hi } else { lo }).min(4);
+    let lighting_multicolor = (if hi <= 4 { lo } else { hi }) == 7;
     let mode_name = effect_names
         .iter()
         .find(|(id, _)| *id == mode)
@@ -436,12 +616,15 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         })
         .collect();
     Ok(KeyboardSnapshot {
-        device_label: label,
+        device_label,
+        is_wireless,
         battery_raw: battery[0],
         battery_status_raw: battery[1],
         effect_name: mode_name,
         effect_mode: mode,
-        brightness: perf[58],
+        brightness,
+        lighting_speed,
+        lighting_multicolor,
         polling_rate: rate,
         latency,
         win_key_locked: match perf[15] {

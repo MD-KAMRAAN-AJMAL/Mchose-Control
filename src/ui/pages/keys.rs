@@ -35,10 +35,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         ));
     }
     let mut key_slots = Vec::new();
-    for index in 0..113 {
+    for index in 0..96 {
         let label = observed_key_label(index)
-            .map(|key| format!("{index:03} · {key} (observed)"))
-            .unwrap_or_else(|| format!("{index:03}"));
+            .map(|key| format!("{index:02} · {key}"))
+            .unwrap_or_else(|| format!("{index:02} · Spacer"));
         key_slots.push(chip(
             label,
             ("key-slot", index),
@@ -50,7 +50,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             cx,
         ));
     }
-    let assignments: [(&'static str, [u8; 4]); 8] = [
+    let assignments: [(&'static str, [u8; 4]); 11] = [
         ("Default", [0, 0, 0, 0]),
         ("Esc", [0, 0, 0, 41]),
         ("A", [0, 0, 0, 4]),
@@ -58,6 +58,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         ("C", [0, 0, 0, 6]),
         ("Enter", [0, 0, 0, 40]),
         ("Space", [0, 0, 0, 44]),
+        ("Left Option", [0, 4, 0, 0]),
+        ("Left Command", [0, 8, 0, 0]),
+        ("Right Ctrl", [0, 16, 0, 0]),
         ("Fn layer", [0x0d, 0, 0, 0]),
     ];
     let assignment_buttons: Vec<_> = assignments
@@ -112,8 +115,69 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     div()
                         .text_sm()
                         .text_color(gpui::rgb(MUTED))
-                        .child("Select a layer and raw protocol slot, then assign a supported key. Writes read back correctly, but G75 Pro physical slot ordering and live key-map behavior are not confirmed."),
+                        .child("Select a layer and key slot, then assign a binding. Writing to Layer 0 automatically enables Windows/Custom mode (macSwitch = 0) so remaps take effect immediately."),
                 ),
+        )
+        .child(
+            Dashboard::surface()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(Dashboard::section_label("MACOS QUICK PRESET"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("mac-custom-layout")
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(gpui::rgb(0x20372f))
+                                .text_xs()
+                                .text_color(gpui::rgb(GREEN))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    Dashboard::run_control_action(
+                                        this,
+                                        cx,
+                                        "Applying Mac Cmd/Opt layout (Win mode)…",
+                                        "Enabled Windows/Custom mode and mapped slot 11 to Option + slot 17 to Command.",
+                                        crate::services::KeyboardService::apply_mac_custom_layout,
+                                    );
+                                }))
+                                .child("Mac Cmd/Opt layout (Win mode)"),
+                        )
+                        .child(
+                            div()
+                                .id("win-default-modifiers")
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(gpui::rgb(BORDER))
+                                .bg(gpui::rgb(PANEL_2))
+                                .text_xs()
+                                .text_color(gpui::rgb(TEXT))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    Dashboard::run_control_action(
+                                        this,
+                                        cx,
+                                        "Restoring standard Win/Alt modifiers…",
+                                        "Restored Layer 0 slot 11 to Win and slot 17 to Alt.",
+                                        crate::services::KeyboardService::restore_win_modifiers,
+                                    );
+                                }))
+                                .child("Standard Win/Alt layout"),
+                        ),
+                )
+                .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
+                    "Built-in Mac mode (0x02) bypasses Layer 0 remaps and macros. Use \"Mac Cmd/Opt layout (Win mode)\" to keep Mac Option/Command placement alongside active remaps and macros.",
+                )),
         )
         .child(
             Dashboard::surface()
@@ -130,7 +194,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Selected slot {} · {} layer", this.selected_key, ["Default", "Fn", "Fn2"][this.selected_layer as usize])))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!(
+                    "Selected slot {:02} ({}) · {} layer",
+                    this.selected_key,
+                    observed_key_label(this.selected_key).unwrap_or("Spacer"),
+                    ["Default", "Fn", "Fn2"][this.selected_layer as usize]
+                )))
                 .child(div().flex().flex_wrap().gap_2().children(assignment_buttons)),
         )
         .child(
@@ -139,7 +208,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(Dashboard::section_label("RAW KEY SLOTS · K99 V2 LABEL ORDER (G75 PRO UNVERIFIED)"))
+                .child(Dashboard::section_label("G75 PRO KEY SLOTS (96 SLOTS · M HUB KEYLIST$6)"))
                 .child(div().flex().flex_wrap().gap_1().children(key_slots)),
         )
         .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(this.control_message.clone()))

@@ -162,6 +162,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             "Shift",
             "Control",
             "Alt",
+            "Command",
             "Enter",
             "Space",
             "Backspace",
@@ -352,7 +353,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             this,
             cx,
             "Writing macro and key assignment to the 2.4 GHz receiver…",
-            "Macro storage and key assignment both passed receiver readback.",
+            "Macro storage, key assignment, and Windows/Custom mode verified by readback.",
             move || {
                 crate::services::write_receiver_macros_and_assign(&drafts, &name, layer, slot, mode)
             },
@@ -366,7 +367,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(div().flex().flex_col().gap_2()
             .child(Dashboard::section_label("MACROS · LOCAL LIBRARY"))
             .child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(gpui::rgb(TEXT)).child("Build reusable key sequences"))
-            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Receiver storage and assignment read back, but the latest physical A→B test still typed A. Macro playback is not working on this G75 Pro yet.")))
+            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Saves macros to page 0 (512 bytes) on the 2.4 GHz receiver, assigns the selected slot, and switches macSwitch to 0 so macros execute immediately.")))
         .child(div().flex().items_center().justify_between()
             .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(format!("{} local macros", this.library.macros.len())))
             .child(div().id("macro-add").px_4().py_3().rounded_md().bg(gpui::rgb(0x20372f)).text_sm().text_color(gpui::rgb(GREEN)).cursor_pointer().on_click(add_macro).child("＋ New macro")))

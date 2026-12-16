@@ -1,4 +1,4 @@
-/// Physical key labels confirmed from receiver HID captures and the default key table.
+/// Physical key labels from M HUB's `G75_Pro` `keyList` table and receiver captures.
 pub fn observed_key_label(slot: usize) -> Option<&'static str> {
     Some(match slot {
         0 => "Esc",
@@ -12,13 +12,13 @@ pub fn observed_key_label(slot: usize) -> Option<&'static str> {
         8 => "Q",
         9 => "A",
         10 => "Z",
-        11 => "Left Win / Command",
+        11 => "Left Win / Option",
         12 => "F2",
         13 => "2",
         14 => "W",
         15 => "S",
         16 => "X",
-        17 => "Left Alt / Option",
+        17 => "Left Alt / Command",
         18 => "F3",
         19 => "3",
         20 => "E",
@@ -50,6 +50,7 @@ pub fn observed_key_label(slot: usize) -> Option<&'static str> {
         50 => "I",
         51 => "K",
         52 => ",",
+        53 => "Fn",
         54 => "F9",
         55 => "9",
         56 => "O",
@@ -68,9 +69,11 @@ pub fn observed_key_label(slot: usize) -> Option<&'static str> {
         72 => "F12",
         73 => "=",
         74 => "]",
+        75 => "Non-US #",
         78 => "Insert",
         79 => "Backspace",
         80 => "\\",
+        81 => "Enter",
         82 => "Right Shift",
         83 => "Left Arrow",
         88 => "Up Arrow",
@@ -85,4 +88,4 @@ pub fn observed_key_label(slot: usize) -> Option<&'static str> {
     })
 }
 
-pub const OBSERVED_KEY_SUMMARY: &str = "Physical key labels are based on receiver HID captures and matching default key-table slots. A→B read back but did not change physical A, so live key remapping still needs verification.";
+pub const OBSERVED_KEY_SUMMARY: &str = "G75 Pro uses 96 key slots (82 physical keys plus unused spacers). Layer 0 remaps and macros execute physically when Windows/Custom mode (macSwitch = 0) is active.";

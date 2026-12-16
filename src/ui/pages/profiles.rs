@@ -6,7 +6,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     for (index, profile) in this.library.profiles.iter().enumerate() {
         let name = profile.name.clone();
         let details = format!(
-            "Mode {} · {}% brightness · {} · {} · {} raw bytes",
+            "Mode {} · Level {}/9 · {} · {} · {} raw bytes",
             profile.effect_mode,
             profile.brightness,
             profile.polling_rate,
@@ -16,6 +16,17 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 + profile.raw_layers.iter().map(Vec::len).sum::<usize>()
                 + profile.raw_rgb.len()
         );
+        let apply_profile_data = profile.clone();
+        let apply = cx.listener(move |this, _, _, cx| {
+            let profile = apply_profile_data.clone();
+            Dashboard::run_control_action(
+                this,
+                cx,
+                "Applying saved profile to keyboard…",
+                "Profile performance, lighting, key layers, and per-key RGB applied and verified.",
+                move || crate::services::KeyboardService::apply_profile(&profile),
+            );
+        });
         let duplicate = cx.listener(move |this, _, _, cx| {
             let Some(source) = this.library.profiles.get(index).cloned() else {
                 return;
@@ -67,6 +78,19 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     div()
                         .flex()
                         .gap_2()
+                        .child(
+                            div()
+                                .id(("profile-apply", index))
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(gpui::rgb(0x20372f))
+                                .text_xs()
+                                .text_color(gpui::rgb(GREEN))
+                                .cursor_pointer()
+                                .on_click(apply)
+                                .child("Apply to keyboard"),
+                        )
                         .child(
                             div()
                                 .id(("profile-duplicate", index))
@@ -127,12 +151,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(div().flex().flex_col().gap_2()
             .child(Dashboard::section_label("PROFILES · LOCAL SNAPSHOTS"))
             .child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(gpui::rgb(TEXT)).child("Keep copies of keyboard settings"))
-            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Save, duplicate, and remove local snapshots of the settings read from the keyboard. These are stored on this computer. The app cannot yet upload a snapshot or switch onboard profiles because the G75 Pro storage protocol is unverified.")))
+            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child("Save, duplicate, apply, and remove local snapshots of G75 Pro performance, lighting, 3 key layers, and per-key RGB blocks.")))
         .child(Dashboard::surface().p_5().flex().items_center().justify_between()
             .child(div().flex().flex_col().gap_2()
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!("{} local profiles", this.library.profiles.len())))
                 .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Profiles are stored in the app's per-user configuration directory.")))
             .child(div().id("profile-save").px_4().py_3().rounded_md().bg(gpui::rgb(0x20372f)).text_sm().text_color(gpui::rgb(GREEN)).cursor_pointer().on_click(save_profile).child("Save current settings")))
         .children(profiles)
-        .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(this.library_message.clone()))
+        .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(this.control_message.clone()))
+        .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(this.library_message.clone()))
 }

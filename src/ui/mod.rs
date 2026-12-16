@@ -283,10 +283,10 @@ impl Render for Dashboard {
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(gpui::rgb(GREEN))
-                                            .child("BOUNDED CONTROLS"),
+                                            .child("G75 PRO PROTOCOL"),
                                     )
                                     .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
-                                        "Only steady brightness has been verified on this device. Other hardware writes are still being matched against the G75 Pro protocol.",
+                                        "2.4 GHz receiver and wired controls read back every write. Layer 0 remaps & macros auto-enable Windows/Custom mode.",
                                     )),
                             )
                             .child(

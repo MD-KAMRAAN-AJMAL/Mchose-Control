@@ -1,6 +1,7 @@
 use super::super::*;
 
 fn lighting_button(
+    id: (&'static str, usize),
     label: &'static str,
     action: std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
     cx: &mut Context<Dashboard>,
@@ -15,7 +16,7 @@ fn lighting_button(
         .text_xs()
         .cursor_pointer()
         .hover(|style| style.bg(gpui::rgb(0x222a35)))
-        .id(label)
+        .id(id)
         .on_click(cx.listener(move |this, _, _, cx| {
             let action = action.clone();
             Dashboard::run_control_action(
@@ -56,7 +57,7 @@ fn run_lighting_action(
 impl Dashboard {
     pub(in crate::ui) fn lighting_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut modes = Vec::new();
-        for (label, mode) in [
+        for (idx, (label, mode)) in [
             ("Off", 0),
             ("Steady", 1),
             ("Breathing", 2),
@@ -73,8 +74,12 @@ impl Dashboard {
             ("Waterfall", 16),
             ("Bloom", 17),
             ("Custom", 21),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             modes.push(lighting_button(
+                ("light-mode", idx),
                 label,
                 std::sync::Arc::new(move || {
                     crate::services::KeyboardService::set_lighting_mode(mode)
@@ -83,15 +88,20 @@ impl Dashboard {
             ));
         }
         let mut brightness_values = Vec::new();
-        for value in [0, 25, 50, 75, 100] {
+        for value in 1..=9u8 {
             let label = match value {
-                0 => "0%",
-                25 => "25%",
-                50 => "50%",
-                75 => "75%",
-                _ => "100%",
+                1 => "1 · dim",
+                2 => "2",
+                3 => "3",
+                4 => "4",
+                5 => "5 · mid",
+                6 => "6",
+                7 => "7",
+                8 => "8",
+                _ => "9 · max",
             };
             brightness_values.push(lighting_button(
+                ("light-brightness", usize::from(value)),
                 label,
                 std::sync::Arc::new(move || {
                     crate::services::KeyboardService::set_lighting_brightness(value)
@@ -103,6 +113,7 @@ impl Dashboard {
         for value in 0..=4 {
             let label = ["1 · slowest", "2", "3", "4", "5 · fastest"][value as usize];
             speeds.push(lighting_button(
+                ("light-speed", usize::from(value)),
                 label,
                 std::sync::Arc::new(move || {
                     crate::services::KeyboardService::set_lighting_speed(value)
@@ -110,6 +121,24 @@ impl Dashboard {
                 cx,
             ));
         }
+        let color_modes = vec![
+            lighting_button(
+                ("light-colormode", 0),
+                "Single color",
+                std::sync::Arc::new(|| {
+                    crate::services::KeyboardService::set_lighting_multicolor(false)
+                }),
+                cx,
+            ),
+            lighting_button(
+                ("light-colormode", 1),
+                "Multi-color",
+                std::sync::Arc::new(|| {
+                    crate::services::KeyboardService::set_lighting_multicolor(true)
+                }),
+                cx,
+            ),
+        ];
         let selected_mode = self
             .device_state
             .as_ref()
@@ -118,13 +147,17 @@ impl Dashboard {
         let has_color_field = matches!(selected_mode, 1 | 2 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 13);
         let mut colors = Vec::new();
         if has_color_field {
-            for (label, color) in [
+            for (idx, (label, color)) in [
                 ("Red", [255, 0, 0]),
                 ("Green", [0, 255, 0]),
                 ("Blue", [0, 0, 255]),
                 ("White", [255, 255, 255]),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 colors.push(lighting_button(
+                    ("effect-color", idx),
                     label,
                     std::sync::Arc::new(move || {
                         crate::services::KeyboardService::set_effect_color(selected_mode, color)
@@ -161,14 +194,18 @@ impl Dashboard {
             );
         }
         let mut led_colors = Vec::new();
-        for (label, color) in [
+        for (idx, (label, color)) in [
             ("Red", [255, 0, 0]),
             ("Green", [0, 255, 0]),
             ("Blue", [0, 0, 255]),
             ("White", [255, 255, 255]),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let index = self.selected_led;
             led_colors.push(lighting_button(
+                ("led-color", idx),
                 label,
                 std::sync::Arc::new(move || {
                     crate::services::KeyboardService::set_per_key_color(index, color)
@@ -202,7 +239,7 @@ impl Dashboard {
         });
         let brightness = self
             .brightness
-            .map(|value| format!("{value}%"))
+            .map(|value| format!("Level {value}/9"))
             .unwrap_or_else(|| "Not read yet".to_string());
         div()
             .flex()
@@ -212,12 +249,16 @@ impl Dashboard {
                 lighting_section("Lighting effect", modes),
             )
             .child(
-                lighting_section("Brightness · current mode", brightness_values),
+                lighting_section("Brightness · current mode (1–9)", brightness_values),
             )
             .child(
                 lighting_section("Speed · current mode", speeds),
             )
+            .child(
+                lighting_section("Color mode · current effect", color_modes),
+            )
             .when(has_color_field, |this| this.child(lighting_section("Color · current mode", colors)))
+            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(self.control_message.clone()))
             .child(
                 Self::surface()
                     .p_5()
@@ -228,7 +269,7 @@ impl Dashboard {
                     .child(div().text_sm().text_color(gpui::rgb(TEXT)).child(format!("Selected LED {}", self.selected_led)))
                     .child(div().flex().flex_wrap().gap_1().children(led_slots))
                     .child(div().flex().flex_wrap().gap_2().children(led_colors))
-                    .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Applying a color switches to custom per-key mode. The original RGB and performance blocks are restored if readback fails. The write path follows the K99 V2 wired protocol and is not verified on this model.")),
+                    .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Applying a color switches to custom per-key mode (21) and updates via USB-C wired or 2.4 GHz receiver with full readback verification.")),
             )
             .child(
                 div()
@@ -247,7 +288,7 @@ impl Dashboard {
                         div()
                             .text_sm()
                             .text_color(gpui::rgb(MUTED))
-                            .child("Steady brightness is verified on this device. Other lighting controls use the documented K99 V2 layout; this keyboard’s model and those writes are not confirmed."),
+                            .child("Adjust steady brightness level (1–9) or choose any effect, speed, single/multi-color mode, or per-key LED above."),
                     ),
             )
             .child(
@@ -320,7 +361,7 @@ impl Dashboard {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(gpui::rgb(0x222a35)))
                                     .on_click(decrease)
-                                    .child("− 1%"),
+                                    .child("− 1 level"),
                             )
                             .child(
                                 div()
@@ -334,7 +375,7 @@ impl Dashboard {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(gpui::rgb(0x29483d)))
                                     .on_click(increase)
-                                    .child("+ 1%"),
+                                    .child("+ 1 level"),
                             ),
                     )
                     .child(
@@ -347,8 +388,8 @@ impl Dashboard {
             .child(Self::quick_card(
                 "PROTOCOL",
                 "Full-block safe update",
-                "Steady brightness is verified on the connected keyboard. Other effect and per-LED writes are implemented from the K99 V2 wired layout, with full-block readback and attempted rollback, but remain unverified on this model.",
-                "STEADY MODE",
+                "Every lighting change reads back the written 128-byte performance, 490-byte effect color, or 378-byte per-key RGB block over USB-C or 2.4 GHz and restores the previous state if verification fails.",
+                "G75 PRO",
             ))
     }
 }

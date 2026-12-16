@@ -28,23 +28,12 @@ On macOS, GPUI needs Xcode's Metal tools. On Windows, install the MSVC build too
 
 ## Current status
 
-- USB HID discovery: working on this Mac. The attached device appears as `BY Tech · Gaming Keyboard`, `258A:010C`, with 7 distinct HID usage entries.
-- G75 Pro identification: not conclusive from USB IDs alone; the ID is shared by multiple keyboard families.
-- Lighting and performance: setting controls use full-block writes with readback and attempted rollback. Only the steady brightness write path has been verified on the attached test unit; the other controls are based on the documented K99 V2 wired layout and remain unverified on this model.
-- Key mapping: the editor exposes 113 protocol-order slots and a small set of assignments. Key-map writes use full-block readback and attempted rollback, but are not verified on this model.
-- Custom per-LED RGB: an editor exposes 126 LED slots and writes one selected LED through the K99 V2 wired layout. It preserves and verifies the performance and RGB blocks and attempts restoration on readback failure; this write path is not tested on this model.
-- Receiver macros: named key/delay sequences can be uploaded, and macro/key-layer tables read back successfully. A reversible A→B playback test failed: the user pressed A and it typed A. Macro execution is not working yet; original macro and key tables were restored and verified.
-- Key observation: receiver capture established key-to-slot pairs without recording typed text. A through Z map, in order, to raw slots 9, 34, 22, 21, 20, 27, 33, 39, 50, 45, 51, 57, 46, 40, 56, 62, 8, 26, 15, 32, 44, 28, 14, 16, 38, and 10; Space maps to slot 35. Live remap behavior remains unverified.
-- The number row maps `1` through `0` to raw slots 7, 13, 19, 25, 31, 37, 43, 49, 55, and 61; `-` and `=` map to 67 and 73.
-- Punctuation and editing observations: `[`, `]`, `\\`, `;`, `'`, `` ` ``, `,`, `.`, `/`, and Delete map to slots 68, 74, 80, 63, 69, 1, 52, 58, 64, and 90, respectively.
-- Esc, Tab, Caps Lock, and Backspace map to slots 0, 2, 3, and 79, respectively.
-- In Mac mode, Fn+F1–F12 produced the standard HID usages; their slots are 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, and 72. Direct F-row presses emit multimedia functions in this mode.
-- Navigation keys map to Insert 78, Home 91, Page Up 92, Page Down 93, End 94, Left Arrow 83, Down Arrow 89, Up Arrow 88, and Right Arrow 95.
-- Modifier observations map Left Shift, Left Ctrl, Left Win/Command, Left Alt/Option, Right Ctrl, and Right Shift to slots 4, 5, 11, 17, 59, and 82.
-- In Mac mode, Fn+U, Fn+I, and Fn+0 emitted Print Screen (`0x46`), Scroll Lock (`0x47`), and Pause (`0x48`). These are built-in Fn shortcuts and have no matching standalone usage in the default key table.
-- Profiles can save a local snapshot of the settings and raw blocks read from the keyboard. Applying or switching onboard profiles is not implemented yet.
-- Firmware updates and device-wide lighting sync remain unavailable until the official G75 Pro command map and transport are confirmed. Generic commands recovered from M HUB are not sufficient evidence that this keyboard supports the same feature set over wired USB.
-- Supported MCHOSE model registry: not yet implemented. See [`research/assessment.md`](research/assessment.md) and [`research/web-model-inventory.json`](research/web-model-inventory.json).
+- Dual-transport HID discovery: supports both MCHOSE G75 Pro over USB-C wired (`258A:010C`, `FF00`) and 2.4 GHz wireless receiver (`41E4:2001`, `FF02`).
+- Lighting and performance: supports lighting mode, 1–9 brightness levels, speed, single/multi-color mode, effect color, 126 per-key RGB LEDs, polling rate, latency, Windows key lock, Mac/Windows mode (`perf[27]`), and sleep timeout (`minutes × 2` in `perf[24]`) over both USB-C wired and 2.4 GHz receiver with full-block readback and rollback on failure.
+- Key mapping: exposes all 96 G75 Pro key slots (82 physical keys matching M HUB `keyList$6`) across Default, Fn, and Fn2 layers, plus a macOS quick preset (`Mac Cmd/Opt layout (Win mode)`) that sets `macSwitch = 0` and maps slot 11 to Option and slot 17 to Command.
+- Receiver macros: verified end-to-end on physical G75 Pro hardware over 2.4 GHz. Macros are written to page 0 (`0x03`, padded to 512 bytes) and read back via page-0 `0x43`, key records use `[0x03, ui_mode, 0x01, macro_index]`, and Layer 0 assignment automatically switches `macSwitch` (`perf[27]`) to `0` so custom bindings and macros execute physically.
+- Profiles: local snapshots in `MCHOSE Control/library.json` can be saved, duplicated, deleted, and applied back to the keyboard (performance, lighting colors, 3 key layers, and per-key RGB) with readback verification.
+- Firmware upgrades and multi-device lighting sync remain outside scope (cross-checked against M HUB renderer module `G75_Pro`).
 
 ## Source layout
 

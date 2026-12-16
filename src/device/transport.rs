@@ -1,5 +1,13 @@
 use hidapi::HidApi;
 
+pub(crate) fn has_wired_device() -> bool {
+    let Ok(api) = HidApi::new() else {
+        return false;
+    };
+    api.device_list()
+        .any(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00)
+}
+
 pub(crate) fn open_wired_device() -> Result<(HidApi, hidapi::HidDevice, String), String> {
     let api = HidApi::new().map_err(|e| e.to_string())?;
     let info = api

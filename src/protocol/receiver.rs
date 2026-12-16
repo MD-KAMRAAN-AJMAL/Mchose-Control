@@ -1,8 +1,8 @@
 //! Framing for the G75 Pro 2.4 GHz receiver protocol.
 //!
-//! The packet layout is cross-checked against the community MchoseBar driver
-//! and M HUB's current wireless command framing. Receiver macro writes have
-//! not yet persisted in live G75 Pro verification.
+//! Verified against live MCHOSE G75 Pro 2.4 GHz hardware (`41E4:2001`) and
+//! M HUB's `G75_Pro` wireless driver. Layer 0 remaps and macros execute
+//! physically when `macSwitch` (`perf[27]`) is `0`.
 
 pub(crate) const REPORT_ID: u8 = 0x13;
 pub(crate) const REPORT_LEN: usize = 19;
@@ -20,28 +20,6 @@ pub(crate) fn macro_key_record(macro_index: u8, ui_mode: u8) -> Result<[u8; 4], 
     Ok([0x03, ui_mode, 0x01, macro_index])
 }
 
-/// Readback records retain the macro body's table address instead of its
-/// zero-based directory index.
-pub(crate) fn macro_key_readback_record(
-    table: &[u8],
-    macro_index: usize,
-    ui_mode: u8,
-) -> Result<[u8; 4], String> {
-    if !matches!(ui_mode, 1 | 2 | 4) {
-        return Err("Unsupported macro playback mode.".into());
-    }
-    let offset = macro_index
-        .checked_mul(4)
-        .ok_or_else(|| "Macro directory offset overflowed.".to_string())?;
-    let bytes = table
-        .get(offset..offset + 2)
-        .ok_or_else(|| "Macro index is outside the encoded directory.".to_string())?;
-    let address = u16::from_le_bytes([bytes[0], bytes[1]]);
-    let address = u8::try_from(address)
-        .map_err(|_| "Macro body address exceeds the receiver key record limit.".to_string())?;
-    Ok([0x03, ui_mode, 0x01, address])
-}
-
 pub(crate) fn read_request(command: u8) -> [u8; REPORT_LEN + 1] {
     let mut packet = [0u8; REPORT_LEN + 1];
     packet[0] = REPORT_ID;
@@ -51,15 +29,12 @@ pub(crate) fn read_request(command: u8) -> [u8; REPORT_LEN + 1] {
     packet
 }
 
-/// M HUB's macro-table query carries a three-byte selector after the
-/// receiver command header. Omitting it can make the receiver return an
-/// unrelated command's packets, which is why macro reads must use this
-/// request instead of the generic command helper.
+/// Read page 0 (bytes 0..512) of the receiver macro table.
+/// M HUB's unused `getMacro` string sets `YY = 0x10` (`10 03 02`), which
+/// queries page 1 (`512..1024`) on the G75 Pro receiver and stays empty when
+/// `0x03` writes page 0 (`YY = 0x0e`).
 pub(crate) fn macro_table_read_request() -> [u8; REPORT_LEN + 1] {
-    let mut packet = read_request(MACRO_READ_COMMAND);
-    packet[4..7].copy_from_slice(&[0x10, 0x03, 0x02]);
-    packet[REPORT_LEN] = checksum(&packet[..REPORT_LEN]);
-    packet
+    read_request(MACRO_READ_COMMAND)
 }
 
 pub(crate) fn key_layer_read_request(layer: u8) -> Result<[u8; REPORT_LEN + 1], String> {
@@ -83,19 +58,27 @@ pub(crate) fn write_packets(command: u8, layer: u8, payload: &[u8]) -> Vec<[u8; 
             packet[2] = payload.len().div_ceil(CHUNK_LEN) as u8;
             packet[3] = sequence as u8;
             let mut length = chunk.len() as u8;
-            if command == 0x01 {
-                // M HUB keeps full 14-byte chunks through the key table and
-                // trims only the final packet's YY field. Trimming each
-                // intermediate packet can make receiver writes fail to commit.
-                if sequence + 1 == payload.len().div_ceil(CHUNK_LEN) {
+            let total_chunks = payload.len().div_ceil(CHUNK_LEN);
+            if matches!(command, 0x01 | 0x09) {
+                // M HUB keeps full 14-byte chunks through key and lighting-color
+                // tables and trims trailing zeros only on the final packet's YY.
+                if sequence + 1 == total_chunks {
                     let trailing_zeros = chunk.iter().rev().take_while(|byte| **byte == 0).count();
                     length = 14u8.saturating_sub(trailing_zeros as u8);
                 } else {
                     length = CHUNK_LEN as u8;
                 }
-                length |= (layer & 0x0f) << 4;
+                if command == 0x01 {
+                    length |= (layer & 0x0f) << 4;
+                }
             } else if command == 0x03 {
                 length |= (((sequence * CHUNK_LEN) / 512) as u8) << 4;
+            } else if command == 0x04 {
+                length = if sequence + 1 == total_chunks {
+                    chunk.len() as u8
+                } else {
+                    CHUNK_LEN as u8
+                };
             }
             packet[4] = length;
             packet[5..5 + chunk.len()].copy_from_slice(chunk);
@@ -180,9 +163,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn macro_table_request_contains_m_hub_selector_and_checksum() {
+    fn macro_table_request_queries_page_zero_with_valid_checksum() {
         let packet = macro_table_read_request();
-        assert_eq!(&packet[..7], &[0x13, 0x43, 0x01, 0x00, 0x10, 0x03, 0x02]);
+        assert_eq!(&packet[..7], &[0x13, 0x43, 0x01, 0x00, 0x00, 0x00, 0x00]);
         assert_eq!(packet[REPORT_LEN], checksum(&packet[..REPORT_LEN]));
     }
 
@@ -218,5 +201,22 @@ mod tests {
         assert_eq!(parsed.count, 37);
         assert_eq!(parsed.sequence, 0);
         assert_eq!(parsed.payload, vec![0; CHUNK_LEN]);
+    }
+
+    #[test]
+    fn performance_and_light_color_write_packets_match_m_hub_yy() {
+        let mut perf = vec![0u8; 128];
+        perf[126..].copy_from_slice(&[0x5a, 0xa5]);
+        let perf_packets = write_packets(0x04, 0, &perf);
+        assert_eq!(perf_packets.len(), 10);
+        assert_eq!(perf_packets[0][4], 14);
+        assert_eq!(perf_packets[9][4], 2);
+
+        let mut colors = vec![0u8; 490];
+        colors[488] = 0x15;
+        let color_packets = write_packets(0x09, 0, &colors);
+        assert_eq!(color_packets.len(), 35);
+        assert_eq!(color_packets[0][4], 14);
+        assert_eq!(color_packets[34][4], 13);
     }
 }

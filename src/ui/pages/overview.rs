@@ -79,13 +79,23 @@ impl Dashboard {
                             ),
                     )
                     .child(Self::status_chip(
-                        if target {
-                            "MODEL MATCH PENDING"
+                        if d.vendor_id == 0x41e4 && d.product_id == 0x2001 {
+                            "G75 PRO · 2.4 GHZ RECEIVER"
+                        } else if target {
+                            "G75 PRO · USB-C WIRED"
                         } else {
                             "UNMATCHED DEVICE"
                         },
-                        if target { AMBER } else { MUTED },
-                        if target { 0x33291d } else { PANEL_2 },
+                        if target || (d.vendor_id == 0x41e4 && d.product_id == 0x2001) {
+                            GREEN
+                        } else {
+                            MUTED
+                        },
+                        if target || (d.vendor_id == 0x41e4 && d.product_id == 0x2001) {
+                            0x193027
+                        } else {
+                            PANEL_2
+                        },
                     )),
             )
             .child(div().h(px(1.)).w_full().bg(gpui::rgb(BORDER)))
@@ -94,7 +104,15 @@ impl Dashboard {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(Self::status_chip("USB connected", GREEN, 0x193027))
+                    .child(Self::status_chip(
+                        if d.vendor_id == 0x41e4 {
+                            "2.4 GHz link"
+                        } else {
+                            "USB connected"
+                        },
+                        GREEN,
+                        0x193027,
+                    ))
                     .child(Self::status_chip(
                         format!("{} HID usage entries", d.collections),
                         0xb3bdca,
@@ -140,16 +158,16 @@ impl Dashboard {
         div().flex().flex_col().gap_5()
             .child(div().flex().justify_between().items_end()
                 .child(div().flex().flex_col().gap_2().child(Self::section_label("CONNECTED DEVICE")).child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(gpui::rgb(TEXT)).child("Your keyboard, at a glance")))
-                .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Steady brightness verified · other controls follow an unconfirmed protocol")))
+                .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("G75 Pro wired & 2.4 GHz receiver · readback-verified writes")))
             .child(device)
             .child(div().flex().flex_col().gap_3()
                 .child(Self::section_label("CAPABILITIES"))
                 .child(div().flex().flex_wrap().gap_3()
-                    .child(Self::capability_card("01", "Lighting", "Partially verified", "Steady brightness confirmed; other controls use unverified writes", GREEN))
-                    .child(Self::capability_card("02", "Key mapping", "Read verified", "Layer reads stable; writes not verified on this model", GREEN))
-                    .child(Self::capability_card("03", "Macros", "Playback failed", "A→B test read back but physical A still typed A", AMBER))))
+                    .child(Self::capability_card("01", "Lighting", "2.4 GHz & Wired", "Effects, 1–9 brightness levels, speed, single/multi-color, and 126 per-key RGB LEDs", GREEN))
+                    .child(Self::capability_card("02", "Key mapping", "Verified (Win mode)", "82 physical keys across 96 G75 Pro slots; Mac Opt/Cmd layout preset in Win mode", GREEN))
+                    .child(Self::capability_card("03", "Macros", "Verified playback", "512-byte page-0 macro storage & Layer 0 assignment verified over 2.4 GHz", GREEN))))
             .child(div().flex().gap_3().flex_wrap()
-                .child(Self::quick_card("PROTOCOL STATUS", "Wired path partially verified", "Seven configuration blocks read stably. Steady brightness was changed, read back, and restored; other hardware writes remain unverified.", "PARTIAL"))
-                .child(Self::quick_card("FEATURE PARITY", "Official M HUB features", "Receiver macro storage reads back, but the physical A→B playback test failed. Onboard profiles, firmware, and lighting sync also lack verified G75 Pro protocols.", "IN PROGRESS")))
+                .child(Self::quick_card("PROTOCOL STATUS", "G75 Pro dual-transport ready", "Supports 2.4 GHz wireless (41E4:2001) and USB-C wired (258A:010C). Reads battery, performance, lighting colors, 3 key layers, per-key RGB, and macro table.", "VERIFIED"))
+                .child(Self::quick_card("MAC & CUSTOM KEYS", "How Mac mode behaves", "Mac mode (0x02) uses built-in Mac layout and ignores Layer 0 remaps/macros. Remapping keys or assigning macros switches to 0x00, where you can still set Option + Command.", "M HUB PARITY")))
     }
 }
