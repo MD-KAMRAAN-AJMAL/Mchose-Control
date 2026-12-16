@@ -69,21 +69,74 @@ impl Dashboard {
         .into_iter()
         .enumerate()
         {
-            effect_buttons.push(Self::pill_button(
-                ("light-mode", idx),
-                label,
-                active_mode == mode,
-                move |this, cx| {
-                    Self::run_control_action(
-                        this,
-                        cx,
-                        "Switching lighting effect…",
-                        "Lighting effect updated and verified.",
-                        move || crate::services::KeyboardService::set_lighting_mode(mode),
-                    );
-                },
-                cx,
-            ));
+            let selected = active_mode == mode;
+            let colors: &[u32] = match mode {
+                0 => &[BORDER_STRONG],
+                3 => &[0xf04f68, 0xf1a63a, 0x36a875, 0x2898d0, 0x8056c9],
+                21 => &[0x0757df, 0x34a879, 0xf0a33a, 0xdd4e73],
+                _ => &[0x0757df, 0x4e8cf0, 0x8cb5ff],
+            };
+            let mut preview_bars = Vec::new();
+            for (bar_index, color) in colors.iter().copied().enumerate() {
+                preview_bars.push(
+                    div()
+                        .w(px(if colors.len() == 1 { 42. } else { 12. }))
+                        .h(px([10., 17., 13., 20., 12.][bar_index % 5]))
+                        .rounded_sm()
+                        .bg(gpui::rgb(color)),
+                );
+            }
+            effect_buttons.push(
+                div()
+                    .id(("light-mode", idx))
+                    .w(px(120.))
+                    .h(px(82.))
+                    .px_2()
+                    .py_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(gpui::rgb(if selected { ACCENT } else { BORDER }))
+                    .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL }))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(|s| {
+                        s.border_color(gpui::rgb(ACCENT))
+                            .bg(gpui::rgb(ACCENT_SURFACE))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        Self::run_control_action(
+                            this,
+                            cx,
+                            "Switching lighting effect…",
+                            "Lighting effect updated and verified.",
+                            move || crate::services::KeyboardService::set_lighting_mode(mode),
+                        );
+                    }))
+                    .child(
+                        div()
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(3.))
+                            .children(preview_bars),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(gpui::rgb(if selected { ACCENT } else { TEXT }))
+                            .child(label),
+                    ),
+            );
         }
 
         let mut brightness_buttons = Vec::new();
@@ -292,7 +345,7 @@ impl Dashboard {
                                 ),
                             )),
                     )
-                    .child(div().flex().flex_wrap().gap_2().children(effect_buttons)),
+                    .child(div().flex().flex_wrap().gap_3().children(effect_buttons)),
             )
             .child(
                 div()

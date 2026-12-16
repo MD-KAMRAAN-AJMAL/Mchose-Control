@@ -33,7 +33,7 @@ pub(super) enum KeyCategory {
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Self::Overview => "Overview",
+            Self::Overview => "Device",
             Self::Keys => "Key Mapping",
             Self::Lighting => "Lighting Studio",
             Self::Macros => "Macros",
@@ -122,43 +122,25 @@ impl Dashboard {
         this
     }
 
-    fn nav_item(
-        current: Page,
-        page: Page,
-        icon: &'static str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + 'static {
+    fn nav_item(current: Page, page: Page, cx: &mut Context<Self>) -> impl IntoElement + 'static {
         let active = current == page;
         div()
             .id(("nav", page as usize))
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
             .px_3()
             .py_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(gpui::rgb(if active { ACCENT_BRIGHT } else { SIDEBAR_BG }))
-            .bg(gpui::rgb(if active { ACCENT_SURFACE } else { SIDEBAR_BG }))
-            .text_color(gpui::rgb(if active { TEXT } else { MUTED }))
+            .rounded_md()
+            .bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL }))
+            .text_color(gpui::rgb(if active { ACCENT } else { MUTED }))
             .cursor_pointer()
-            .hover(|s| {
-                s.bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL }))
-                    .text_color(gpui::rgb(TEXT))
-            })
+            .hover(|s| s.bg(gpui::rgb(ACCENT_SURFACE)).text_color(gpui::rgb(TEXT)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page = page;
                 this.confirm_factory_reset = false;
                 cx.notify();
             }))
-            .child(
-                div()
-                    .w(px(22.))
-                    .text_center()
-                    .text_sm()
-                    .text_color(gpui::rgb(if active { ACCENT_BRIGHT } else { MUTED }))
-                    .child(icon),
-            )
             .child(
                 div()
                     .text_sm()
@@ -175,16 +157,16 @@ impl Dashboard {
 impl Render for Dashboard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let nav_spec = [
-            (Page::Overview, "◫"),
-            (Page::Keys, "⌘"),
-            (Page::Lighting, "✦"),
-            (Page::Macros, "⌁"),
-            (Page::Performance, "◷"),
-            (Page::Profiles, "▤"),
+            Page::Overview,
+            Page::Keys,
+            Page::Lighting,
+            Page::Macros,
+            Page::Performance,
+            Page::Profiles,
         ];
         let mut nav = Vec::new();
-        for (page, icon) in nav_spec {
-            nav.push(Self::nav_item(self.page, page, icon, cx));
+        for page in nav_spec {
+            nav.push(Self::nav_item(self.page, page, cx));
         }
 
         let refresh = cx.listener(|this, _, _, cx| {
@@ -243,101 +225,82 @@ impl Render for Dashboard {
         div()
             .size_full()
             .flex()
+            .flex_col()
             .bg(gpui::rgb(BG))
             .text_color(gpui::rgb(TEXT))
             .child(
                 div()
-                    .w(px(204.))
-                    .h_full()
-                    .bg(gpui::rgb(SIDEBAR_BG))
-                    .border_r_1()
+                    .h(px(58.))
+                    .px_6()
+                    .bg(gpui::rgb(PANEL))
+                    .border_b_1()
                     .border_color(gpui::rgb(BORDER))
-                    .p_4()
                     .flex()
-                    .flex_col()
-                    .gap_4()
+                    .items_center()
+                    .justify_between()
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_3()
-                            .px_2()
-                            .py_2()
                             .child(
                                 div()
-                                    .w(px(36.))
-                                    .h(px(36.))
-                                    .rounded_lg()
+                                    .w(px(30.))
+                                    .h(px(30.))
+                                    .rounded_md()
                                     .bg(gpui::rgb(ACCENT))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_base()
+                                    .text_sm()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(gpui::rgb(TEXT))
+                                    .text_color(gpui::rgb(0xffffff))
                                     .child("M"),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
+                                    .gap(px(1.))
                                     .child(
                                         div()
                                             .text_sm()
                                             .font_weight(FontWeight::BOLD)
-                                            .text_color(gpui::rgb(TEXT))
                                             .child("MCHOSE CONTROL"),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(gpui::rgb(MUTED))
-                                            .child("G75 Pro Studio"),
+                                            .child("G75 Pro"),
                                     ),
                             ),
                     )
-                    .child(div().h(px(1.)).w_full().bg(gpui::rgb(BORDER)))
-                    .child(div().flex().flex_col().gap_1().children(nav))
                     .child(
                         div()
-                            .mt_auto()
                             .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(
-                                Self::surface()
-                                    .p_4()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(gpui::rgb(ACCENT_BRIGHT))
-                                            .child("G75 PRO PROTOCOL"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(gpui::rgb(MUTED))
-                                            .child("Layer 0 remaps and macros auto-enable Win/Custom mode (0x00) and verify every write via readback."),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(gpui::rgb(0x5b6270))
-                                    .child("v1.0.0 · Obsidian Studio"),
-                            ),
+                            .items_center()
+                            .gap_2()
+                            .child(link_chip)
+                            .when_some(mode_chip, |row, chip| row.child(chip)),
                     ),
+            )
+            .child(
+                div()
+                    .px_5()
+                    .py_2()
+                    .bg(gpui::rgb(PANEL))
+                    .border_b_1()
+                    .border_color(gpui::rgb(BORDER))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(nav),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .h_full()
                     .flex()
                     .flex_col()
                     .child(
@@ -374,8 +337,6 @@ impl Render for Dashboard {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(link_chip)
-                                    .when_some(mode_chip, |row, chip| row.child(chip))
                                     .child(
                                         div()
                                             .id("refresh-button")
@@ -401,7 +362,7 @@ impl Render for Dashboard {
                                             .bg(gpui::rgb(ACCENT))
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(gpui::rgb(TEXT))
+                                            .text_color(gpui::rgb(0xffffff))
                                             .cursor_pointer()
                                             .hover(|s| s.bg(gpui::rgb(ACCENT_BRIGHT)))
                                             .on_click(read_state)
