@@ -1,7 +1,7 @@
 use super::super::components::KeyboardViewMode;
 use super::super::keyboard_layout::{
-    BASIC_KEY_CHOICES, G75_PRO_KEYS, MEDIA_CHOICES, MOUSE_CHOICES, SHORTCUT_CHOICES,
-    SPECIAL_CHOICES, decode_key_code, physical_key,
+    decode_key_code, physical_key, BASIC_KEY_CHOICES, G75_PRO_KEYS, MEDIA_CHOICES, MOUSE_CHOICES,
+    SHORTCUT_CHOICES, SPECIAL_CHOICES,
 };
 use super::super::*;
 
@@ -174,17 +174,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     }
 
     let current_decoded = current_code
-        .map(|code| {
-            format!(
-                "{}  [{:02X} {:02X} {:02X} {:02X}]",
-                decode_key_code(code),
-                code[0],
-                code[1],
-                code[2],
-                code[3]
-            )
-        })
-        .unwrap_or_else(|| "Sync keyboard to inspect current binding".into());
+        .map(decode_key_code)
+        .unwrap_or_else(|| "Sync the keyboard to read this key".into());
 
     div()
         .flex()
@@ -212,13 +203,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         .gap_2()
                         .child(Dashboard::primary_button(
                             ("keys-mac-custom", 0),
-                            "Mac Cmd/Opt Layout (Win Mode)",
+                            "Mac Cmd / Option",
                             |this, cx| {
                                 Dashboard::run_control_action(
                                     this,
                                     cx,
-                                    "Applying Mac Cmd/Opt layout…",
-                                    "Enabled Win/Custom mode and mapped Option (11) + Command (17).",
+                                    "Applying Mac modifier layout…",
+                                    "Mac Cmd / Option layout saved and verified in Win/Custom mode.",
                                     crate::services::KeyboardService::apply_mac_custom_layout,
                                 );
                             },
@@ -226,14 +217,14 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         ))
                         .child(Dashboard::pill_button(
                             ("keys-win-restore", 1),
-                            "Standard Win/Alt",
+                            "Standard Win / Alt",
                             false,
                             |this, cx| {
                                 Dashboard::run_control_action(
                                     this,
                                     cx,
-                                    "Restoring Win/Alt modifiers…",
-                                    "Restored standard Win (11) and Alt (17) modifiers.",
+                                    "Restoring standard modifiers…",
+                                    "Standard Win / Alt layout saved and verified.",
                                     crate::services::KeyboardService::restore_win_modifiers,
                                 );
                             },
@@ -241,7 +232,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         ))
                         .child(Dashboard::pill_button(
                             ("keys-layer-reset", 2),
-                            "Restore Layer Defaults",
+                            "Restore Layer",
                             false,
                             move |this, cx| {
                                 let entries: Vec<(usize, [u8; 4])> = if target_layer == 0 {
@@ -311,9 +302,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(gpui::rgb(TEXT))
                                         .child(format!(
-                                            "Selected Key: {} (Slot {:02}) · {} Layer",
+                                            "{} · {} layer",
                                             selected_name,
-                                            this.selected_key,
                                             ["Default", "Fn", "Fn2"][this.selected_layer as usize]
                                         )),
                                 )
@@ -354,7 +344,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         }),
                 )
                 .child(div().h(px(1.)).w_full().bg(gpui::rgb(BORDER)))
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!("Choose an action for {}", selected_name)))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!("Choose an action for {selected_name}")))
+                .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Changes save to the keyboard immediately and are checked against readback."))
                 .child(div().flex().flex_wrap().gap_2().children(categories))
                 .child(div().flex().flex_wrap().gap_2().children(action_buttons))
                 .when(this.action_busy, |card| {

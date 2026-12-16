@@ -71,12 +71,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     }
 
     let mut mac_buttons = Vec::new();
-    for (idx, (label, value)) in [
-        ("Windows / Custom Mode (Macros & Remaps Active)", false),
-        ("Mac Mode (Built-in Layout, Ignores Layer 0)", true),
-    ]
-    .into_iter()
-    .enumerate()
+    for (idx, (label, value)) in [("Windows / Custom", false), ("Mac mode", true)]
+        .into_iter()
+        .enumerate()
     {
         let active = snapshot.is_some_and(|s| (s.mac_mode == 2) == value);
         mac_buttons.push(Dashboard::pill_button(
@@ -130,13 +127,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let sleep_status = snapshot
         .map(|state| {
             if state.sleep_raw == 0 {
-                "Active sleep timer: Never (0x00)".to_string()
+                "Sleep timeout · Never".to_string()
             } else {
-                format!(
-                    "Active sleep timer: {} min (raw 0x{:02X})",
-                    state.sleep_raw / 2,
-                    state.sleep_raw
-                )
+                format!("Sleep timeout · {} min", state.sleep_raw / 2,)
             }
         })
         .unwrap_or_else(|| "Sync keyboard to inspect current performance settings.".into());
@@ -177,7 +170,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             },
                         );
                     }))
-                    .child("Confirm Restore Default Keys"),
+                    .child("Restore default key mapping"),
             )
             .child(Dashboard::pill_button(
                 ("perf-reset-cancel", 0),
@@ -192,7 +185,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     } else {
         div().flex().child(Dashboard::pill_button(
             ("perf-reset-arm", 0),
-            "Restore Default Layer Factory Keys",
+            "Restore default key mapping",
             false,
             |this, cx| {
                 this.confirm_factory_reset = true;
@@ -223,7 +216,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             performance_row("Latency", "Choose the response profile", latency_buttons),
         ]))
         .child(performance_group("KEYBOARD BEHAVIOR", vec![
-            performance_row("Operating mode", "Custom mode enables remaps and macros", mac_buttons),
+            performance_row("Operating mode", "Windows / Custom enables remaps and macros; Mac mode uses the built-in layout", mac_buttons),
             performance_row("Windows key", "Lock is available in custom mode", win_buttons),
         ]))
         .child(performance_group("WIRELESS", vec![
@@ -235,10 +228,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(Dashboard::section_label("TELEMETRY & MAINTENANCE"))
+                .child(Dashboard::section_label("MAINTENANCE"))
                 .child(div().text_xs().text_color(gpui::rgb(TEXT)).child(sleep_status))
                 .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
-                    "G75 Pro encodes sleep timeout as minutes × 2 in perf[24]. Mac mode (perf[27] = 0x02) ignores Layer 0 remaps & macros; use Windows/Custom mode (0x00) for custom bindings.",
+                    "Mac mode uses the keyboard’s built-in layout. Choose Windows / Custom to use custom remaps and macros.",
                 ))
                 .child(reset_controls),
         )
@@ -295,5 +288,14 @@ fn performance_row(
                         .child(description),
                 ),
         )
-        .child(div().flex().flex_wrap().gap_1().children(buttons))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(220.))
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap_2()
+                .children(buttons),
+        )
 }

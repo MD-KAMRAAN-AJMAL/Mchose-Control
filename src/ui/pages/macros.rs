@@ -105,7 +105,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     div()
                                         .id(("macro-dup", index))
                                         .px_2()
-                                        .py_1()
+                                        .py_2()
                                         .rounded_md()
                                         .border_1()
                                         .border_color(gpui::rgb(BORDER))
@@ -114,20 +114,20 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                         .text_color(gpui::rgb(TEXT))
                                         .cursor_pointer()
                                         .on_click(duplicate)
-                                        .child("Duplicate"),
+                                        .child("Copy"),
                                 )
                                 .child(
                                     div()
                                         .id(("macro-del", index))
                                         .px_2()
-                                        .py_1()
+                                        .py_2()
                                         .rounded_md()
                                         .bg(gpui::rgb(RED_SURFACE))
                                         .text_xs()
                                         .text_color(gpui::rgb(RED))
                                         .cursor_pointer()
                                         .on_click(remove)
-                                        .child("Delete"),
+                                        .child("Remove"),
                                 ),
                         ),
                 )
@@ -230,34 +230,43 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             .child(
                                 div()
                                     .id(("mstep-up", step_index))
-                                    .px_2()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(gpui::rgb(PANEL_2))
                                     .text_xs()
                                     .text_color(gpui::rgb(MUTED))
                                     .cursor_pointer()
                                     .hover(|s| s.text_color(gpui::rgb(TEXT)))
                                     .on_click(move_up)
-                                    .child("↑"),
+                                    .child("Move up"),
                             )
                             .child(
                                 div()
                                     .id(("mstep-dn", step_index))
-                                    .px_2()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(gpui::rgb(PANEL_2))
                                     .text_xs()
                                     .text_color(gpui::rgb(MUTED))
                                     .cursor_pointer()
                                     .hover(|s| s.text_color(gpui::rgb(TEXT)))
                                     .on_click(move_down)
-                                    .child("↓"),
+                                    .child("Move down"),
                             )
                             .child(
                                 div()
                                     .id(("mstep-rm", step_index))
-                                    .px_2()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(gpui::rgb(RED_SURFACE))
                                     .text_xs()
                                     .text_color(gpui::rgb(RED))
                                     .cursor_pointer()
                                     .on_click(remove)
-                                    .child("×"),
+                                    .child("Remove"),
                             ),
                     ),
             );
@@ -546,7 +555,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                         .bg(gpui::rgb(ACCENT))
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(gpui::rgb(TEXT))
+                                        .text_color(gpui::rgb(0xffffff))
                                         .cursor_pointer()
                                         .hover(|s| s.bg(gpui::rgb(ACCENT_BRIGHT)))
                                         .on_click(add_macro)

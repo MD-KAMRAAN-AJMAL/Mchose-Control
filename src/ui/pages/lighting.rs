@@ -321,29 +321,24 @@ impl Dashboard {
         div()
             .flex()
             .flex_col()
-            .gap_6()
+            .gap_5()
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_4()
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(Self::section_label("EFFECT"))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(
-                                format!(
-                                    "{}  /  Brightness {} of 9  /  {}",
-                                    self.device_state
-                                        .as_ref()
-                                        .map(|s| s.effect_name)
-                                        .unwrap_or("Mode"),
-                                    active_brightness,
-                                    if active_multi { "Multi-color" } else { "Single color" }
-                                ),
-                            )),
+                            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child("Lighting effect"))
+                            .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(format!(
+                                "{} · brightness {}/9 · {}",
+                                self.device_state.as_ref().map(|s| s.effect_name).unwrap_or("Not synced"),
+                                active_brightness,
+                                if active_multi { "Multi-color" } else { "Single color" }
+                            ))),
                     )
                     .child(div().flex().flex_wrap().gap_3().children(effect_buttons)),
             )
@@ -356,7 +351,11 @@ impl Dashboard {
                         div()
                             .flex_1()
                             .min_w(px(280.))
-                            .p_5()
+                            .p_4()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(gpui::rgb(BORDER))
+                            .bg(gpui::rgb(PANEL))
                             .flex()
                             .flex_col()
                             .gap_3()
@@ -367,7 +366,11 @@ impl Dashboard {
                         div()
                             .flex_1()
                             .min_w(px(280.))
-                            .p_5()
+                            .p_4()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(gpui::rgb(BORDER))
+                            .bg(gpui::rgb(PANEL))
                             .flex()
                             .flex_col()
                             .gap_3()
@@ -379,7 +382,11 @@ impl Dashboard {
             .when(has_color_field, |page| {
                 page.child(
                     div()
-                        .p_5()
+                        .p_4()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(gpui::rgb(BORDER))
+                        .bg(gpui::rgb(PANEL))
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -401,7 +408,11 @@ impl Dashboard {
             })
             .child(
                 div()
-                    .p_5()
+                    .p_4()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(gpui::rgb(BORDER))
+                    .bg(gpui::rgb(PANEL))
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -430,11 +441,7 @@ impl Dashboard {
                                     .gap_2()
                                     .child(Self::pill_button(
                                         ("rgb-paint-toggle", 0),
-                                        if self.paint_on_click {
-                                            "✓ Click Key Paints LED"
-                                        } else {
-                                            "Click Selects Only"
-                                        },
+                                        if self.paint_on_click { "Paint on click · On" } else { "Paint on click · Off" },
                                         self.paint_on_click,
                                         |this, cx| {
                                             this.paint_on_click = !this.paint_on_click;

@@ -1,6 +1,28 @@
 use super::super::*;
 use crate::services::local_library::LocalProfile;
 
+fn effect_label(mode: u8) -> &'static str {
+    match mode {
+        0 => "Off",
+        1 => "Steady",
+        2 => "Breathing",
+        3 => "Rainbow",
+        4 => "Reactive",
+        5 => "Rain",
+        7 => "Ripple",
+        8 => "Stars",
+        10 => "Stream",
+        11 => "Wave",
+        12 => "Shadow",
+        13 => "Sine",
+        15 => "Pinwheel",
+        16 => "Waterfall",
+        17 => "Bloom",
+        21 => "Custom",
+        _ => "Unknown effect",
+    }
+}
+
 pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gpui::Div {
     let mut profiles = Vec::new();
     for (index, profile) in this.library.profiles.iter().enumerate() {
@@ -11,8 +33,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             "Win/Custom"
         };
         let details = format!(
-            "Effect {} · Brightness {}/9 · {} · {} · {}",
-            profile.effect_mode,
+            "{} · Brightness {}/9 · {} · {} · {}",
+            effect_label(profile.effect_mode),
             profile.brightness,
             profile.polling_rate,
             profile.latency,
@@ -199,7 +221,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         .bg(gpui::rgb(ACCENT))
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(gpui::rgb(TEXT))
+                        .text_color(gpui::rgb(0xffffff))
                         .cursor_pointer()
                         .hover(|s| s.bg(gpui::rgb(ACCENT_BRIGHT)))
                         .on_click(save_profile)

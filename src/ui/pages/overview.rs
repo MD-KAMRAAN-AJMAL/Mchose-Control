@@ -5,8 +5,8 @@ impl Dashboard {
         if self.devices.is_empty() {
             return div()
                 .w_full()
-                .p_5()
-                .rounded_xl()
+                .p_4()
+                .rounded_lg()
                 .bg(gpui::rgb(PANEL))
                 .flex()
                 .flex_wrap()
@@ -30,11 +30,16 @@ impl Dashboard {
             "HID device"
         };
         let connected = is_wireless || is_wired;
+        let product_name = if connected {
+            "MCHOSE G75 Pro"
+        } else {
+            d.product.as_str()
+        };
 
         div()
             .w_full()
-            .p_5()
-            .rounded_xl()
+            .p_4()
+            .rounded_lg()
             .bg(gpui::rgb(PANEL))
             .flex()
             .flex_col()
@@ -75,15 +80,12 @@ impl Dashboard {
                                             .text_lg()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(gpui::rgb(TEXT))
-                                            .child(d.product.clone()),
+                                            .child(product_name.to_string()),
                                     )
                                     .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(
                                         format!(
-                                            "{}  ·  {:04X}:{:04X}  ·  {} HID collections",
-                                            d.manufacturer,
-                                            d.vendor_id,
-                                            d.product_id,
-                                            d.collections
+                                            "{}  ·  USB {:04X}:{:04X}",
+                                            d.manufacturer, d.vendor_id, d.product_id
                                         ),
                                     )),
                             ),
@@ -130,7 +132,7 @@ impl Dashboard {
                         div()
                             .text_xs()
                             .text_color(gpui::rgb(MUTED))
-                            .child(format!("{} HID collections · {}", d.collections, d.usages)),
+                            .child(format!("{} collections · {}", d.collections, d.usages)),
                     ),
             )
     }
@@ -178,11 +180,24 @@ impl Dashboard {
                 ("Keyboard mode", mode.into(), format!("Sleep · {sleep}")),
             ]
         } else {
-            vec![(
-                "Keyboard state",
-                self.state_message.clone(),
-                "Sync to read current settings".into(),
-            )]
+            let failed = self.state_message.contains("Timeout")
+                || self.state_message.contains("failed")
+                || self.state_message.contains("denied");
+            let title = if self.reading_state {
+                "Reading settings…"
+            } else if failed {
+                "Could not read settings"
+            } else {
+                "Settings not synced"
+            };
+            let guidance = if failed {
+                "Wake the keyboard and sync again"
+            } else if self.devices.is_empty() {
+                "Connect the receiver or USB-C cable"
+            } else {
+                "Sync to read current settings"
+            };
+            vec![("Keyboard state", title.into(), guidance.into())]
         };
 
         let mut settings_rows = Vec::new();

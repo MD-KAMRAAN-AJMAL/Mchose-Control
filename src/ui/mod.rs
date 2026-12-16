@@ -301,6 +301,7 @@ impl Render for Dashboard {
                 div()
                     .flex_1()
                     .min_w(px(0.))
+                    .min_h(px(0.))
                     .flex()
                     .flex_col()
                     .child(
@@ -378,6 +379,8 @@ impl Render for Dashboard {
                         div()
                             .id("page-scroll")
                             .flex_1()
+                            .min_h(px(0.))
+                            .w_full()
                             .overflow_y_scroll()
                             .p_5()
                             .flex()
