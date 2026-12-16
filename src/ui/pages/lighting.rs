@@ -1,64 +1,55 @@
+use super::super::components::KeyboardViewMode;
+use super::super::keyboard_layout::physical_key;
 use super::super::*;
 
-fn lighting_button(
-    id: (&'static str, usize),
-    label: &'static str,
-    action: std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
-    cx: &mut Context<Dashboard>,
-) -> impl IntoElement + 'static {
-    div()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .border_1()
-        .border_color(gpui::rgb(BORDER))
-        .bg(gpui::rgb(PANEL_2))
-        .text_xs()
-        .cursor_pointer()
-        .hover(|style| style.bg(gpui::rgb(0x222a35)))
-        .id(id)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let action = action.clone();
-            Dashboard::run_control_action(
-                this,
-                cx,
-                "Applying lighting change…",
-                "Lighting value saved and read back.",
-                move || action(),
-            );
-        }))
-        .child(label)
-}
+const COLOR_SWATCHES: [(&str, [u8; 3]); 9] = [
+    ("Red", [255, 0, 0]),
+    ("Orange", [255, 130, 0]),
+    ("Yellow", [255, 230, 0]),
+    ("Green", [0, 255, 0]),
+    ("Cyan", [0, 255, 255]),
+    ("Blue", [0, 83, 255]),
+    ("Purple", [170, 0, 255]),
+    ("Pink", [255, 0, 170]),
+    ("White", [255, 255, 255]),
+];
 
-fn run_lighting_action(
-    cx: &mut Context<Dashboard>,
-    success: &'static str,
-    action: impl FnOnce() -> Result<u8, String> + Send + 'static,
-) {
-    let task = cx.background_executor().spawn(async move { action() });
-    cx.spawn(async move |this, cx| {
-        let result = task.await;
-        let _ = this.update(cx, |this, cx| {
-            match result {
-                Ok(value) => {
-                    this.brightness = Some(value);
-                    this.lighting_message = success.into();
-                }
-                Err(error) => this.lighting_message = error,
-            }
-            cx.notify();
-        });
-    })
-    .detach();
-    // HID retries can take a moment, so let the current loading state render.
-    cx.notify();
+fn color_u32(rgb: [u8; 3]) -> u32 {
+    (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
 }
 
 impl Dashboard {
     pub(in crate::ui) fn lighting_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut modes = Vec::new();
+        let active_mode = self
+            .device_state
+            .as_ref()
+            .map(|s| s.effect_mode)
+            .unwrap_or(1);
+        let active_brightness = self
+            .device_state
+            .as_ref()
+            .map(|s| s.brightness)
+            .or(self.brightness)
+            .unwrap_or(5);
+        let active_speed = self
+            .device_state
+            .as_ref()
+            .map(|s| s.lighting_speed)
+            .unwrap_or(2);
+        let active_multi = self
+            .device_state
+            .as_ref()
+            .is_some_and(|s| s.lighting_multicolor);
+        let active_effect_color = self.device_state.as_ref().and_then(|s| {
+            s.colors
+                .iter()
+                .find(|(m, _)| *m == active_mode)
+                .map(|(_, c)| *c)
+        });
+
+        let mut effect_buttons = Vec::new();
         for (idx, (label, mode)) in [
-            ("Off", 0),
+            ("Off", 0u8),
             ("Steady", 1),
             ("Breathing", 2),
             ("Rainbow", 3),
@@ -73,339 +64,395 @@ impl Dashboard {
             ("Pinwheel", 15),
             ("Waterfall", 16),
             ("Bloom", 17),
-            ("Custom", 21),
+            ("Custom (Per-Key)", 21),
         ]
         .into_iter()
         .enumerate()
         {
-            modes.push(lighting_button(
+            effect_buttons.push(Self::pill_button(
                 ("light-mode", idx),
                 label,
-                std::sync::Arc::new(move || {
-                    crate::services::KeyboardService::set_lighting_mode(mode)
-                }),
+                active_mode == mode,
+                move |this, cx| {
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Switching lighting effect…",
+                        "Lighting effect updated and verified.",
+                        move || crate::services::KeyboardService::set_lighting_mode(mode),
+                    );
+                },
                 cx,
             ));
         }
-        let mut brightness_values = Vec::new();
-        for value in 1..=9u8 {
-            let label = match value {
-                1 => "1 · dim",
-                2 => "2",
-                3 => "3",
-                4 => "4",
-                5 => "5 · mid",
-                6 => "6",
-                7 => "7",
-                8 => "8",
-                _ => "9 · max",
+
+        let mut brightness_buttons = Vec::new();
+        for level in 1..=9u8 {
+            brightness_buttons.push(Self::pill_button(
+                ("light-bri", usize::from(level)),
+                format!("{level}"),
+                active_brightness == level,
+                move |this, cx| {
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Updating brightness level…",
+                        "Brightness saved and verified.",
+                        move || crate::services::KeyboardService::set_lighting_brightness(level),
+                    );
+                },
+                cx,
+            ));
+        }
+
+        let mut speed_buttons = Vec::new();
+        for speed in 0..=4u8 {
+            let label = match speed {
+                0 => "1 · Slow",
+                4 => "5 · Fast",
+                _ => ["1", "2", "3", "4", "5"][speed as usize],
             };
-            brightness_values.push(lighting_button(
-                ("light-brightness", usize::from(value)),
+            speed_buttons.push(Self::pill_button(
+                ("light-spd", usize::from(speed)),
                 label,
-                std::sync::Arc::new(move || {
-                    crate::services::KeyboardService::set_lighting_brightness(value)
-                }),
+                active_speed == speed,
+                move |this, cx| {
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Updating animation speed…",
+                        "Animation speed saved and verified.",
+                        move || crate::services::KeyboardService::set_lighting_speed(speed),
+                    );
+                },
                 cx,
             ));
         }
-        let mut speeds = Vec::new();
-        for value in 0..=4 {
-            let label = ["1 · slowest", "2", "3", "4", "5 · fastest"][value as usize];
-            speeds.push(lighting_button(
-                ("light-speed", usize::from(value)),
-                label,
-                std::sync::Arc::new(move || {
-                    crate::services::KeyboardService::set_lighting_speed(value)
-                }),
-                cx,
-            ));
-        }
+
         let color_modes = vec![
-            lighting_button(
-                ("light-colormode", 0),
-                "Single color",
-                std::sync::Arc::new(|| {
-                    crate::services::KeyboardService::set_lighting_multicolor(false)
-                }),
+            Self::pill_button(
+                ("light-cmode", 0),
+                "Single Color",
+                !active_multi,
+                |this, cx| {
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Switching to single color…",
+                        "Single color mode enabled.",
+                        || crate::services::KeyboardService::set_lighting_multicolor(false),
+                    );
+                },
                 cx,
             ),
-            lighting_button(
-                ("light-colormode", 1),
-                "Multi-color",
-                std::sync::Arc::new(|| {
-                    crate::services::KeyboardService::set_lighting_multicolor(true)
-                }),
+            Self::pill_button(
+                ("light-cmode", 1),
+                "Multi-Color",
+                active_multi,
+                |this, cx| {
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Switching to multi-color…",
+                        "Multi-color cycle enabled.",
+                        || crate::services::KeyboardService::set_lighting_multicolor(true),
+                    );
+                },
                 cx,
             ),
         ];
-        let selected_mode = self
-            .device_state
-            .as_ref()
-            .map(|state| state.effect_mode)
-            .unwrap_or(1);
-        let has_color_field = matches!(selected_mode, 1 | 2 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 13);
-        let mut colors = Vec::new();
-        if has_color_field {
-            for (idx, (label, color)) in [
-                ("Red", [255, 0, 0]),
-                ("Green", [0, 255, 0]),
-                ("Blue", [0, 0, 255]),
-                ("White", [255, 255, 255]),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                colors.push(lighting_button(
-                    ("effect-color", idx),
-                    label,
-                    std::sync::Arc::new(move || {
-                        crate::services::KeyboardService::set_effect_color(selected_mode, color)
-                    }),
-                    cx,
-                ));
-            }
-        }
-        let mut led_slots = Vec::new();
-        for index in 0..126 {
-            let color = self
-                .device_state
-                .as_ref()
-                .and_then(|state| state.led_colors.get(index).copied())
-                .unwrap_or(0x252b35);
-            led_slots.push(
+
+        let has_color_field = matches!(active_mode, 1 | 2 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 13);
+        let mut effect_color_buttons = Vec::new();
+        for (idx, (label, rgb)) in COLOR_SWATCHES.into_iter().enumerate() {
+            let swatch_hex = color_u32(rgb);
+            let active = !active_multi && active_effect_color == Some(swatch_hex);
+            effect_color_buttons.push(
                 div()
-                    .id(("led-slot", index))
-                    .w(px(24.))
-                    .h(px(24.))
-                    .rounded_sm()
+                    .id(("eff-color", idx))
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
                     .border_1()
-                    .border_color(gpui::rgb(if index == self.selected_led {
-                        GREEN
-                    } else {
-                        BORDER
-                    }))
-                    .bg(gpui::rgb(color))
+                    .border_color(gpui::rgb(if active { ACCENT_BRIGHT } else { BORDER }))
+                    .bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL_2 }))
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .cursor_pointer()
+                    .hover(|s| s.bg(gpui::rgb(PANEL_HOVER)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_led = index;
-                        cx.notify();
-                    })),
+                        Self::run_control_action(
+                            this,
+                            cx,
+                            "Updating effect color & single-color mode…",
+                            "Effect color saved (multi-color automatically switched to single color).",
+                            move || {
+                                crate::services::KeyboardService::set_effect_color(active_mode, rgb)
+                            },
+                        );
+                    }))
+                    .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(gpui::rgb(swatch_hex)))
+                    .child(div().text_xs().text_color(gpui::rgb(TEXT)).child(label)),
             );
         }
-        let mut led_colors = Vec::new();
-        for (idx, (label, color)) in [
-            ("Red", [255, 0, 0]),
-            ("Green", [0, 255, 0]),
-            ("Blue", [0, 0, 255]),
-            ("White", [255, 255, 255]),
-        ]
-        .into_iter()
-        .enumerate()
+
+        let mut brush_buttons = Vec::new();
+        for (idx, (label, rgb)) in COLOR_SWATCHES
+            .into_iter()
+            .chain(std::iter::once(("Off (Black)", [0, 0, 0])))
+            .enumerate()
         {
-            let index = self.selected_led;
-            led_colors.push(lighting_button(
-                ("led-color", idx),
-                label,
-                std::sync::Arc::new(move || {
-                    crate::services::KeyboardService::set_per_key_color(index, color)
-                }),
-                cx,
-            ));
+            let selected = self.rgb_brush == rgb;
+            let hex = color_u32(rgb);
+            brush_buttons.push(
+                div()
+                    .id(("rgb-brush", idx))
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(gpui::rgb(if selected { ACCENT_BRIGHT } else { BORDER }))
+                    .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL_2 }))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(gpui::rgb(PANEL_HOVER)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.rgb_brush = rgb;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .h(px(12.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(gpui::rgb(BORDER_STRONG))
+                            .bg(gpui::rgb(hex)),
+                    )
+                    .child(div().text_xs().text_color(gpui::rgb(TEXT)).child(label)),
+            );
         }
-        let read = cx.listener(|this, _, _, cx| {
-            this.lighting_message = "Reading current brightness…".into();
-            run_lighting_action(
-                cx,
-                "Current steady-mode value read from the keyboard.",
-                crate::services::KeyboardService::read_steady_brightness,
-            );
-        });
-        let decrease = cx.listener(|this, _, _, cx| {
-            this.lighting_message = "Applying brightness change…".into();
-            run_lighting_action(
-                cx,
-                "Brightness updated and verified by full-block readback.",
-                || crate::services::KeyboardService::adjust_steady_brightness(-1),
-            );
-        });
-        let increase = cx.listener(|this, _, _, cx| {
-            this.lighting_message = "Applying brightness change…".into();
-            run_lighting_action(
-                cx,
-                "Brightness updated and verified by full-block readback.",
-                || crate::services::KeyboardService::adjust_steady_brightness(1),
-            );
-        });
-        let brightness = self
-            .brightness
-            .map(|value| format!("Level {value}/9"))
-            .unwrap_or_else(|| "Not read yet".to_string());
+
+        let brush = self.rgb_brush;
+        let paint_on_click = self.paint_on_click;
+        let keyboard_rgb = self.render_physical_keyboard(
+            "light-kb",
+            KeyboardViewMode::PerKeyRgb,
+            self.selected_layer,
+            move |this, key, cx| {
+                this.selected_led = key.slot;
+                if paint_on_click {
+                    let slot = key.slot;
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Painting key LED and enabling Custom mode (21)…",
+                        "Per-key LED updated and verified.",
+                        move || crate::services::KeyboardService::set_per_key_color(slot, brush),
+                    );
+                } else {
+                    cx.notify();
+                }
+            },
+            cx,
+        );
+
+        let selected_key_label = physical_key(self.selected_led)
+            .map(|k| k.label)
+            .unwrap_or("LED");
+        let selected_slot = self.selected_led;
+
         div()
             .flex()
             .flex_col()
-            .gap_5()
-            .child(
-                lighting_section("Lighting effect", modes),
-            )
-            .child(
-                lighting_section("Brightness · current mode (1–9)", brightness_values),
-            )
-            .child(
-                lighting_section("Speed · current mode", speeds),
-            )
-            .child(
-                lighting_section("Color mode · current effect", color_modes),
-            )
-            .when(has_color_field, |this| this.child(lighting_section("Color · current mode", colors)))
-            .child(div().text_sm().text_color(gpui::rgb(MUTED)).child(self.control_message.clone()))
+            .gap_4()
             .child(
                 Self::surface()
                     .p_5()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .child(Self::section_label("CUSTOM PER-LED RGB · 126 SLOTS"))
-                    .child(div().text_sm().text_color(gpui::rgb(TEXT)).child(format!("Selected LED {}", self.selected_led)))
-                    .child(div().flex().flex_wrap().gap_1().children(led_slots))
-                    .child(div().flex().flex_wrap().gap_2().children(led_colors))
-                    .child(div().text_xs().text_color(gpui::rgb(MUTED)).child("Applying a color switches to custom per-key mode (21) and updates via USB-C wired or 2.4 GHz receiver with full readback verification.")),
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(Self::section_label("PRESET EFFECTS · MODE 0–21"))
+                            .child(Self::status_chip(
+                                format!(
+                                    "{} · Lvl {}/9 · {}",
+                                    self.device_state
+                                        .as_ref()
+                                        .map(|s| s.effect_name)
+                                        .unwrap_or("Mode"),
+                                    active_brightness,
+                                    if active_multi { "Multi-color" } else { "Single color" }
+                                ),
+                                ACCENT_BRIGHT,
+                                ACCENT_SURFACE,
+                            )),
+                    )
+                    .child(div().flex().flex_wrap().gap_2().children(effect_buttons)),
             )
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(Self::section_label("LIGHTING"))
+                    .flex_wrap()
+                    .gap_4()
                     .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(gpui::rgb(TEXT))
-                            .child("Steady lighting"),
+                        Self::surface()
+                            .flex_1()
+                            .min_w(px(280.))
+                            .p_5()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(Self::section_label("BRIGHTNESS LEVEL (1–9)"))
+                            .child(div().flex().flex_wrap().gap_2().children(brightness_buttons)),
                     )
                     .child(
-                        div()
-                            .text_sm()
-                            .text_color(gpui::rgb(MUTED))
-                            .child("Adjust steady brightness level (1–9) or choose any effect, speed, single/multi-color mode, or per-key LED above."),
+                        Self::surface()
+                            .flex_1()
+                            .min_w(px(280.))
+                            .p_5()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(Self::section_label("ANIMATION SPEED & COLOR MODE"))
+                            .child(div().flex().flex_wrap().gap_2().children(speed_buttons))
+                            .child(div().flex().flex_wrap().gap_2().children(color_modes)),
                     ),
             )
+            .when(has_color_field, |page| {
+                page.child(
+                    Self::surface()
+                        .p_5()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(Self::section_label("EFFECT SINGLE COLOR"))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(gpui::rgb(MUTED))
+                                        .child("Picking a color automatically sets Single Color so it displays immediately"),
+                                ),
+                        )
+                        .child(div().flex().flex_wrap().gap_2().children(effect_color_buttons)),
+                )
+            })
             .child(
                 Self::surface()
-                    .p_6()
+                    .p_5()
                     .flex()
                     .flex_col()
-                    .gap_5()
+                    .gap_4()
                     .child(
                         div()
                             .flex()
-                            .justify_between()
+                            .flex_wrap()
                             .items_center()
+                            .justify_between()
+                            .gap_3()
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap_1()
-                                    .child(
-                                        div()
-                                            .text_lg()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(gpui::rgb(TEXT))
-                                            .child("Brightness"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(gpui::rgb(MUTED))
-                                            .child("Steady mode · changes apply to the keyboard"),
-                                    ),
+                                    .child(Self::section_label("CUSTOM PER-KEY RGB STUDIO (MODE 21)"))
+                                    .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(format!(
+                                        "Selected: {} (LED slot {:02}) · Choose a brush color and click any physical key",
+                                        selected_key_label, selected_slot
+                                    ))),
                             )
                             .child(
                                 div()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(gpui::rgb(GREEN))
-                                    .child(brightness),
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(Self::pill_button(
+                                        ("rgb-paint-toggle", 0),
+                                        if self.paint_on_click {
+                                            "✓ Click Key Paints LED"
+                                        } else {
+                                            "Click Selects Only"
+                                        },
+                                        self.paint_on_click,
+                                        |this, cx| {
+                                            this.paint_on_click = !this.paint_on_click;
+                                            cx.notify();
+                                        },
+                                        cx,
+                                    ))
+                                    .child(Self::primary_button(
+                                        ("rgb-paint-one", 1),
+                                        format!("Paint '{}'", selected_key_label),
+                                        move |this, cx| {
+                                            Self::run_control_action(
+                                                this,
+                                                cx,
+                                                "Painting selected key LED…",
+                                                "Key LED painted and verified.",
+                                                move || {
+                                                    crate::services::KeyboardService::set_per_key_color(
+                                                        selected_slot,
+                                                        brush,
+                                                    )
+                                                },
+                                            );
+                                        },
+                                        cx,
+                                    ))
+                                    .child(Self::pill_button(
+                                        ("rgb-fill-all", 2),
+                                        "Fill All Keys",
+                                        false,
+                                        move |this, cx| {
+                                            Self::run_control_action(
+                                                this,
+                                                cx,
+                                                "Painting all keys in Custom mode…",
+                                                "All keys painted and verified.",
+                                                move || {
+                                                    crate::services::KeyboardService::set_all_per_key_colors(
+                                                        brush,
+                                                    )
+                                                },
+                                            );
+                                        },
+                                        cx,
+                                    ))
+                                    .child(Self::pill_button(
+                                        ("rgb-clear-all", 3),
+                                        "Clear All (Off)",
+                                        false,
+                                        |this, cx| {
+                                            Self::run_control_action(
+                                                this,
+                                                cx,
+                                                "Turning off all custom per-key LEDs…",
+                                                "All custom LEDs turned off.",
+                                                || {
+                                                    crate::services::KeyboardService::set_all_per_key_colors(
+                                                        [0, 0, 0],
+                                                    )
+                                                },
+                                            );
+                                        },
+                                        cx,
+                                    )),
                             ),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .id("lighting-read")
-                                    .px_4()
-                                    .py_3()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(gpui::rgb(BORDER))
-                                    .bg(gpui::rgb(PANEL_2))
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(gpui::rgb(0x222a35)))
-                                    .on_click(read)
-                                    .child("Read brightness"),
-                            )
-                            .child(
-                                div()
-                                    .id("lighting-down")
-                                    .px_4()
-                                    .py_3()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(gpui::rgb(BORDER))
-                                    .bg(gpui::rgb(PANEL_2))
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(gpui::rgb(0x222a35)))
-                                    .on_click(decrease)
-                                    .child("− 1 level"),
-                            )
-                            .child(
-                                div()
-                                    .id("lighting-up")
-                                    .px_4()
-                                    .py_3()
-                                    .rounded_md()
-                                    .bg(gpui::rgb(0x20372f))
-                                    .text_sm()
-                                    .text_color(gpui::rgb(GREEN))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(gpui::rgb(0x29483d)))
-                                    .on_click(increase)
-                                    .child("+ 1 level"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(gpui::rgb(MUTED))
-                            .child(self.lighting_message.clone()),
-                    ),
+                    .child(div().flex().flex_wrap().gap_2().children(brush_buttons))
+                    .child(keyboard_rgb),
             )
-            .child(Self::quick_card(
-                "PROTOCOL",
-                "Full-block safe update",
-                "Every lighting change reads back the written 128-byte performance, 490-byte effect color, or 378-byte per-key RGB block over USB-C or 2.4 GHz and restores the previous state if verification fails.",
-                "G75 PRO",
-            ))
     }
-}
-
-fn lighting_section(title: &'static str, buttons: Vec<impl IntoElement + 'static>) -> gpui::Div {
-    Dashboard::surface()
-        .p_5()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui::rgb(TEXT))
-                .child(title),
-        )
-        .child(div().flex().flex_wrap().gap_2().children(buttons))
 }

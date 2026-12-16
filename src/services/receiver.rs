@@ -21,7 +21,7 @@ const LIGHT_COLOR_WRITE: u8 = 0x09;
 const MACRO_WRITE: u8 = 0x03;
 
 use crate::services::{
-    keyboard::{KeyboardSnapshot, build_snapshot, color_offset, validate_performance_block},
+    keyboard::{KeyboardSnapshot, build_snapshot, color_offset, light_slot, validate_performance_block},
     local_library::LocalProfile,
 };
 
@@ -473,7 +473,7 @@ pub(crate) fn write_macros_and_assign(
     Ok(())
 }
 
-fn local_macro_to_sequence(
+pub(super) fn local_macro_to_sequence(
     draft: &crate::services::local_library::LocalMacro,
 ) -> Result<crate::protocol::MacroSequence, String> {
     use crate::protocol::{MacroEvent, MacroEventKind, MacroSequence};
@@ -841,39 +841,6 @@ pub(super) fn read_control_state() -> Result<KeyboardSnapshot, String> {
     build_snapshot(label, true, battery, perf, colors_raw, layers, rgb)
 }
 
-pub(super) fn read_steady_brightness() -> Result<u8, String> {
-    let _transaction = RECEIVER_TRANSACTION
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    let perf = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
-    validate_performance_block(&perf)?;
-    if perf[10] != 1 {
-        return Err(format!(
-            "Current lighting mode is {}; only steady mode brightness is exposed here.",
-            perf[10]
-        ));
-    }
-    Ok(perf[58])
-}
-
-pub(super) fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
-    let mut updated_value = 0u8;
-    modify_performance(|perf| {
-        if perf[10] != 1 {
-            return Err(format!(
-                "Brightness write stopped: current mode {} is not steady mode 1.",
-                perf[10]
-            ));
-        }
-        updated_value = (i16::from(perf[58]) + delta).clamp(1, 9) as u8;
-        perf[58] = updated_value;
-        Ok(())
-    })?;
-    Ok(updated_value)
-}
-
 pub(super) fn modify_performance(
     mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -912,7 +879,25 @@ pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
             Ok(())
         },
         "lighting color",
-    )
+    )?;
+    // Effects ignore their custom color while multiColor == 7 is enabled.
+    if let Some(perf_slot) = light_slot(mode) {
+        modify_receiver_verified(
+            &device,
+            PERFORMANCE_READ,
+            128,
+            PERFORMANCE_WRITE,
+            validate_performance_block,
+            |block| {
+                let packed = block[perf_slot + 1];
+                let speed = if (packed >> 4) <= 4 { packed >> 4 } else { packed & 0x0f };
+                block[perf_slot + 1] = speed << 4;
+                Ok(())
+            },
+            "single-color mode",
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn set_key_mapping(layer: u8, index: usize, code: [u8; 4]) -> Result<(), String> {
@@ -967,6 +952,69 @@ pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String
         },
         "per-key RGB",
     )
+}
+
+pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<(), String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    modify_receiver_verified(
+        &device,
+        PERFORMANCE_READ,
+        128,
+        PERFORMANCE_WRITE,
+        validate_performance_block,
+        |block| {
+            block[9] = 1;
+            block[10] = 21;
+            Ok(())
+        },
+        "custom lighting mode",
+    )?;
+    modify_receiver_verified(
+        &device,
+        DIY_RGB_READ,
+        378,
+        DIY_RGB_WRITE,
+        |_| Ok(()),
+        |block| {
+            for (channel, value) in rgb.into_iter().enumerate() {
+                block[channel * 126..(channel + 1) * 126].fill(value);
+            }
+            Ok(())
+        },
+        "all per-key RGB",
+    )
+}
+
+pub(super) fn restore_layer_defaults(layer: u8, entries: &[(usize, [u8; 4])]) -> Result<(), String> {
+    if layer > 2 {
+        return Err("Key layer must be 0, 1, or 2.".into());
+    }
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, _) = crate::device::open_receiver()?;
+    wake_receiver(&device)?;
+    let original = read_key_layer_table(&device, layer)?;
+    let mut updated = vec![0u8; KEY_DATA_LEN];
+    for (slot, code) in entries {
+        if *slot < KEY_RECORDS {
+            updated[*slot * 4..*slot * 4 + 4].copy_from_slice(code);
+        }
+    }
+    if updated == original[..KEY_DATA_LEN] {
+        return Ok(());
+    }
+    write_key_layer(&device, layer, &key_write_payload(&updated))?;
+    let readback = read_key_layer_table(&device, layer)?;
+    if readback[..KEY_DATA_LEN] == updated {
+        return Ok(());
+    }
+    let _ = write_key_layer(&device, layer, &key_write_payload(&original[..KEY_DATA_LEN]));
+    Err(format!("Restoring key layer {layer} defaults failed readback; previous layer restored."))
 }
 
 pub(super) fn apply_mac_custom_layout() -> Result<(), String> {

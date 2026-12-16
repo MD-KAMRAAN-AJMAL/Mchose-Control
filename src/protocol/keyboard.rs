@@ -92,6 +92,30 @@ pub(crate) fn send_rgb_block(device: &hidapi::HidDevice, block: &[u8]) -> Result
     send_config_payload(device, &payload, "per-key RGB")
 }
 
+/// Write wired macro table chunks (`command 0x05`, 512-byte chunks) per M HUB `setMacro`.
+pub(crate) fn send_macro_block(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), String> {
+    let mut padded = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
+    let copy_len = payload.len().min(padded.len());
+    padded[..copy_len].copy_from_slice(&payload[..copy_len]);
+    let total_chunks = padded.len().div_ceil(512).max(1) as u8;
+    for (chunk_idx, chunk) in padded.chunks(512).enumerate() {
+        let len_le = (chunk.len() as u16).to_le_bytes();
+        let mut packet = vec![
+            0x05,
+            0x00,
+            0x00,
+            total_chunks,
+            chunk_idx as u8,
+            len_le[0],
+            len_le[1],
+        ];
+        packet.extend_from_slice(chunk);
+        packet.resize(519, 0);
+        send_config_payload(device, &packet, "wired macro")?;
+    }
+    Ok(())
+}
+
 fn send_config_payload(
     device: &hidapi::HidDevice,
     payload: &[u8],

@@ -1,10 +1,11 @@
 use crate::{
     device::{has_wired_device, open_wired_device},
     protocol::{
-        LIGHTING_READ, PERFORMANCE_READ, read_vendor_block, send_key_layer_block,
-        send_lighting_block, send_performance_block, send_rgb_block,
+        LIGHTING_READ, PERFORMANCE_READ, encode_macro_table, read_vendor_block,
+        receiver_macro_key_record, send_key_layer_block, send_lighting_block, send_macro_block,
+        send_performance_block, send_rgb_block,
     },
-    services::local_library::LocalProfile,
+    services::local_library::{LocalMacro, LocalProfile},
 };
 
 static DEVICE_TRANSACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -28,8 +29,6 @@ pub(crate) struct KeyboardSnapshot {
     pub(crate) sleep_raw: u8,
     pub(crate) mac_mode: u8,
     pub(crate) colors: Vec<(u8, u32)>,
-    pub(crate) layer_entries: Vec<(&'static str, usize)>,
-    pub(crate) first_led_rgb: u32,
     pub(crate) led_colors: Vec<u32>,
     pub(crate) raw_performance: Vec<u8>,
     pub(crate) raw_lighting: Vec<u8>,
@@ -58,20 +57,6 @@ impl KeyboardService {
     }
     pub(crate) fn probe_mhub_commands() -> Result<String, String> {
         probe_mhub_commands()
-    }
-    pub(crate) fn read_steady_brightness() -> Result<u8, String> {
-        if has_wired_device() {
-            current_steady_brightness()
-        } else {
-            super::receiver::read_steady_brightness()
-        }
-    }
-    pub(crate) fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
-        if has_wired_device() {
-            adjust_steady_brightness(delta)
-        } else {
-            super::receiver::adjust_steady_brightness(delta)
-        }
     }
     pub(crate) fn brightness_write_test() -> Result<String, String> {
         brightness_write_test()
@@ -196,7 +181,25 @@ impl KeyboardService {
             },
             send_lighting_block,
             "lighting color",
-        )
+        )?;
+        // Effects ignore their custom color while multiColor == 7 is enabled.
+        if let Some(perf_slot) = light_slot(mode) {
+            modify_verified_block(
+                &device,
+                PERFORMANCE_READ,
+                128,
+                validate_performance_block,
+                |block| {
+                    let packed = block[perf_slot + 1];
+                    let speed = if (packed >> 4) <= 4 { packed >> 4 } else { packed & 0x0f };
+                    block[perf_slot + 1] = speed << 4;
+                    Ok(())
+                },
+                send_performance_block,
+                "single-color mode",
+            )?;
+        }
+        Ok(())
     }
     pub(crate) fn set_key_mapping(layer: u8, index: usize, code: [u8; 4]) -> Result<(), String> {
         if !has_wired_device() {
@@ -309,6 +312,138 @@ impl KeyboardService {
             },
             send_rgb_block,
             "profile per-key RGB",
+        )
+    }
+
+    pub(crate) fn write_macros_and_assign(
+        drafts: &[LocalMacro],
+        selected_name: &str,
+        layer: u8,
+        key_slot: usize,
+        mode: u8,
+    ) -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::write_macros_and_assign(
+                drafts,
+                selected_name,
+                layer,
+                key_slot,
+                mode,
+            );
+        }
+        if layer > 2 || key_slot >= 113 || !matches!(mode, 1 | 2 | 4) {
+            return Err("Invalid layer, key slot, or macro playback mode.".into());
+        }
+        let mut sequences = Vec::with_capacity(drafts.len());
+        for draft in drafts {
+            sequences.push(super::receiver::local_macro_to_sequence(draft)?);
+        }
+        let macro_index = sequences
+            .iter()
+            .position(|item| item.name == selected_name)
+            .ok_or_else(|| format!("Macro '{selected_name}' is not in the local library."))?;
+        let macro_index = u8::try_from(macro_index)
+            .map_err(|_| "Macro index exceeds the one-byte key record limit.")?;
+        let encoded = encode_macro_table(&sequences)?;
+        let assignment = receiver_macro_key_record(macro_index, mode)?;
+
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+        send_macro_block(&device, &encoded)?;
+        let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+        modify_verified_block(
+            &device,
+            header,
+            452,
+            |_| Ok(()),
+            |block| {
+                block[key_slot * 4..key_slot * 4 + 4].copy_from_slice(&assignment);
+                Ok(())
+            },
+            |device, block| send_key_layer_block(device, layer, block),
+            "macro key assignment",
+        )?;
+        if layer == 0 {
+            modify_verified_block(
+                &device,
+                PERFORMANCE_READ,
+                128,
+                validate_performance_block,
+                |block| {
+                    block[27] = 0;
+                    Ok(())
+                },
+                send_performance_block,
+                "Windows/Custom mode",
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::set_all_per_key_colors(rgb);
+        }
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+        modify_verified_block(
+            &device,
+            PERFORMANCE_READ,
+            128,
+            validate_performance_block,
+            |block| {
+                block[9] = 1;
+                block[10] = 21;
+                Ok(())
+            },
+            send_performance_block,
+            "custom lighting mode",
+        )?;
+        modify_verified_block(
+            &device,
+            [0x86, 0, 0, 1, 0, 0x7a, 1],
+            378,
+            |_| Ok(()),
+            |block| {
+                for (channel, value) in rgb.into_iter().enumerate() {
+                    block[channel * 126..(channel + 1) * 126].fill(value);
+                }
+                Ok(())
+            },
+            send_rgb_block,
+            "all per-key RGB",
+        )
+    }
+
+    pub(crate) fn restore_layer_defaults(
+        layer: u8,
+        entries: &[(usize, [u8; 4])],
+    ) -> Result<(), String> {
+        if !has_wired_device() {
+            return super::receiver::restore_layer_defaults(layer, entries);
+        }
+        if layer > 2 {
+            return Err("Key layer must be 0, 1, or 2.".into());
+        }
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+        let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+        modify_verified_block(
+            &device,
+            header,
+            452,
+            |_| Ok(()),
+            |block| {
+                block.fill(0);
+                for (slot, code) in entries {
+                    if *slot < 113 {
+                        block[*slot * 4..*slot * 4 + 4].copy_from_slice(code);
+                    }
+                }
+                Ok(())
+            },
+            |device, block| send_key_layer_block(device, layer, block),
+            "layer factory defaults",
         )
     }
 
@@ -594,20 +729,6 @@ pub(super) fn build_snapshot(
             )
         })
         .collect();
-    let layer_entries = layers
-        .iter()
-        .enumerate()
-        .map(|(idx, data)| {
-            (
-                ["Default", "Fn", "Fn2"][idx],
-                data.chunks_exact(4)
-                    .filter(|key| **key != [0, 0, 0, 0])
-                    .count(),
-            )
-        })
-        .collect();
-    let first_led_rgb =
-        (u32::from(rgb[0]) << 16) | (u32::from(rgb[126]) << 8) | u32::from(rgb[252]);
     let led_colors = (0..126)
         .map(|index| {
             (u32::from(rgb[index]) << 16)
@@ -635,8 +756,6 @@ pub(super) fn build_snapshot(
         sleep_raw: perf[24],
         mac_mode: perf[27],
         colors,
-        layer_entries,
-        first_led_rgb,
         led_colors,
         raw_performance: perf,
         raw_lighting: colors_raw,
@@ -735,74 +854,6 @@ fn probe_mhub_commands() -> Result<String, String> {
         }
     }
     Ok(output.join("\n"))
-}
-
-fn current_steady_brightness() -> Result<u8, String> {
-    let _transaction = DEVICE_TRANSACTION
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = open_wired_device()?;
-    let data = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
-    validate_performance_block(&data)?;
-    if data[10] != 1 {
-        return Err(format!(
-            "Current lighting mode is {}; only steady mode brightness is exposed yet.",
-            data[10]
-        ));
-    }
-    Ok(data[58])
-}
-
-fn adjust_steady_brightness(delta: i16) -> Result<u8, String> {
-    use std::{thread::sleep, time::Duration};
-    let _transaction = DEVICE_TRANSACTION
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = open_wired_device()?;
-    let original = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
-    validate_performance_block(&original)?;
-    if original[10] != 1 {
-        return Err(format!(
-            "Brightness write stopped: current mode {} is not verified steady mode 1.",
-            original[10]
-        ));
-    }
-    let old = original[58];
-    let value = (i16::from(old) + delta).clamp(0, 100) as u8;
-    if value == old {
-        return Ok(old);
-    }
-    let mut updated = original.clone();
-    updated[58] = value;
-    let write_result = send_performance_block(&device, &updated);
-    if write_result.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let outcome = match write_result {
-        Ok(()) => read_vendor_block(&device, PERFORMANCE_READ, 128),
-        Err(error) => Err(error),
-    };
-    if matches!(&outcome, Ok(readback) if readback == &updated) {
-        return Ok(value);
-    }
-
-    // Even a failed send can be ambiguous, so restore the saved block and verify it.
-    let restore = send_performance_block(&device, &original);
-    if restore.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let restored = restore.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, 128));
-    match restored {
-        Ok(block) if block == original => Err(format!(
-            "Brightness readback failed ({outcome:?}); original settings restored."
-        )),
-        Ok(_) => Err(format!(
-            "Brightness readback failed ({outcome:?}); restore did not match the saved block."
-        )),
-        Err(error) => Err(format!(
-            "Brightness readback failed ({outcome:?}); restore could not be confirmed: {error}"
-        )),
-    }
 }
 
 fn rgb_write_test() -> Result<String, String> {
