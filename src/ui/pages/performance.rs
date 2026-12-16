@@ -171,7 +171,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             "Restoring Default Layer factory key map…",
                             "Default Layer keys restored to factory layout.",
                             move || {
-                                crate::services::KeyboardService::restore_layer_defaults(0, &entries)
+                                crate::services::KeyboardService::restore_layer_defaults(
+                                    0, &entries,
+                                )
                             },
                         );
                     }))
@@ -204,11 +206,23 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .flex()
         .flex_col()
         .gap_4()
-        .child(performance_card("USB / 2.4 GHz Polling Rate", rate_buttons))
-        .child(performance_card("Latency Mode", latency_buttons))
-        .child(performance_card("OS & Custom Layer Mode", mac_buttons))
-        .child(performance_card("Windows Key Lock", win_buttons))
-        .child(performance_card("2.4 GHz Wireless Sleep Timeout", sleep_buttons))
+        .when(snapshot.is_none(), |page| {
+            page.child(
+                Dashboard::surface()
+                    .p_4()
+                    .border_1()
+                    .border_color(gpui::rgb(AMBER))
+                    .bg(gpui::rgb(AMBER_SURFACE))
+                    .text_sm()
+                    .text_color(gpui::rgb(TEXT))
+                    .child("Connect and sync the G75 Pro to view current settings. Changes are verified against the keyboard."),
+            )
+        })
+        .child(performance_card("Polling rate", "USB-C and 2.4 GHz report frequency", rate_buttons))
+        .child(performance_card("Response", "Choose the balance between speed and standard latency", latency_buttons))
+        .child(performance_card("Operating mode", "Custom layers and macros require Windows / Custom mode", mac_buttons))
+        .child(performance_card("Windows key", "Lock or unlock the Windows key in custom mode", win_buttons))
+        .child(performance_card("Wireless power", "Set how long the keyboard waits before sleeping", sleep_buttons))
         .child(
             Dashboard::surface()
                 .p_5()
@@ -224,7 +238,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         )
 }
 
-fn performance_card(title: &'static str, buttons: Vec<gpui::AnyElement>) -> gpui::Div {
+fn performance_card(
+    title: &'static str,
+    description: &'static str,
+    buttons: Vec<gpui::AnyElement>,
+) -> gpui::Div {
     Dashboard::surface()
         .p_5()
         .flex()
@@ -236,6 +254,12 @@ fn performance_card(title: &'static str, buttons: Vec<gpui::AnyElement>) -> gpui
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui::rgb(TEXT))
                 .child(title),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(gpui::rgb(MUTED))
+                .child(description),
         )
         .child(div().flex().flex_wrap().gap_2().children(buttons))
 }

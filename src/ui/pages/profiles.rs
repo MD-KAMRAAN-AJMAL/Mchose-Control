@@ -11,16 +11,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             "Win/Custom"
         };
         let details = format!(
-            "Mode {} · Level {}/9 · {} · {} · {} · {} bytes",
+            "Effect {} · Brightness {}/9 · {} · {} · {}",
             profile.effect_mode,
             profile.brightness,
             profile.polling_rate,
             profile.latency,
-            mode_str,
-            profile.raw_performance.len()
-                + profile.raw_lighting.len()
-                + profile.raw_layers.iter().map(Vec::len).sum::<usize>()
-                + profile.raw_rgb.len()
+            mode_str
         );
         let apply_profile_data = profile.clone();
         let duplicate = cx.listener(move |this, _, _, cx| {
@@ -50,13 +46,17 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             Dashboard::surface()
                 .p_4()
                 .flex()
+                .flex_wrap()
+                .gap_4()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(gpui::px(220.))
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_2()
                         .child(
                             div()
                                 .text_sm()
@@ -80,7 +80,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     cx,
                                     "Applying saved profile blocks to keyboard…",
                                     "Profile applied and verified across all blocks.",
-                                    move || crate::services::KeyboardService::apply_profile(&profile),
+                                    move || {
+                                        crate::services::KeyboardService::apply_profile(&profile)
+                                    },
                                 );
                             },
                             cx,
@@ -120,7 +122,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
 
     let save_profile = cx.listener(|this, _, _, cx| {
         let Some(state) = this.device_state.as_ref() else {
-            this.library_message = "Sync the keyboard first before saving a profile snapshot.".into();
+            this.library_message =
+                "Sync the keyboard first before saving a profile snapshot.".into();
             cx.notify();
             return;
         };

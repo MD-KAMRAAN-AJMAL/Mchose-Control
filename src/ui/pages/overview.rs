@@ -7,13 +7,16 @@ impl Dashboard {
             return Self::surface()
                 .p_5()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .justify_between()
+                .gap_4()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(260.))
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_2()
                         .child(
                             div()
                                 .text_base()
@@ -23,9 +26,9 @@ impl Dashboard {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Plug in the 2.4 GHz dongle or USB-C cable, wake the keyboard, and click Rescan."),
+                                .child("Connect the receiver or USB-C cable, wake the keyboard, then rescan devices."),
                         ),
                 )
                 .child(Self::status_chip("DISCONNECTED", MUTED, PANEL_2));
@@ -50,8 +53,10 @@ impl Dashboard {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
+                    .gap_3()
                     .child(
                         div()
                             .flex()
@@ -88,14 +93,21 @@ impl Dashboard {
                                     .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
                                         format!(
                                             "{} · VID:PID {:04X}:{:04X} · {} HID collections",
-                                            d.manufacturer, d.vendor_id, d.product_id, d.collections
+                                            d.manufacturer,
+                                            d.vendor_id,
+                                            d.product_id,
+                                            d.collections
                                         ),
                                     )),
                             ),
                     )
                     .child(Self::status_chip(
                         badge_label,
-                        if is_wireless || is_wired { GREEN } else { MUTED },
+                        if is_wireless || is_wired {
+                            GREEN
+                        } else {
+                            MUTED
+                        },
                         if is_wireless || is_wired {
                             GREEN_SURFACE
                         } else {
@@ -179,6 +191,7 @@ impl Dashboard {
                 self.device_state.as_ref(),
                 &self.state_message,
             ))
+            .child(Self::section_label("YOUR KEYBOARD"))
             .child(
                 Self::surface()
                     .p_5()
@@ -190,7 +203,7 @@ impl Dashboard {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(Self::section_label("LIVE G75 PRO LAYOUT PREVIEW · CLICK ANY KEY TO CONFIGURE"))
+                    .child(Self::section_label("LIVE LAYOUT  ·  CLICK A KEY TO CONFIGURE"))
                             .child(
                                 div()
                                     .text_xs()
@@ -209,21 +222,21 @@ impl Dashboard {
                     .child(Self::capability_card(
                         "01",
                         "Lighting Studio",
-                        "Verified",
+                        "Available",
                         "16 effects, 1–9 brightness, speed 1–5, single/multi color, and 82-key RGB canvas",
                         GREEN,
                     ))
                     .child(Self::capability_card(
                         "02",
                         "Key Mapping",
-                        "Verified",
+                        "Available",
                         "Default / Fn / Fn2 layers, shortcuts, media, mouse, and Mac Opt/Cmd preset",
                         GREEN,
                     ))
                     .child(Self::capability_card(
                         "03",
                         "Macros",
-                        "Verified",
+                        "Available",
                         "Page-0 macro table (0x03/0x05), Run-once/Toggle/Hold modes, and click-to-bind keys",
                         GREEN,
                     )),

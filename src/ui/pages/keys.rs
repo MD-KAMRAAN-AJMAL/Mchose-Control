@@ -263,6 +263,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         )),
                 ),
         )
+        .child(Dashboard::section_label("KEYBOARD LAYOUT  ·  SELECT A KEY"))
         .when(
             this.device_state
                 .as_ref()
@@ -348,7 +349,16 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         }),
                 )
                 .child(div().h(px(1.)).w_full().bg(gpui::rgb(BORDER)))
+                .child(Dashboard::section_label("CHOOSE A BINDING"))
                 .child(div().flex().flex_wrap().gap_2().children(categories))
-                .child(div().flex().flex_wrap().gap_2().children(action_buttons)),
+                .child(div().flex().flex_wrap().gap_2().children(action_buttons))
+                .when(this.action_busy, |card| {
+                    card.child(
+                        div()
+                            .text_xs()
+                            .text_color(gpui::rgb(ACCENT_BRIGHT))
+                            .child("Saving to keyboard and checking the readback…"),
+                    )
+                }),
         )
 }

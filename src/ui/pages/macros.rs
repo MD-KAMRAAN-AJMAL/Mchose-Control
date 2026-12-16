@@ -72,9 +72,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .flex_col()
                 .gap_2()
                 .cursor_pointer()
-                .hover(|s| {
-                    s.border_color(gpui::rgb(ACCENT_BRIGHT))
-                })
+                .hover(|s| s.border_color(gpui::rgb(ACCENT_BRIGHT)))
                 .on_click(select_card)
                 .child(
                     div()
@@ -272,11 +270,68 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let mut delay_step_buttons = Vec::new();
     if this.selected_macro < this.library.macros.len() {
         let key_choices = [
-            "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q",
-            "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "1", "2", "3", "4", "5", "6", "7", "8",
-            "9", "0", "Command", "Control", "Alt", "Shift", "Enter", "Space", "Tab", "Escape",
-            "Backspace", "Delete", "Arrow Up", "Arrow Down", "Arrow Left", "Arrow Right", "F1",
-            "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X",
+            "Y",
+            "Z",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "0",
+            "Command",
+            "Control",
+            "Alt",
+            "Shift",
+            "Enter",
+            "Space",
+            "Tab",
+            "Escape",
+            "Backspace",
+            "Delete",
+            "Arrow Up",
+            "Arrow Down",
+            "Arrow Left",
+            "Arrow Right",
+            "F1",
+            "F2",
+            "F3",
+            "F4",
+            "F5",
+            "F6",
+            "F7",
+            "F8",
+            "F9",
+            "F10",
+            "F11",
+            "F12",
         ];
         for (choice_index, label) in key_choices.into_iter().enumerate() {
             let macro_idx = this.selected_macro;
@@ -385,11 +440,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
 
     let assign_button = Dashboard::primary_button(
         ("macro-assign-cta", target_slot),
-        format!(
-            "Save & Assign '{}' to Key '{}'",
-            selected_macro_name.as_deref().unwrap_or("Macro"),
-            target_key_name
-        ),
+        "Save & Assign to Keyboard",
         move |this, cx| {
             let Some(name) = selected_macro_name.clone() else {
                 this.control_message = "Create or select a macro first.".into();
@@ -402,7 +453,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .get(this.selected_macro)
                 .is_some_and(|m| m.steps.is_empty())
             {
-                this.control_message = "Add at least one key step before assigning the macro.".into();
+                this.control_message =
+                    "Add at least one key step before assigning the macro.".into();
                 cx.notify();
                 return;
             }
@@ -446,7 +498,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(Dashboard::section_label("STEP 1 · PICK TRIGGER KEY ON G75 PRO"))
+                                .child(Dashboard::section_label("ASSIGNMENT · SELECT A TRIGGER KEY"))
                                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!(
                                     "Target Trigger: Key '{}' (Slot {:02}) · {} Layer",
                                     target_key_name,
@@ -486,7 +538,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child(Dashboard::section_label("STEP 2 · MACRO LIBRARY"))
+                                .child(Dashboard::section_label("MACRO LIBRARY"))
                                 .child(
                                     div()
                                         .id("macro-add")
@@ -530,7 +582,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(Dashboard::section_label("STEP 3 · EDIT SEQUENCE"))
+                                    .child(Dashboard::section_label("SEQUENCE EDITOR"))
                                     .child(
                                         div()
                                             .flex()
