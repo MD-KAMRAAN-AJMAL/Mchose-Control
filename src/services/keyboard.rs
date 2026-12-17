@@ -191,7 +191,11 @@ impl KeyboardService {
                 validate_performance_block,
                 |block| {
                     let packed = block[perf_slot + 1];
-                    let speed = if (packed >> 4) <= 4 { packed >> 4 } else { packed & 0x0f };
+                    let speed = if (packed >> 4) <= 4 {
+                        packed >> 4
+                    } else {
+                        packed & 0x0f
+                    };
                     block[perf_slot + 1] = speed << 4;
                     Ok(())
                 },

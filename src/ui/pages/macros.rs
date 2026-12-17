@@ -3,6 +3,81 @@ use super::super::keyboard_layout::physical_key;
 use super::super::*;
 use crate::services::local_library::{LocalMacro, MacroStep};
 
+const KEY_CHOICES: [&str; 62] = [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "0",
+    "Command",
+    "Control",
+    "Alt",
+    "Shift",
+    "Enter",
+    "Space",
+    "Tab",
+    "Escape",
+    "Backspace",
+    "Delete",
+    "Arrow Up",
+    "Arrow Down",
+    "Arrow Left",
+    "Arrow Right",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+];
+
+const WAIT_PRESETS: [(u16, &str); 6] = [
+    (25, "+ 25ms"),
+    (50, "+ 50ms"),
+    (100, "+ 100ms"),
+    (250, "+ 250ms"),
+    (500, "+ 500ms"),
+    (1000, "+ 1000ms"),
+];
+
+/// Shared pill used for the wait-step presets.
 fn step_chip_button(
     id: (&'static str, usize),
     label: &'static str,
@@ -12,7 +87,79 @@ fn step_chip_button(
     Dashboard::pill_button(id, label, false, on_click, cx)
 }
 
+/// Compact keycap-like choice button for appending a key tap step.
+fn key_choice_button(
+    id: (&'static str, usize),
+    label: &'static str,
+    on_click: impl Fn(&mut Dashboard, &mut Context<Dashboard>) + 'static,
+    cx: &mut Context<Dashboard>,
+) -> gpui::AnyElement {
+    div()
+        .id(id)
+        .min_w(px(44.))
+        .h(px(34.))
+        .px_2()
+        .rounded_lg()
+        .border_1()
+        .border_color(gpui::rgb(BORDER))
+        .bg(gpui::rgb(PANEL))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(gpui::rgb(TEXT))
+        .cursor_pointer()
+        .hover(|s| {
+            s.border_color(gpui::rgb(ACCENT))
+                .bg(gpui::rgb(ACCENT_SURFACE))
+                .text_color(gpui::rgb(ACCENT))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(label)
+        .into_any_element()
+}
+
+/// Compact text action used on sequence step rows (reorder / remove).
+fn step_action_button(
+    id: (&'static str, usize),
+    label: &'static str,
+    danger: bool,
+    enabled: bool,
+    on_click: impl Fn(&mut Dashboard, &mut Context<Dashboard>) + 'static,
+    cx: &mut Context<Dashboard>,
+) -> gpui::AnyElement {
+    div()
+        .id(id)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(gpui::rgb(if !enabled {
+            BORDER_STRONG
+        } else if danger {
+            RED
+        } else {
+            MUTED
+        }))
+        .cursor_pointer()
+        .hover(move |s| {
+            if !enabled {
+                s
+            } else if danger {
+                s.bg(gpui::rgb(RED_SURFACE)).text_color(gpui::rgb(RED))
+            } else {
+                s.bg(gpui::rgb(PANEL)).text_color(gpui::rgb(TEXT))
+            }
+        })
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(label)
+        .into_any_element()
+}
+
 pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gpui::Div {
+    // ── Macro library ────────────────────────────────────────────────────
     let mut macro_cards = Vec::new();
     for (index, item) in this.library.macros.iter().enumerate() {
         let selected = index == this.selected_macro;
@@ -34,6 +181,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             cx.notify();
         });
         let duplicate = cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
             let Some(source) = this.library.macros.get(index).cloned() else {
                 return;
             };
@@ -51,6 +199,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             this.save_local_library(cx);
         });
         let remove = cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
             if index < this.library.macros.len() {
                 this.library.macros.remove(index);
                 this.selected_macro = this
@@ -63,22 +212,40 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         macro_cards.push(
             div()
                 .id(("macro-card", index))
-                .px_1()
-                .py_3()
-                .border_b_1()
-                .border_color(gpui::rgb(if selected { ACCENT_BRIGHT } else { BORDER }))
-                .bg(gpui::rgb(BG))
+                .p_3()
+                .rounded_xl()
+                .border_1()
+                .border_color(gpui::rgb(if selected { ACCENT } else { BORDER }))
+                .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL }))
                 .flex()
-                .flex_col()
-                .gap_2()
+                .items_start()
+                .gap_3()
                 .cursor_pointer()
-                .hover(|s| s.border_color(gpui::rgb(ACCENT_BRIGHT)))
+                .hover(move |s| {
+                    if selected {
+                        s.border_color(gpui::rgb(ACCENT))
+                    } else {
+                        s.border_color(gpui::rgb(BORDER_STRONG))
+                            .bg(gpui::rgb(PANEL_2))
+                    }
+                })
                 .on_click(select_card)
                 .child(
                     div()
+                        .mt(px(5.))
+                        .w(px(8.))
+                        .h(px(8.))
+                        .rounded_full()
+                        .flex_none()
+                        .bg(gpui::rgb(if selected { ACCENT } else { BORDER_STRONG })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
                         .flex()
-                        .items_center()
-                        .justify_between()
+                        .flex_col()
+                        .gap_2()
                         .child(
                             div()
                                 .flex()
@@ -86,65 +253,105 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                 .gap_2()
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
                                         .text_sm()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(gpui::rgb(TEXT))
+                                        .font_weight(if selected {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(gpui::rgb(if selected { ACCENT } else { TEXT }))
                                         .child(name),
                                 )
                                 .child(Dashboard::status_chip(
-                                    format!("{step_count} steps · {delay_ms}ms"),
-                                    if selected { ACCENT_BRIGHT } else { MUTED },
+                                    format!(
+                                        "{step_count} step{}",
+                                        if step_count == 1 { "" } else { "s" }
+                                    ),
+                                    if selected { ACCENT } else { MUTED },
                                     if selected { PANEL } else { PANEL_2 },
                                 )),
                         )
                         .child(
                             div()
+                                .w_full()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_xs()
+                                .text_color(gpui::rgb(if summary.is_empty() || !selected {
+                                    MUTED
+                                } else {
+                                    TEXT
+                                }))
+                                .child(if summary.is_empty() {
+                                    "No steps yet — add key taps in the editor".into()
+                                } else {
+                                    summary
+                                }),
+                        )
+                        .child(
+                            div()
                                 .flex()
+                                .items_center()
+                                .justify_between()
                                 .gap_2()
+                                .child(Dashboard::status_chip(
+                                    format!("{delay_ms} ms tap delay"),
+                                    MUTED,
+                                    if selected { PANEL } else { PANEL_2 },
+                                ))
                                 .child(
                                     div()
-                                        .id(("macro-dup", index))
-                                        .px_2()
-                                        .py_2()
-                                        .rounded_md()
-                                        .border_1()
-                                        .border_color(gpui::rgb(BORDER))
-                                        .bg(gpui::rgb(PANEL_2))
-                                        .text_xs()
-                                        .text_color(gpui::rgb(TEXT))
-                                        .cursor_pointer()
-                                        .on_click(duplicate)
-                                        .child("Copy"),
-                                )
-                                .child(
-                                    div()
-                                        .id(("macro-del", index))
-                                        .px_2()
-                                        .py_2()
-                                        .rounded_md()
-                                        .bg(gpui::rgb(RED_SURFACE))
-                                        .text_xs()
-                                        .text_color(gpui::rgb(RED))
-                                        .cursor_pointer()
-                                        .on_click(remove)
-                                        .child("Remove"),
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id(("macro-dup", index))
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_md()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(gpui::rgb(if selected {
+                                                    ACCENT
+                                                } else {
+                                                    MUTED
+                                                }))
+                                                .cursor_pointer()
+                                                .hover(|s| {
+                                                    s.bg(gpui::rgb(PANEL_HOVER))
+                                                        .text_color(gpui::rgb(TEXT))
+                                                })
+                                                .on_click(duplicate)
+                                                .child("Copy"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(("macro-del", index))
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_md()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(gpui::rgb(RED))
+                                                .cursor_pointer()
+                                                .hover(|s| {
+                                                    s.bg(gpui::rgb(RED_SURFACE))
+                                                        .text_color(gpui::rgb(RED))
+                                                })
+                                                .on_click(remove)
+                                                .child("Remove"),
+                                        ),
                                 ),
                         ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(gpui::rgb(if summary.is_empty() { MUTED } else { TEXT }))
-                        .child(if summary.is_empty() {
-                            "Empty sequence — add key steps below".into()
-                        } else {
-                            summary
-                        }),
                 ),
         );
     }
 
-    let add_macro = cx.listener(|this, _, _, cx| {
+    let add_macro = |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
         let mut n = this.library.macros.len() + 1;
         let mut name = format!("Macro {n}");
         while this.library.macros.iter().any(|m| m.name == name) {
@@ -158,9 +365,63 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         });
         this.selected_macro = this.library.macros.len() - 1;
         this.save_local_library(cx);
-    });
+    };
 
+    let macro_count = this.library.macros.len();
+    let has_macros = macro_count > 0;
+    let library_hint = if has_macros {
+        format!(
+            "{macro_count} macro{} · saved locally",
+            if macro_count == 1 { "" } else { "s" }
+        )
+    } else {
+        "Saved locally".to_string()
+    };
+
+    let library_card = Dashboard::card()
+        .flex_1()
+        .min_w(px(300.))
+        .child(Dashboard::card_header(
+            "Macro library",
+            library_hint,
+            Some(Dashboard::secondary_button(
+                ("macro-add", 0),
+                "+ New Macro",
+                add_macro,
+                cx,
+            )),
+        ))
+        .when(!has_macros, |col| {
+            col.child(
+                div()
+                    .p_4()
+                    .rounded_xl()
+                    .bg(gpui::rgb(PANEL_2))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::rgb(TEXT))
+                            .child("No macros yet"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(gpui::rgb(MUTED))
+                            .child("Click '+ New Macro' to create your first macro. Add key taps and waits to build its sequence, then assign it to a key below."),
+                    ),
+            )
+        })
+        .when(has_macros, |col| {
+            col.child(div().flex().flex_col().gap_2().children(macro_cards))
+        });
+
+    // ── Sequence editor ──────────────────────────────────────────────────
     let active_macro = this.library.macros.get(this.selected_macro);
+    let active_step_count = active_macro.map(|m| m.steps.len()).unwrap_or(0);
     let active_delay = active_macro.map(|m| m.default_delay_ms).unwrap_or(50);
 
     let mut delay_presets = Vec::new();
@@ -182,21 +443,18 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
 
     let mut step_rows = Vec::new();
     if let Some(item) = active_macro {
+        let total_steps = item.steps.len();
         for (step_index, step) in item.steps.iter().enumerate() {
-            let text = match step {
-                MacroStep::Key(key) => format!("{:02}  Tap  {key}", step_index + 1),
-                MacroStep::Delay(ms) => format!("{:02}  Wait {ms} ms", step_index + 1),
-            };
             let selected_idx = this.selected_macro;
-            let remove = cx.listener(move |this, _, _, cx| {
+            let remove = move |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
                 if let Some(item) = this.library.macros.get_mut(selected_idx)
                     && step_index < item.steps.len()
                 {
                     item.steps.remove(step_index);
                     this.save_local_library(cx);
                 }
-            });
-            let move_up = cx.listener(move |this, _, _, cx| {
+            };
+            let move_up = move |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
                 if let Some(item) = this.library.macros.get_mut(selected_idx)
                     && step_index > 0
                     && step_index < item.steps.len()
@@ -204,70 +462,122 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     item.steps.swap(step_index, step_index - 1);
                     this.save_local_library(cx);
                 }
-            });
-            let move_down = cx.listener(move |this, _, _, cx| {
+            };
+            let move_down = move |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
                 if let Some(item) = this.library.macros.get_mut(selected_idx)
                     && step_index + 1 < item.steps.len()
                 {
                     item.steps.swap(step_index, step_index + 1);
                     this.save_local_library(cx);
                 }
-            });
+            };
+
+            let (verb, value): (&'static str, gpui::AnyElement) = match step {
+                MacroStep::Key(key) => (
+                    "Tap key",
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::rgb(BORDER_STRONG))
+                        .bg(gpui::rgb(PANEL))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::rgb(TEXT))
+                        .truncate()
+                        .child(key.clone())
+                        .into_any_element(),
+                ),
+                MacroStep::Delay(ms) => (
+                    "Wait",
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::rgb(TEXT))
+                        .truncate()
+                        .child(format!("{ms} ms"))
+                        .into_any_element(),
+                ),
+            };
+
             step_rows.push(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
                     .px_3()
                     .py_2()
-                    .rounded_md()
-                    .bg(gpui::rgb(PANEL))
-                    .child(div().text_xs().text_color(gpui::rgb(TEXT)).child(text))
+                    .rounded_lg()
+                    .bg(gpui::rgb(PANEL_2))
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .child(
                         div()
+                            .w(px(24.))
+                            .h(px(24.))
+                            .rounded_full()
+                            .bg(gpui::rgb(PANEL))
                             .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_none()
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::rgb(MUTED))
+                            .child(format!("{:02}", step_index + 1)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .items_center()
                             .gap_2()
                             .child(
                                 div()
-                                    .id(("mstep-up", step_index))
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(gpui::rgb(PANEL_2))
+                                    .flex_none()
                                     .text_xs()
                                     .text_color(gpui::rgb(MUTED))
-                                    .cursor_pointer()
-                                    .hover(|s| s.text_color(gpui::rgb(TEXT)))
-                                    .on_click(move_up)
-                                    .child("Move up"),
+                                    .child(verb),
                             )
                             .child(
                                 div()
-                                    .id(("mstep-dn", step_index))
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(gpui::rgb(PANEL_2))
-                                    .text_xs()
-                                    .text_color(gpui::rgb(MUTED))
-                                    .cursor_pointer()
-                                    .hover(|s| s.text_color(gpui::rgb(TEXT)))
-                                    .on_click(move_down)
-                                    .child("Move down"),
-                            )
-                            .child(
-                                div()
-                                    .id(("mstep-rm", step_index))
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(gpui::rgb(RED_SURFACE))
-                                    .text_xs()
-                                    .text_color(gpui::rgb(RED))
-                                    .cursor_pointer()
-                                    .on_click(remove)
-                                    .child("Remove"),
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .items_center()
+                                    .child(value),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .flex_none()
+                            .child(step_action_button(
+                                ("mstep-up", step_index),
+                                "Up",
+                                false,
+                                step_index > 0,
+                                move_up,
+                                cx,
+                            ))
+                            .child(step_action_button(
+                                ("mstep-dn", step_index),
+                                "Down",
+                                false,
+                                step_index + 1 < total_steps,
+                                move_down,
+                                cx,
+                            ))
+                            .child(step_action_button(
+                                ("mstep-rm", step_index),
+                                "Remove",
+                                true,
+                                true,
+                                remove,
+                                cx,
+                            )),
                     ),
             );
         }
@@ -275,74 +585,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
 
     let mut key_step_buttons = Vec::new();
     let mut delay_step_buttons = Vec::new();
+    let mut clear_step_button: Option<gpui::AnyElement> = None;
     if this.selected_macro < this.library.macros.len() {
-        let key_choices = [
-            "A",
-            "B",
-            "C",
-            "D",
-            "E",
-            "F",
-            "G",
-            "H",
-            "I",
-            "J",
-            "K",
-            "L",
-            "M",
-            "N",
-            "O",
-            "P",
-            "Q",
-            "R",
-            "S",
-            "T",
-            "U",
-            "V",
-            "W",
-            "X",
-            "Y",
-            "Z",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "0",
-            "Command",
-            "Control",
-            "Alt",
-            "Shift",
-            "Enter",
-            "Space",
-            "Tab",
-            "Escape",
-            "Backspace",
-            "Delete",
-            "Arrow Up",
-            "Arrow Down",
-            "Arrow Left",
-            "Arrow Right",
-            "F1",
-            "F2",
-            "F3",
-            "F4",
-            "F5",
-            "F6",
-            "F7",
-            "F8",
-            "F9",
-            "F10",
-            "F11",
-            "F12",
-        ];
-        for (choice_index, label) in key_choices.into_iter().enumerate() {
-            let macro_idx = this.selected_macro;
-            key_step_buttons.push(step_chip_button(
+        let macro_idx = this.selected_macro;
+        for (choice_index, label) in KEY_CHOICES.into_iter().enumerate() {
+            key_step_buttons.push(key_choice_button(
                 ("macro-kstep", choice_index),
                 label,
                 move |this, cx| {
@@ -354,18 +601,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 cx,
             ));
         }
-        for (choice_index, delay) in [25u16, 50, 100, 250, 500, 1000].into_iter().enumerate() {
-            let macro_idx = this.selected_macro;
+        for (choice_index, (delay, label)) in WAIT_PRESETS.into_iter().enumerate() {
             delay_step_buttons.push(step_chip_button(
                 ("macro-dstep", choice_index),
-                match delay {
-                    25 => "+ 25ms",
-                    50 => "+ 50ms",
-                    100 => "+ 100ms",
-                    250 => "+ 250ms",
-                    500 => "+ 500ms",
-                    _ => "+ 1000ms",
-                },
+                label,
                 move |this, cx| {
                     if let Some(item) = this.library.macros.get_mut(macro_idx) {
                         item.steps.push(MacroStep::Delay(delay));
@@ -375,11 +614,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 cx,
             ));
         }
-        let macro_idx = this.selected_macro;
-        delay_step_buttons.push(Dashboard::pill_button(
+        clear_step_button = Some(Dashboard::danger_button(
             ("macro-clear", macro_idx),
             "Clear Steps",
-            false,
             move |this, cx| {
                 if let Some(item) = this.library.macros.get_mut(macro_idx) {
                     item.steps.clear();
@@ -390,6 +627,111 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         ));
     }
 
+    let editor_card = active_macro.map(move |item| {
+        let step_count = item.steps.len();
+        let editor_hint = format!(
+            "Sequence editor · {step_count} step{} · saved locally",
+            if step_count == 1 { "" } else { "s" }
+        );
+        Dashboard::card()
+            .flex_1()
+            .min_w(px(380.))
+            .child(Dashboard::card_header(item.name.clone(), editor_hint, None))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .min_w(px(170.))
+                            .child(Dashboard::section_label("TAP DELAY"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(gpui::rgb(MUTED))
+                                    .child("Default pause between key taps, saved with this macro."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .children(delay_presets),
+                    ),
+            )
+            .when(step_rows.is_empty(), |col| {
+                col.child(
+                    div()
+                        .p_4()
+                        .rounded_xl()
+                        .bg(gpui::rgb(PANEL_2))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(gpui::rgb(TEXT))
+                                .child("No steps yet"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(gpui::rgb(MUTED))
+                                .child("Pick a key below to append a tap step, or insert a wait. Steps play from top to bottom."),
+                        ),
+                )
+            })
+            .when(!step_rows.is_empty(), |col| {
+                col.child(div().flex().flex_col().gap_1().children(step_rows))
+            })
+            .child(Dashboard::hairline())
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(Dashboard::section_label("ADD KEY TAP"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(gpui::rgb(MUTED))
+                            .child("Click a key to append a tap step"),
+                    ),
+            )
+            .child(div().flex().flex_wrap().gap_1().children(key_step_buttons))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(Dashboard::section_label("ADD WAIT"))
+                            .children(delay_step_buttons),
+                    )
+                    .when_some(clear_step_button, |row, button| row.child(button)),
+            )
+    });
+
+    // ── Assignment ───────────────────────────────────────────────────────
     let mut layer_buttons = Vec::new();
     for (idx, label) in [(0u8, "Default"), (1, "Fn"), (2, "Fn2")] {
         layer_buttons.push(Dashboard::pill_button(
@@ -440,6 +782,30 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let target_key_name = physical_key(this.selected_key)
         .map(|k| k.label)
         .unwrap_or("Slot");
+    let target_layer_label = ["Default", "Fn", "Fn2"]
+        .get(this.selected_layer as usize)
+        .copied()
+        .unwrap_or("Default");
+    let mode_hint = match this.macro_mode {
+        2 => "Loops the sequence until any other key is pressed.",
+        4 => "Repeats the sequence for as long as the key is held down.",
+        _ => "Plays the sequence once each time the key is pressed.",
+    };
+    let target_summary = match active_macro {
+        Some(_) if active_step_count == 0 => format!(
+            "Macro '{}' · no steps yet",
+            selected_macro_name.as_deref().unwrap_or("Macro")
+        ),
+        Some(_) => format!(
+            "Macro '{}' · {} step{} ready to assign",
+            selected_macro_name.as_deref().unwrap_or("Macro"),
+            active_step_count,
+            if active_step_count == 1 { "" } else { "s" }
+        ),
+        None => "No macro selected — create or select one in the library first.".to_string(),
+    };
+    let needs_steps = active_macro.is_some() && active_step_count == 0;
+
     let drafts = this.library.macros.clone();
     let target_layer = this.selected_layer;
     let target_slot = this.selected_key;
@@ -485,149 +851,187 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         cx,
     );
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
+    let assign_card = Dashboard::card()
+        .w_full()
+        .child(Dashboard::card_header(
+            "Assign to a key",
+            "Click any key on the keyboard below to choose the trigger, then save the macro to your keyboard.",
+            None,
+        ))
         .child(
             div()
-                .p_2()
                 .flex()
-                .flex_col()
-                .gap_2()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_4()
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
+                        .gap_3()
+                        .min_w(px(300.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .min_w(px(48.))
+                                .h(px(48.))
+                                .px_2()
+                                .rounded_xl()
+                                .border_1()
+                                .border_color(gpui::rgb(ACCENT))
+                                .bg(gpui::rgb(ACCENT_SURFACE))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(gpui::rgb(ACCENT))
+                                .child(target_key_name),
+                        )
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                    .child(Dashboard::section_label("ASSIGN TO A KEY"))
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child(format!(
-                                    "Target Trigger: Key '{}' (Slot {:02}) · {} Layer",
-                                    target_key_name,
-                                    this.selected_key,
-                                    ["Default", "Fn", "Fn2"][this.selected_layer as usize]
-                                ))),
-                        )
-                    .child(div().flex().gap_2().children(layer_buttons)),
+                                .min_w(px(0.))
+                                .child(Dashboard::section_label("TARGET KEY"))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(gpui::rgb(TEXT))
+                                        .child(format!(
+                                            "Key '{target_key_name}' · Slot {target_slot:02} · {target_layer_label} layer"
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(gpui::rgb(MUTED))
+                                        .child(target_summary),
+                                ),
+                        ),
                 )
-                .child(target_keyboard)
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(div().flex().flex_wrap().gap_2().children(modes))
-                        .child(assign_button),
+                        .flex_col()
+                        .gap_1()
+                        .child(Dashboard::section_label("TARGET LAYER"))
+                        .child(div().flex().items_center().gap_2().children(layer_buttons)),
                 ),
         )
+        .child(div().w_full().flex().justify_center().child(target_keyboard))
+        .when(active_macro.is_none() || needs_steps, |col| {
+            col.child(Dashboard::notice(
+                if active_macro.is_none() {
+                    "Create or select a macro first, then add at least one key step before assigning."
+                } else {
+                    "This macro has no steps yet. Add at least one key tap above before assigning it to a key."
+                },
+                AMBER,
+                AMBER_SURFACE,
+            ))
+        })
         .child(
             div()
                 .flex()
                 .flex_wrap()
+                .items_end()
+                .justify_between()
                 .gap_4()
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(340.))
-                        .py_2()
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap_1()
+                        .flex_1()
+                        .min_w(px(260.))
+                        .child(Dashboard::section_label("PLAYBACK MODE"))
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
-                                .justify_between()
-                                .child(Dashboard::section_label("MACRO LIBRARY"))
-                                .child(
-                                    div()
-                                        .id("macro-add")
-                                        .px_3()
-                                        .py_2()
-                                        .rounded_lg()
-                                        .bg(gpui::rgb(ACCENT))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(gpui::rgb(0xffffff))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(gpui::rgb(ACCENT_BRIGHT)))
-                                        .on_click(add_macro)
-                                        .child("+ New Macro"),
-                                ),
+                                .gap_2()
+                                .children(modes),
                         )
-                        .when(this.library.macros.is_empty(), |col| {
-                            col.child(
-                                div()
-                                    .p_4()
-                                    .rounded_lg()
-                                    .bg(gpui::rgb(PANEL_2))
-                                    .text_xs()
-                                    .text_color(gpui::rgb(MUTED))
-                                    .child("No macros yet. Click '+ New Macro' to create your first sequence."),
-                            )
-                        })
-                        .children(macro_cards),
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(gpui::rgb(MUTED))
+                                .child(mode_hint),
+                        ),
                 )
-                .when(active_macro.is_some(), |row| {
-                    row.child(
-                        div()
-                            .flex_1()
-                            .min_w(px(380.))
-                            .py_2()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .when(this.action_busy, |row| {
+                            row.child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .justify_between()
-                                    .child(Dashboard::section_label("BUILD SEQUENCE"))
+                                    .gap_2()
                                     .child(
                                         div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(gpui::rgb(MUTED))
-                                                    .child("Tap delay:"),
-                                            )
-                                            .children(delay_presets),
+                                            .w(px(6.))
+                                            .h(px(6.))
+                                            .rounded_full()
+                                            .bg(gpui::rgb(ACCENT)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(gpui::rgb(ACCENT))
+                                            .child("Writing macro to keyboard…"),
                                     ),
                             )
-                            .when(step_rows.is_empty(), |col| {
-                                col.child(
-                                    div()
-                                        .p_3()
-                                        .rounded_lg()
-                                        .bg(gpui::rgb(PANEL_2))
-                                        .text_xs()
-                                        .text_color(gpui::rgb(MUTED))
-                                        .child("Click keys or delays below to build steps."),
-                                )
-                            })
-                            .children(step_rows)
-                            .child(div().h(px(1.)).w_full().bg(gpui::rgb(BORDER)))
-                            .child(Dashboard::section_label("ADD KEY TAP"))
-                            .child(div().flex().flex_wrap().gap_1().children(key_step_buttons))
-                            .child(Dashboard::section_label("ADD WAIT / CLEAR"))
-                            .child(div().flex().flex_wrap().gap_2().children(delay_step_buttons)),
-                    )
-                }),
-        )
+                        })
+                        .child(assign_button),
+                ),
+        );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .w_full()
         .child(
             div()
-                .text_xs()
-                .text_color(gpui::rgb(MUTED))
-                .child(this.library_message.clone()),
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap_4()
+                .child(library_card)
+                .when_some(editor_card, |row, card| row.child(card)),
+        )
+        .child(assign_card)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_1()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(gpui::rgb(BORDER_STRONG)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_xs()
+                        .text_color(gpui::rgb(MUTED))
+                        .child(this.library_message.clone()),
+                ),
         )
 }

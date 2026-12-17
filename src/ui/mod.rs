@@ -35,7 +35,7 @@ impl Page {
         match self {
             Self::Overview => "Device",
             Self::Keys => "Key Mapping",
-            Self::Lighting => "Lighting Studio",
+            Self::Lighting => "Lighting",
             Self::Macros => "Macros",
             Self::Performance => "Performance",
             Self::Profiles => "Profiles",
@@ -44,12 +44,12 @@ impl Page {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Overview => "G75 Pro connection health, live telemetry, and quick preview",
-            Self::Keys => "Interactive 82-key G75 Pro layout across Default, Fn, and Fn2 layers",
-            Self::Lighting => "16 lighting effects, 1–9 brightness, speed, and per-key RGB studio",
-            Self::Macros => "Build key sequences and click any key on the keyboard to assign",
-            Self::Performance => "Polling rate, latency, OS mode, Windows lock, and wireless sleep",
-            Self::Profiles => "Save, duplicate, and apply complete G75 Pro configurations",
+            Self::Overview => "Connection, battery, and live G75 Pro telemetry",
+            Self::Keys => "Remap any of the 82 physical keys across three layers",
+            Self::Lighting => "Effects, brightness, color, and per-key RGB",
+            Self::Macros => "Record sequences and assign them to a key",
+            Self::Performance => "Polling rate, latency, OS mode, and sleep",
+            Self::Profiles => "Save and restore complete keyboard configurations",
         }
     }
 }
@@ -74,6 +74,7 @@ struct Dashboard {
     selected_macro: usize,
     macro_mode: u8,
     confirm_factory_reset: bool,
+    confirm_delete_profile: Option<usize>,
 }
 
 impl Dashboard {
@@ -115,6 +116,7 @@ impl Dashboard {
             selected_macro: 0,
             macro_mode: 1,
             confirm_factory_reset: false,
+            confirm_delete_profile: None,
         };
         if has_device {
             this.trigger_sync_state(cx);
@@ -126,48 +128,150 @@ impl Dashboard {
         let active = current == page;
         div()
             .id(("nav", page as usize))
+            .h(px(36.))
+            .px_3()
+            .rounded_lg()
+            .bg(gpui::rgb(if active { ACCENT_SURFACE } else { SIDEBAR_BG }))
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL }))
-            .text_color(gpui::rgb(if active { ACCENT } else { MUTED }))
             .cursor_pointer()
-            .hover(|s| s.bg(gpui::rgb(ACCENT_SURFACE)).text_color(gpui::rgb(TEXT)))
+            .hover(|s| {
+                if active {
+                    s
+                } else {
+                    s.bg(gpui::rgb(PANEL_HOVER))
+                }
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page = page;
                 this.confirm_factory_reset = false;
+                this.confirm_delete_profile = None;
                 cx.notify();
             }))
+            .child(
+                div()
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(gpui::rgb(if active { ACCENT } else { BORDER_STRONG })),
+            )
             .child(
                 div()
                     .text_sm()
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
-                        FontWeight::NORMAL
+                        FontWeight::MEDIUM
                     })
+                    .text_color(gpui::rgb(if active { ACCENT } else { TEXT }))
                     .child(page.title()),
             )
+    }
+
+    fn nav_group_label(label: &'static str) -> impl IntoElement {
+        div()
+            .px_3()
+            .pt_4()
+            .pb_2()
+            .text_size(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(gpui::rgb(MUTED))
+            .child(label)
+    }
+
+    fn sidebar_identity(&self) -> gpui::Div {
+        div()
+            .px_4()
+            .py_3()
+            .rounded_xl()
+            .bg(gpui::rgb(PANEL_2))
+            .border_1()
+            .border_color(gpui::rgb(BORDER))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::rgb(TEXT))
+                            .child("MCHOSE G75 Pro"),
+                    )
+                    .child(
+                        div()
+                            .w(px(8.))
+                            .h(px(8.))
+                            .rounded_full()
+                            .bg(gpui::rgb(if self.devices.is_empty() {
+                                BORDER_STRONG
+                            } else {
+                                GREEN
+                            })),
+                    ),
+            )
+            .child({
+                let (link, mode) = match self.device_state.as_ref() {
+                    Some(snapshot) => {
+                        let link = if snapshot.is_wireless {
+                            format!("2.4 GHz · {}%", snapshot.battery_raw.min(100))
+                        } else {
+                            "USB-C wired".to_string()
+                        };
+                        let mode = if snapshot.mac_mode == 2 {
+                            "Mac mode"
+                        } else {
+                            "Win / Custom"
+                        };
+                        (link, mode.to_string())
+                    }
+                    None => (
+                        if self.devices.is_empty() {
+                            "Not connected".to_string()
+                        } else {
+                            "Connected · not synced".to_string()
+                        },
+                        "—".to_string(),
+                    ),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(gpui::rgb(MUTED))
+                            .child(link),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(gpui::rgb(if self
+                                .device_state
+                                .as_ref()
+                                .is_some_and(|s| s.mac_mode == 2)
+                            {
+                                AMBER
+                            } else {
+                                MUTED
+                            }))
+                            .child(mode),
+                    )
+            })
     }
 }
 
 impl Render for Dashboard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let nav_spec = [
-            Page::Overview,
-            Page::Keys,
-            Page::Lighting,
-            Page::Macros,
-            Page::Performance,
-            Page::Profiles,
-        ];
-        let mut nav = Vec::new();
-        for page in nav_spec {
-            nav.push(Self::nav_item(self.page, page, cx));
-        }
 
         let refresh = cx.listener(|this, _, _, cx| {
             this.devices = scan_devices();
@@ -191,22 +295,22 @@ impl Render for Dashboard {
                 if snapshot.is_wireless {
                     format!("2.4 GHz · {}%", snapshot.battery_raw.min(100))
                 } else {
-                    "USB-C WIRED".into()
+                    "USB-C wired".into()
                 },
                 GREEN,
                 GREEN_SURFACE,
             )
         } else if self.devices.is_empty() {
-            Self::status_chip("NO DEVICE", MUTED, PANEL_2)
+            Self::status_chip("No device", MUTED, PANEL_2)
         } else {
-            Self::status_chip("DEVICE FOUND", ACCENT_BRIGHT, ACCENT_SURFACE)
+            Self::status_chip("Device found", ACCENT_BRIGHT, ACCENT_SURFACE)
         };
 
         let mode_chip = self.device_state.as_ref().map(|snapshot| {
             if snapshot.mac_mode == 2 {
-                Self::status_chip("MAC MODE (BUILT-IN)", AMBER, AMBER_SURFACE)
+                Self::status_chip("Mac mode", AMBER, AMBER_SURFACE)
             } else {
-                Self::status_chip("WIN / CUSTOM MODE", GREEN, GREEN_SURFACE)
+                Self::status_chip("Win / Custom", GREEN, GREEN_SURFACE)
             }
         });
 
@@ -225,30 +329,33 @@ impl Render for Dashboard {
         div()
             .size_full()
             .flex()
-            .flex_col()
             .bg(gpui::rgb(BG))
             .text_color(gpui::rgb(TEXT))
+            // ── Sidebar ──────────────────────────────────────────────────────
             .child(
                 div()
-                    .h(px(58.))
-                    .px_6()
-                    .bg(gpui::rgb(PANEL))
-                    .border_b_1()
+                    .w(px(248.))
+                    .h_full()
+                    .flex_none()
+                    .bg(gpui::rgb(SIDEBAR_BG))
+                    .border_r_1()
                     .border_color(gpui::rgb(BORDER))
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
                     .child(
                         div()
+                            .px_5()
+                            .pt_5()
+                            .pb_3()
                             .flex()
                             .items_center()
                             .gap_3()
                             .child(
                                 div()
-                                    .w(px(30.))
-                                    .h(px(30.))
-                                    .rounded_md()
-                                    .bg(gpui::rgb(ACCENT))
+                                    .w(px(34.))
+                                    .h(px(34.))
+                                    .rounded_lg()
+                                    .bg(gpui::rgb(INK))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -266,69 +373,98 @@ impl Render for Dashboard {
                                         div()
                                             .text_sm()
                                             .font_weight(FontWeight::BOLD)
-                                            .child("MCHOSE CONTROL"),
+                                            .child("MCHOSE"),
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(10.))
                                             .text_color(gpui::rgb(MUTED))
-                                            .child("G75 Pro"),
+                                            .child("CONTROL"),
                                     ),
                             ),
                     )
+                    .child(div().px_4().pb_2().child(self.sidebar_identity()))
                     .child(
                         div()
+                            .id("sidebar-scroll")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .px_3()
+                            .pb_3()
                             .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(link_chip)
-                            .when_some(mode_chip, |row, chip| row.child(chip)),
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(Self::nav_group_label("DEVICE"))
+                            .child(Self::nav_item(self.page, Page::Overview, cx))
+                            .child(Self::nav_group_label("KEYBOARD"))
+                            .child(Self::nav_item(self.page, Page::Keys, cx))
+                            .child(Self::nav_item(self.page, Page::Lighting, cx))
+                            .child(Self::nav_item(self.page, Page::Macros, cx))
+                            .child(Self::nav_item(self.page, Page::Performance, cx))
+                            .child(Self::nav_group_label("LIBRARY"))
+                            .child(Self::nav_item(self.page, Page::Profiles, cx)),
+                    )
+                    .child(
+                        div()
+                            .px_4()
+                            .py_3()
+                            .border_t_1()
+                            .border_color(gpui::rgb(BORDER))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui::rgb(MUTED))
+                                    .child("MCHOSE CONTROL · 1.0.0"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(gpui::rgb(MUTED))
+                                    .truncate()
+                                    .child(self.state_message.clone()),
+                            ),
                     ),
             )
-            .child(
-                div()
-                    .px_5()
-                    .py_2()
-                    .bg(gpui::rgb(PANEL))
-                    .border_b_1()
-                    .border_color(gpui::rgb(BORDER))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(nav),
-            )
+            // ── Workspace ────────────────────────────────────────────────────
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .min_h(px(0.))
+                    .h_full()
                     .flex()
                     .flex_col()
                     .child(
                         div()
-                            .h(px(60.))
+                            .flex_none()
                             .px_7()
-                            .bg(gpui::rgb(SIDEBAR_BG))
-                            .border_b_1()
-                            .border_color(gpui::rgb(BORDER))
+                            .pt_5()
+                            .pb_4()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap_4()
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap_1()
+                                    .min_w(px(0.))
                                     .child(
                                         div()
-                                            .text_base()
+                                            .text_xl()
                                             .font_weight(FontWeight::BOLD)
+                                            .line_height(px(26.))
                                             .text_color(gpui::rgb(TEXT))
                                             .child(self.page.title()),
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_sm()
                                             .text_color(gpui::rgb(MUTED))
                                             .child(self.page.description()),
                                     ),
@@ -336,36 +472,47 @@ impl Render for Dashboard {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_none()
                                     .items_center()
                                     .gap_2()
+                                    .when_some(mode_chip, |row, chip| row.child(chip))
+                                    .child(link_chip)
                                     .child(
                                         div()
                                             .id("refresh-button")
+                                            .h(px(34.))
                                             .px_3()
-                                            .py_2()
                                             .rounded_lg()
                                             .border_1()
                                             .border_color(gpui::rgb(BORDER))
-                                            .bg(gpui::rgb(PANEL_2))
+                                            .bg(gpui::rgb(PANEL))
+                                            .flex()
+                                            .items_center()
                                             .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(gpui::rgb(TEXT))
                                             .cursor_pointer()
-                                            .hover(|s| s.bg(gpui::rgb(PANEL_HOVER)))
+                                            .hover(|s| {
+                                                s.bg(gpui::rgb(PANEL_HOVER))
+                                                    .border_color(gpui::rgb(BORDER_STRONG))
+                                            })
                                             .on_click(refresh)
                                             .child("Rescan"),
                                     )
                                     .child(
                                         div()
                                             .id("read-device-state")
-                                            .px_3()
-                                            .py_2()
+                                            .h(px(34.))
+                                            .px_4()
                                             .rounded_lg()
-                                            .bg(gpui::rgb(ACCENT))
+                                            .bg(gpui::rgb(INK))
+                                            .flex()
+                                            .items_center()
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(gpui::rgb(0xffffff))
                                             .cursor_pointer()
-                                            .hover(|s| s.bg(gpui::rgb(ACCENT_BRIGHT)))
+                                            .hover(|s| s.bg(gpui::rgb(INK_HOVER)))
                                             .on_click(read_state)
                                             .child(if self.reading_state {
                                                 "Syncing…"
@@ -382,31 +529,36 @@ impl Render for Dashboard {
                             .min_h(px(0.))
                             .w_full()
                             .overflow_y_scroll()
-                            .p_5()
+                            .px_7()
+                            .pb_6()
                             .flex()
                             .flex_col()
-                            .gap_4()
+                            .gap_5()
                             .child(page_content),
                     )
                     .child(
                         div()
-                            .h(px(38.))
-                            .px_6()
-                            .bg(gpui::rgb(SIDEBAR_BG))
+                            .flex_none()
+                            .h(px(36.))
+                            .px_7()
                             .border_t_1()
                             .border_color(gpui::rgb(BORDER))
+                            .bg(gpui::rgb(SIDEBAR_BG))
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap_4()
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_2()
+                                    .min_w(px(0.))
                                     .child(
                                         div()
-                                            .w(px(8.))
-                                            .h(px(8.))
+                                            .flex_none()
+                                            .w(px(7.))
+                                            .h(px(7.))
                                             .rounded_full()
                                             .bg(gpui::rgb(status_dot)),
                                     )
@@ -414,6 +566,7 @@ impl Render for Dashboard {
                                         div()
                                             .text_xs()
                                             .text_color(gpui::rgb(TEXT))
+                                            .truncate()
                                             .child(self.control_message.clone()),
                                     ),
                             )
@@ -421,7 +574,8 @@ impl Render for Dashboard {
                                 div()
                                     .text_xs()
                                     .text_color(gpui::rgb(MUTED))
-                                    .child(self.state_message.clone()),
+                                    .flex_none()
+                                    .child("Readback verified"),
                             ),
                     ),
             )
@@ -430,15 +584,16 @@ impl Render for Dashboard {
 
 pub(crate) fn launch(devices: Vec<DeviceSummary>) {
     Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+        let bounds = Bounds::centered(None, size(px(1360.), px(880.)), cx);
         cx.activate(true);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(1060.), px(680.))),
                 ..Default::default()
             },
             move |_, cx| cx.new(|cx| Dashboard::new(devices.clone(), cx)),
         )
-        .expect("open MCHOSE HUB window");
+        .expect("open MCHOSE Control window");
     });
 }

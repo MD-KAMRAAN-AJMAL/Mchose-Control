@@ -18,6 +18,469 @@ fn color_u32(rgb: [u8; 3]) -> u32 {
     (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
 }
 
+/// Cobalt in the single selection accent hue at a given opacity, so effect
+/// previews stay in the shared palette instead of hard-coding extra hexes.
+fn cobalt(alpha: f32) -> gpui::Hsla {
+    gpui::Hsla::from(gpui::rgb(ACCENT)).opacity(alpha)
+}
+
+fn preview_dot(size: f32, alpha: f32) -> gpui::Div {
+    div()
+        .w(px(size))
+        .h(px(size))
+        .rounded_full()
+        .bg(cobalt(alpha))
+}
+
+fn preview_bar(width: f32, height: f32, alpha: f32) -> gpui::Div {
+    div()
+        .w(px(width))
+        .h(px(height))
+        .rounded_full()
+        .bg(cobalt(alpha))
+}
+
+/// Miniature, effect-specific motion graphic shown on each lighting tile.
+/// Every effect gets its own silhouette so the grid reads at a glance.
+fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
+    let stage = div()
+        .relative()
+        .w_full()
+        .h(px(38.))
+        .rounded_lg()
+        .bg(gpui::rgb(if selected { PANEL } else { PANEL_2 }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden();
+
+    match mode {
+        // Off — a quiet, unlit ring.
+        0 => stage.child(
+            div()
+                .w(px(24.))
+                .h(px(24.))
+                .rounded_full()
+                .border_1()
+                .border_color(gpui::rgb(BORDER_STRONG))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(gpui::rgb(BORDER_STRONG)),
+                ),
+        ),
+        // Steady — one constant, glowing bar.
+        1 => stage.child(
+            div()
+                .w(px(72.))
+                .h(px(20.))
+                .rounded_full()
+                .bg(cobalt(0.12))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(preview_bar(54., 6., 1.0)),
+        ),
+        // Breathing — a soft halo that swells around a bright core.
+        2 => stage.child(
+            div()
+                .w(px(26.))
+                .h(px(26.))
+                .rounded_full()
+                .bg(cobalt(0.12))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(18.))
+                        .h(px(18.))
+                        .rounded_full()
+                        .bg(cobalt(0.28))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(preview_dot(9., 1.0)),
+                ),
+        ),
+        // Rainbow — spectrum strip drawn from the hardware color palette.
+        3 => {
+            let mut segments = Vec::new();
+            for idx in [0usize, 1, 2, 3, 5, 6] {
+                segments.push(
+                    div()
+                        .w(px(11.))
+                        .h(px(8.))
+                        .bg(gpui::rgb(color_u32(COLOR_SWATCHES[idx].1))),
+                );
+            }
+            stage.child(
+                div()
+                    .flex()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .children(segments),
+            )
+        }
+        // Reactive — the pressed key lights up between idle neighbors.
+        4 => stage.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .w(px(12.))
+                        .h(px(12.))
+                        .rounded_md()
+                        .bg(cobalt(0.22)),
+                )
+                .child(
+                    div()
+                        .w(px(20.))
+                        .h(px(20.))
+                        .rounded_lg()
+                        .bg(cobalt(0.16))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w(px(12.))
+                                .h(px(12.))
+                                .rounded_md()
+                                .bg(gpui::rgb(ACCENT)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(12.))
+                        .h(px(12.))
+                        .rounded_md()
+                        .bg(cobalt(0.22)),
+                ),
+        ),
+        // Rain — staggered vertical drops.
+        5 => {
+            let drops = [
+                (10., 6., 0.35),
+                (18., 0., 0.9),
+                (14., 3., 0.65),
+                (8., 13., 0.45),
+            ];
+            let mut bars = Vec::new();
+            for (height, top, alpha) in drops {
+                bars.push(
+                    div()
+                        .w(px(3.))
+                        .h(px(height))
+                        .mt(px(top))
+                        .rounded_full()
+                        .bg(cobalt(alpha)),
+                );
+            }
+            stage.child(
+                div()
+                    .h(px(24.))
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .children(bars),
+            )
+        }
+        // Ripple — concentric rings spreading from a lit center.
+        7 => stage.child(
+            div()
+                .w(px(28.))
+                .h(px(28.))
+                .rounded_full()
+                .border_1()
+                .border_color(cobalt(0.22))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(18.))
+                        .h(px(18.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(cobalt(0.55))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(preview_dot(8., 1.0)),
+                ),
+        ),
+        // Stars — scattered twinkling points.
+        8 => {
+            let stars = [
+                (14., 9., 3., 0.45),
+                (28., 23., 4., 0.85),
+                (43., 7., 2.5, 0.6),
+                (58., 20., 4., 1.0),
+                (73., 11., 3., 0.7),
+                (89., 25., 2.5, 0.5),
+            ];
+            let mut dots = Vec::new();
+            for (left, top, size, alpha) in stars {
+                dots.push(
+                    div()
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(size))
+                        .h(px(size))
+                        .rounded_full()
+                        .bg(cobalt(alpha)),
+                );
+            }
+            stage.children(dots)
+        }
+        // Stream — two rows of light flowing in opposite directions.
+        10 => {
+            let row = |segments: [(f32, f32); 3]| -> gpui::Div {
+                let mut strip = div().flex().items_center().gap(px(2.));
+                for (width, alpha) in segments {
+                    strip = strip.child(
+                        div()
+                            .w(px(width))
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(cobalt(alpha)),
+                    );
+                }
+                strip
+            };
+            stage.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .child(row([(28., 0.9), (14., 0.45), (8., 0.2)]))
+                    .child(row([(8., 0.2), (14., 0.45), (28., 0.9)])),
+            )
+        }
+        // Wave — a symmetric crest of bars.
+        11 => {
+            let mut bars = Vec::new();
+            for (height, alpha) in [(6., 0.4), (14., 0.7), (22., 1.0), (14., 0.7), (6., 0.4)] {
+                bars.push(preview_bar(4., height, alpha));
+            }
+            stage.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(bars),
+            )
+        }
+        // Shadow — a lit key with offset trailing echoes.
+        12 => stage
+            .child(
+                div()
+                    .absolute()
+                    .left(px(50.))
+                    .top(px(18.))
+                    .w(px(16.))
+                    .h(px(16.))
+                    .rounded_md()
+                    .bg(cobalt(0.15)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(43.))
+                    .top(px(12.))
+                    .w(px(16.))
+                    .h(px(16.))
+                    .rounded_md()
+                    .bg(cobalt(0.35)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(36.))
+                    .top(px(6.))
+                    .w(px(16.))
+                    .h(px(16.))
+                    .rounded_md()
+                    .bg(gpui::rgb(ACCENT)),
+            ),
+        // Sine — dots tracing a smooth sine curve.
+        13 => {
+            let points = [
+                (23., 22., 0.35),
+                (32., 16., 0.6),
+                (41., 11., 0.85),
+                (50., 16., 1.0),
+                (59., 22., 0.85),
+                (68., 16., 0.6),
+                (77., 11., 0.35),
+            ];
+            let mut dots = Vec::new();
+            for (left, top, alpha) in points {
+                dots.push(
+                    div()
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(4.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(cobalt(alpha)),
+                );
+            }
+            stage.children(dots)
+        }
+        // Pinwheel — rotating blades around a hub.
+        15 => stage
+            .child(
+                div()
+                    .absolute()
+                    .left(px(49.))
+                    .top(px(4.))
+                    .w(px(3.))
+                    .h(px(11.))
+                    .rounded_full()
+                    .bg(cobalt(0.9)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(55.))
+                    .top(px(17.))
+                    .w(px(11.))
+                    .h(px(3.))
+                    .rounded_full()
+                    .bg(cobalt(0.6)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(52.))
+                    .top(px(23.))
+                    .w(px(3.))
+                    .h(px(11.))
+                    .rounded_full()
+                    .bg(cobalt(0.4)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(38.))
+                    .top(px(18.))
+                    .w(px(11.))
+                    .h(px(3.))
+                    .rounded_full()
+                    .bg(cobalt(0.75)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(49.))
+                    .top(px(16.))
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(gpui::rgb(ACCENT)),
+            ),
+        // Waterfall — bars stepping down from bright to dim.
+        16 => {
+            let mut bars = Vec::new();
+            for (height, alpha) in [(24., 0.95), (18., 0.7), (12., 0.45), (6., 0.25)] {
+                bars.push(preview_bar(5., height, alpha));
+            }
+            stage.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(bars),
+            )
+        }
+        // Bloom — petals radiating from a lit center.
+        17 => stage
+            .child(
+                div()
+                    .absolute()
+                    .left(px(48.))
+                    .top(px(7.))
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(cobalt(0.5)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(48.))
+                    .top(px(23.))
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(cobalt(0.5)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(40.))
+                    .top(px(15.))
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(cobalt(0.5)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(56.))
+                    .top(px(15.))
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(cobalt(0.5)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(48.))
+                    .top(px(15.))
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(gpui::rgb(ACCENT)),
+            ),
+        // Custom (Per-Key) — a 3×3 grid of individually colored LEDs.
+        21 => {
+            let cells = [
+                [Some(0usize), Some(3), Some(5)],
+                [Some(5), None, Some(6)],
+                [Some(4), Some(7), Some(2)],
+            ];
+            let mut grid = div().flex().flex_col().gap(px(2.));
+            for row in cells {
+                let mut row_el = div().flex().items_center().gap(px(2.));
+                for cell in row {
+                    let square = div().w(px(8.)).h(px(8.)).rounded_sm();
+                    row_el = row_el.child(match cell {
+                        Some(idx) => square.bg(gpui::rgb(color_u32(COLOR_SWATCHES[idx].1))),
+                        None => square.bg(gpui::rgb(BORDER)),
+                    });
+                }
+                grid = grid.child(row_el);
+            }
+            stage.child(grid)
+        }
+        _ => stage,
+    }
+}
+
 impl Dashboard {
     pub(in crate::ui) fn lighting_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let active_mode = self
@@ -47,6 +510,7 @@ impl Dashboard {
                 .map(|(_, c)| *c)
         });
 
+        // ── Effect tiles ─────────────────────────────────────────────────────
         let mut effect_buttons = Vec::new();
         for (idx, (label, mode)) in [
             ("Off", 0u8),
@@ -70,42 +534,30 @@ impl Dashboard {
         .enumerate()
         {
             let selected = active_mode == mode;
-            let colors: &[u32] = match mode {
-                0 => &[BORDER_STRONG],
-                3 => &[0xf04f68, 0xf1a63a, 0x36a875, 0x2898d0, 0x8056c9],
-                21 => &[0x0757df, 0x34a879, 0xf0a33a, 0xdd4e73],
-                _ => &[0x0757df, 0x4e8cf0, 0x8cb5ff],
-            };
-            let mut preview_bars = Vec::new();
-            for (bar_index, color) in colors.iter().copied().enumerate() {
-                preview_bars.push(
-                    div()
-                        .w(px(if colors.len() == 1 { 42. } else { 12. }))
-                        .h(px([10., 17., 13., 20., 12.][bar_index % 5]))
-                        .rounded_sm()
-                        .bg(gpui::rgb(color)),
-                );
-            }
             effect_buttons.push(
                 div()
                     .id(("light-mode", idx))
-                    .w(px(120.))
-                    .h(px(82.))
-                    .px_2()
+                    .relative()
+                    .w(px(112.))
+                    .h(px(86.))
+                    .px_1()
                     .py_2()
-                    .rounded_lg()
+                    .rounded_xl()
                     .border_1()
                     .border_color(gpui::rgb(if selected { ACCENT } else { BORDER }))
                     .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL }))
                     .flex()
                     .flex_col()
                     .items_center()
-                    .justify_center()
-                    .gap_2()
+                    .justify_between()
                     .cursor_pointer()
                     .hover(|s| {
                         s.border_color(gpui::rgb(ACCENT))
-                            .bg(gpui::rgb(ACCENT_SURFACE))
+                            .bg(gpui::rgb(if selected {
+                                ACCENT_SURFACE
+                            } else {
+                                PANEL_HOVER
+                            }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         Self::run_control_action(
@@ -116,74 +568,125 @@ impl Dashboard {
                             move || crate::services::KeyboardService::set_lighting_mode(mode),
                         );
                     }))
+                    .child(effect_preview(mode, selected))
                     .child(
-                        div()
-                            .h(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(3.))
-                            .children(preview_bars),
+                        div().w_full().flex().justify_center().child(
+                            div()
+                                .text_xs()
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(gpui::rgb(if selected { ACCENT } else { TEXT }))
+                                .truncate()
+                                .child(label),
+                        ),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(if selected {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(gpui::rgb(if selected { ACCENT } else { TEXT }))
-                            .child(label),
-                    ),
+                    .when(selected, |tile| {
+                        tile.child(
+                            div()
+                                .absolute()
+                                .top(px(6.))
+                                .right(px(6.))
+                                .w(px(12.))
+                                .h(px(12.))
+                                .rounded_full()
+                                .bg(gpui::rgb(ACCENT))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .w(px(4.))
+                                        .h(px(4.))
+                                        .rounded_full()
+                                        .bg(gpui::rgb(PANEL)),
+                                ),
+                        )
+                    }),
             );
         }
 
+        let synced = self.device_state.is_some();
+        let effect_name = self
+            .device_state
+            .as_ref()
+            .map(|s| s.effect_name)
+            .unwrap_or("Not synced");
+        let summary = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(7.))
+                    .h(px(7.))
+                    .rounded_full()
+                    .bg(gpui::rgb(if synced { ACCENT } else { BORDER_STRONG })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(gpui::rgb(MUTED))
+                    .child(format!(
+                        "{effect_name} · brightness {active_brightness}/9 · {}",
+                        if active_multi {
+                            "Multi-color"
+                        } else {
+                            "Single color"
+                        }
+                    )),
+            );
+
+        // ── Brightness + Motion & Color controls ─────────────────────────────
         let mut brightness_buttons = Vec::new();
         for level in 1..=9u8 {
-            brightness_buttons.push(Self::pill_button(
-                ("light-bri", usize::from(level)),
-                format!("{level}"),
-                active_brightness == level,
-                move |this, cx| {
-                    Self::run_control_action(
-                        this,
-                        cx,
-                        "Updating brightness level…",
-                        "Brightness saved and verified.",
-                        move || crate::services::KeyboardService::set_lighting_brightness(level),
-                    );
-                },
-                cx,
-            ));
+            brightness_buttons.push(
+                div().flex_1().min_w(px(0.)).child(Self::pill_button(
+                    ("light-bri", usize::from(level)),
+                    format!("{level}"),
+                    active_brightness == level,
+                    move |this, cx| {
+                        Self::run_control_action(
+                            this,
+                            cx,
+                            "Updating brightness level…",
+                            "Brightness saved and verified.",
+                            move || {
+                                crate::services::KeyboardService::set_lighting_brightness(level)
+                            },
+                        );
+                    },
+                    cx,
+                )),
+            );
         }
 
         let mut speed_buttons = Vec::new();
         for speed in 0..=4u8 {
-            let label = match speed {
-                0 => "1 · Slow",
-                4 => "5 · Fast",
-                _ => ["1", "2", "3", "4", "5"][speed as usize],
-            };
-            speed_buttons.push(Self::pill_button(
-                ("light-spd", usize::from(speed)),
-                label,
-                active_speed == speed,
-                move |this, cx| {
-                    Self::run_control_action(
-                        this,
-                        cx,
-                        "Updating animation speed…",
-                        "Animation speed saved and verified.",
-                        move || crate::services::KeyboardService::set_lighting_speed(speed),
-                    );
-                },
-                cx,
-            ));
+            speed_buttons.push(
+                div().flex_1().min_w(px(0.)).child(Self::pill_button(
+                    ("light-spd", usize::from(speed)),
+                    format!("{}", speed + 1),
+                    active_speed == speed,
+                    move |this, cx| {
+                        Self::run_control_action(
+                            this,
+                            cx,
+                            "Updating animation speed…",
+                            "Animation speed saved and verified.",
+                            move || crate::services::KeyboardService::set_lighting_speed(speed),
+                        );
+                    },
+                    cx,
+                )),
+            );
         }
 
         let color_modes = vec![
-            Self::pill_button(
+            div().flex_1().min_w(px(0.)).child(Self::pill_button(
                 ("light-cmode", 0),
                 "Single Color",
                 !active_multi,
@@ -197,8 +700,8 @@ impl Dashboard {
                     );
                 },
                 cx,
-            ),
-            Self::pill_button(
+            )),
+            div().flex_1().min_w(px(0.)).child(Self::pill_button(
                 ("light-cmode", 1),
                 "Multi-Color",
                 active_multi,
@@ -212,9 +715,10 @@ impl Dashboard {
                     );
                 },
                 cx,
-            ),
+            )),
         ];
 
+        // ── Effect color swatches ────────────────────────────────────────────
         let has_color_field = matches!(active_mode, 1 | 2 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 13);
         let mut effect_color_buttons = Vec::new();
         for (idx, (label, rgb)) in COLOR_SWATCHES.into_iter().enumerate() {
@@ -223,17 +727,24 @@ impl Dashboard {
             effect_color_buttons.push(
                 div()
                     .id(("eff-color", idx))
+                    .h(px(34.))
                     .px_3()
-                    .py_2()
                     .rounded_lg()
                     .border_1()
-                    .border_color(gpui::rgb(if active { ACCENT_BRIGHT } else { BORDER }))
+                    .border_color(gpui::rgb(if active { ACCENT } else { BORDER }))
                     .bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL_2 }))
                     .flex()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .hover(|s| s.bg(gpui::rgb(PANEL_HOVER)))
+                    .hover(|s| {
+                        s.border_color(gpui::rgb(if active { ACCENT } else { BORDER_STRONG }))
+                            .bg(gpui::rgb(if active {
+                                ACCENT_SURFACE
+                            } else {
+                                PANEL_HOVER
+                            }))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         Self::run_control_action(
                             this,
@@ -245,11 +756,30 @@ impl Dashboard {
                             },
                         );
                     }))
-                    .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(gpui::rgb(swatch_hex)))
-                    .child(div().text_xs().text_color(gpui::rgb(TEXT)).child(label)),
+                    .child(
+                        div()
+                            .w(px(14.))
+                            .h(px(14.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(gpui::rgb(BORDER_STRONG))
+                            .bg(gpui::rgb(swatch_hex)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(gpui::rgb(if active { ACCENT } else { TEXT }))
+                            .child(label),
+                    ),
             );
         }
 
+        // ── Per-key RGB brush, actions and canvas ────────────────────────────
         let mut brush_buttons = Vec::new();
         for (idx, (label, rgb)) in COLOR_SWATCHES
             .into_iter()
@@ -261,31 +791,52 @@ impl Dashboard {
             brush_buttons.push(
                 div()
                     .id(("rgb-brush", idx))
+                    .h(px(34.))
                     .px_3()
-                    .py_2()
                     .rounded_lg()
                     .border_1()
-                    .border_color(gpui::rgb(if selected { ACCENT_BRIGHT } else { BORDER }))
+                    .border_color(gpui::rgb(if selected { ACCENT } else { BORDER }))
                     .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL_2 }))
                     .flex()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .hover(|s| s.bg(gpui::rgb(PANEL_HOVER)))
+                    .hover(|s| {
+                        s.border_color(gpui::rgb(if selected {
+                            ACCENT
+                        } else {
+                            BORDER_STRONG
+                        }))
+                        .bg(gpui::rgb(if selected {
+                            ACCENT_SURFACE
+                        } else {
+                            PANEL_HOVER
+                        }))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.rgb_brush = rgb;
                         cx.notify();
                     }))
                     .child(
                         div()
-                            .w(px(12.))
-                            .h(px(12.))
+                            .w(px(14.))
+                            .h(px(14.))
                             .rounded_full()
                             .border_1()
                             .border_color(gpui::rgb(BORDER_STRONG))
                             .bg(gpui::rgb(hex)),
                     )
-                    .child(div().text_xs().text_color(gpui::rgb(TEXT)).child(label)),
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(gpui::rgb(if selected { ACCENT } else { TEXT }))
+                            .child(label),
+                    ),
             );
         }
 
@@ -318,198 +869,242 @@ impl Dashboard {
             .unwrap_or("LED");
         let selected_slot = self.selected_led;
 
+        let color_mode_chip = (if active_multi {
+            Self::status_chip("Multi-color", MUTED, PANEL_2)
+        } else {
+            Self::status_chip("Single color", ACCENT, ACCENT_SURFACE)
+        })
+        .into_any_element();
+
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap_5()
+            // ── Lighting effect ──────────────────────────────────────────────
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
+                Self::card()
+                    .child(Self::card_header(
+                        "Lighting effect",
+                        "Pick an animation — each tile previews its motion",
+                        Some(summary.into_any_element()),
+                    ))
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(TEXT)).child("Lighting effect"))
-                            .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(format!(
-                                "{} · brightness {}/9 · {}",
-                                self.device_state.as_ref().map(|s| s.effect_name).unwrap_or("Not synced"),
-                                active_brightness,
-                                if active_multi { "Multi-color" } else { "Single color" }
-                            ))),
-                    )
-                    .child(div().flex().flex_wrap().gap_3().children(effect_buttons)),
+                            .flex_wrap()
+                            .gap_3()
+                            .children(effect_buttons),
+                    ),
             )
+            // ── Brightness + Motion & Color ──────────────────────────────────
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap_4()
                     .child(
-                        div()
+                        Self::card()
                             .flex_1()
-                            .min_w(px(280.))
-                            .p_4()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(gpui::rgb(BORDER))
-                            .bg(gpui::rgb(PANEL))
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(Self::section_label("BRIGHTNESS"))
-                            .child(div().flex().flex_wrap().gap_2().children(brightness_buttons)),
+                            .min_w(px(300.))
+                            .child(Self::card_header(
+                                "Brightness",
+                                "Backlight output, 1 dim to 9 max",
+                                Some(
+                                    Self::status_chip(
+                                        format!("{active_brightness} / 9"),
+                                        ACCENT,
+                                        ACCENT_SURFACE,
+                                    )
+                                    .into_any_element(),
+                                ),
+                            ))
+                            .child(div().flex().gap_1().children(brightness_buttons)),
                     )
                     .child(
-                        div()
+                        Self::card()
                             .flex_1()
-                            .min_w(px(280.))
-                            .p_4()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(gpui::rgb(BORDER))
-                            .bg(gpui::rgb(PANEL))
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(Self::section_label("MOTION & COLOR"))
-                            .child(div().flex().flex_wrap().gap_2().children(speed_buttons))
-                            .child(div().flex().flex_wrap().gap_2().children(color_modes)),
-                    ),
-            )
-            .when(has_color_field, |page| {
-                page.child(
-                    div()
-                        .p_4()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(gpui::rgb(BORDER))
-                        .bg(gpui::rgb(PANEL))
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(Self::section_label("EFFECT COLOR"))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(gpui::rgb(MUTED))
-                                        .child("Choosing a swatch switches to single color."),
-                                ),
-                        )
-                        .child(div().flex().flex_wrap().gap_2().children(effect_color_buttons)),
-                )
-            })
-            .child(
-                div()
-                    .p_4()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(gpui::rgb(BORDER))
-                    .bg(gpui::rgb(PANEL))
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
+                            .min_w(px(300.))
+                            .child(Self::card_header(
+                                "Motion & Color",
+                                "Animation speed, 1 slow to 5 fast",
+                                None,
+                            ))
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
-                                    .child(Self::section_label("PER-KEY LIGHTING"))
-                                    .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(format!(
-                                        "Selected: {} (LED slot {:02}) · Choose a brush color and click any physical key",
-                                        selected_key_label, selected_slot
-                                    ))),
+                                    .gap_2()
+                                    .child(Self::section_label("SPEED"))
+                                    .child(div().flex().gap_1().children(speed_buttons)),
                             )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(Self::section_label("COLOR MODE"))
+                                    .child(div().flex().gap_1().children(color_modes)),
+                            ),
+                    ),
+            )
+            // ── Effect color (only for effects that support it) ──────────────
+            .when(has_color_field, |page| {
+                page.child(
+                    Self::card()
+                        .child(Self::card_header(
+                            "Effect color",
+                            "Choosing a swatch switches to single color.",
+                            Some(color_mode_chip),
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .children(effect_color_buttons),
+                        ),
+                )
+            })
+            // ── Per-key RGB ──────────────────────────────────────────────────
+            .child(
+                Self::card()
+                    .child(Self::card_header(
+                        "Per-key RGB",
+                        "Pick a brush, then click any key to paint its LED",
+                        Some(
+                            Self::status_chip(
+                                format!(
+                                    "Selected: {selected_key_label} (slot {selected_slot:02})"
+                                ),
+                                ACCENT,
+                                ACCENT_SURFACE,
+                            )
+                            .into_any_element(),
+                        ),
+                    ))
+                    .when(active_mode != 21, |card| {
+                        card.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w(px(6.))
+                                        .h(px(6.))
+                                        .rounded_full()
+                                        .bg(gpui::rgb(ACCENT)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(gpui::rgb(MUTED))
+                                        .child("Painting any key switches the keyboard to Custom (Per-Key) mode (21)."),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(Self::section_label("BRUSH"))
                             .child(
                                 div()
                                     .flex()
                                     .flex_wrap()
                                     .gap_2()
-                                    .child(Self::pill_button(
-                                        ("rgb-paint-toggle", 0),
-                                        if self.paint_on_click { "Paint on click · On" } else { "Paint on click · Off" },
-                                        self.paint_on_click,
-                                        |this, cx| {
-                                            this.paint_on_click = !this.paint_on_click;
-                                            cx.notify();
-                                        },
-                                        cx,
-                                    ))
-                                    .child(Self::primary_button(
-                                        ("rgb-paint-one", 1),
-                                        format!("Paint '{}'", selected_key_label),
-                                        move |this, cx| {
-                                            Self::run_control_action(
-                                                this,
-                                                cx,
-                                                "Painting selected key LED…",
-                                                "Key LED painted and verified.",
-                                                move || {
-                                                    crate::services::KeyboardService::set_per_key_color(
-                                                        selected_slot,
-                                                        brush,
-                                                    )
-                                                },
-                                            );
-                                        },
-                                        cx,
-                                    ))
-                                    .child(Self::pill_button(
-                                        ("rgb-fill-all", 2),
-                                        "Fill All Keys",
-                                        false,
-                                        move |this, cx| {
-                                            Self::run_control_action(
-                                                this,
-                                                cx,
-                                                "Painting all keys in Custom mode…",
-                                                "All keys painted and verified.",
-                                                move || {
-                                                    crate::services::KeyboardService::set_all_per_key_colors(
-                                                        brush,
-                                                    )
-                                                },
-                                            );
-                                        },
-                                        cx,
-                                    ))
-                                    .child(Self::pill_button(
-                                        ("rgb-clear-all", 3),
-                                        "Clear All (Off)",
-                                        false,
-                                        |this, cx| {
-                                            Self::run_control_action(
-                                                this,
-                                                cx,
-                                                "Turning off all custom per-key LEDs…",
-                                                "All custom LEDs turned off.",
-                                                || {
-                                                    crate::services::KeyboardService::set_all_per_key_colors(
-                                                        [0, 0, 0],
-                                                    )
-                                                },
-                                            );
-                                        },
-                                        cx,
-                                    )),
+                                    .children(brush_buttons),
                             ),
                     )
-                    .child(div().flex().flex_wrap().gap_2().children(brush_buttons))
-                    .child(keyboard_rgb),
+                    .child(Self::hairline())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(Self::pill_button(
+                                ("rgb-paint-toggle", 0),
+                                if self.paint_on_click {
+                                    "Paint on click · On"
+                                } else {
+                                    "Paint on click · Off"
+                                },
+                                self.paint_on_click,
+                                |this, cx| {
+                                    this.paint_on_click = !this.paint_on_click;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                            .child(Self::primary_button(
+                                ("rgb-paint-one", 1),
+                                format!("Paint '{selected_key_label}'"),
+                                move |this, cx| {
+                                    Self::run_control_action(
+                                        this,
+                                        cx,
+                                        "Painting selected key LED…",
+                                        "Key LED painted and verified.",
+                                        move || {
+                                            crate::services::KeyboardService::set_per_key_color(
+                                                selected_slot,
+                                                brush,
+                                            )
+                                        },
+                                    );
+                                },
+                                cx,
+                            ))
+                            .child(Self::secondary_button(
+                                ("rgb-fill-all", 2),
+                                "Fill All Keys",
+                                move |this, cx| {
+                                    Self::run_control_action(
+                                        this,
+                                        cx,
+                                        "Painting all keys in Custom mode…",
+                                        "All keys painted and verified.",
+                                        move || {
+                                            crate::services::KeyboardService::set_all_per_key_colors(
+                                                brush,
+                                            )
+                                        },
+                                    );
+                                },
+                                cx,
+                            ))
+                            .child(Self::danger_button(
+                                ("rgb-clear-all", 3),
+                                "Clear All (Off)",
+                                |this, cx| {
+                                    Self::run_control_action(
+                                        this,
+                                        cx,
+                                        "Turning off all custom per-key LEDs…",
+                                        "All custom LEDs turned off.",
+                                        || {
+                                            crate::services::KeyboardService::set_all_per_key_colors(
+                                                [0, 0, 0],
+                                            )
+                                        },
+                                    );
+                                },
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div().w_full().flex().justify_center().child(
+                            div()
+                                .id(("light-kb-scroll", 0usize))
+                                .max_w_full()
+                                .min_w(px(0.))
+                                .overflow_x_scroll()
+                                .child(keyboard_rgb),
+                        ),
+                    ),
             )
     }
 }

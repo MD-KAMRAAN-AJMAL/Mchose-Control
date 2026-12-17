@@ -96,6 +96,8 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Selectable option chip used for segmented choices, key bindings and
+    /// effect tiles. Selected state uses the single cobalt accent surface.
     pub(super) fn pill_button(
         id: (&'static str, usize),
         label: impl Into<String>,
@@ -106,33 +108,37 @@ impl Dashboard {
         let label = label.into();
         div()
             .id(id)
+            .h(px(34.))
             .px_3()
-            .py_2()
             .rounded_lg()
             .border_1()
-            .border_color(gpui::rgb(if selected { ACCENT_BRIGHT } else { BORDER }))
-            .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL_2 }))
+            .border_color(gpui::rgb(if selected { ACCENT } else { BORDER }))
+            .bg(gpui::rgb(if selected { ACCENT_SURFACE } else { PANEL }))
+            .flex()
+            .items_center()
+            .justify_center()
             .text_xs()
             .font_weight(if selected {
                 FontWeight::SEMIBOLD
             } else {
-                FontWeight::NORMAL
+                FontWeight::MEDIUM
             })
-            .text_color(gpui::rgb(if selected { TEXT } else { MUTED }))
+            .text_color(gpui::rgb(if selected { ACCENT } else { TEXT }))
             .cursor_pointer()
             .hover(|s| {
-                s.bg(gpui::rgb(if selected {
-                    ACCENT_SURFACE
-                } else {
-                    PANEL_HOVER
-                }))
-                .text_color(gpui::rgb(TEXT))
+                s.border_color(gpui::rgb(if selected { ACCENT } else { BORDER_STRONG }))
+                    .bg(gpui::rgb(if selected {
+                        ACCENT_SURFACE
+                    } else {
+                        PANEL_HOVER
+                    }))
             })
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .child(label)
             .into_any_element()
     }
 
+    /// Near-black primary action button, the single strongest control on a page.
     pub(super) fn primary_button(
         id: (&'static str, usize),
         label: impl Into<String>,
@@ -141,17 +147,84 @@ impl Dashboard {
     ) -> gpui::AnyElement {
         div()
             .id(id)
+            .h(px(34.))
             .px_4()
-            .py_2()
             .rounded_lg()
-            .bg(gpui::rgb(ACCENT))
+            .bg(gpui::rgb(INK))
+            .flex()
+            .items_center()
+            .justify_center()
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(gpui::rgb(0xffffff))
             .cursor_pointer()
-            .hover(|s| s.bg(gpui::rgb(ACCENT_BRIGHT)))
+            .hover(|s| s.bg(gpui::rgb(INK_HOVER)))
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .child(label.into())
+            .into_any_element()
+    }
+
+    /// Neutral secondary action button for toolbar-level controls.
+    pub(super) fn secondary_button(
+        id: (&'static str, usize),
+        label: impl Into<String>,
+        on_click: impl Fn(&mut Dashboard, &mut Context<Dashboard>) + 'static,
+        cx: &mut Context<Dashboard>,
+    ) -> gpui::AnyElement {
+        let label = label.into();
+        div()
+            .id(id)
+            .h(px(34.))
+            .px_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(gpui::rgb(BORDER))
+            .bg(gpui::rgb(PANEL))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(gpui::rgb(TEXT))
+            .cursor_pointer()
+            .hover(|s| {
+                s.bg(gpui::rgb(PANEL_HOVER))
+                    .border_color(gpui::rgb(BORDER_STRONG))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+            .child(label)
+            .into_any_element()
+    }
+
+    /// Destructive action button (delete / remove / restore).
+    pub(super) fn danger_button(
+        id: (&'static str, usize),
+        label: impl Into<String>,
+        on_click: impl Fn(&mut Dashboard, &mut Context<Dashboard>) + 'static,
+        cx: &mut Context<Dashboard>,
+    ) -> gpui::AnyElement {
+        let label = label.into();
+        div()
+            .id(id)
+            .h(px(34.))
+            .px_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(gpui::rgb(BORDER))
+            .bg(gpui::rgb(PANEL))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(gpui::rgb(RED))
+            .cursor_pointer()
+            .hover(|s| {
+                s.bg(gpui::rgb(RED_SURFACE))
+                    .border_color(gpui::rgb(RED))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+            .child(label)
             .into_any_element()
     }
 
@@ -226,11 +299,7 @@ impl Dashboard {
                 };
                 let led_bar_color = match mode {
                     KeyboardViewMode::PerKeyRgb | KeyboardViewMode::Inspect => {
-                        if led_color != 0 {
-                            led_color
-                        } else {
-                            BORDER
-                        }
+                        if led_color != 0 { led_color } else { BORDER }
                     }
                     _ => {
                         if selected {
@@ -238,7 +307,7 @@ impl Dashboard {
                         } else if is_macro {
                             GREEN
                         } else {
-                            0x15171b
+                            0x3a3f4a
                         }
                     }
                 };
@@ -250,7 +319,7 @@ impl Dashboard {
                         .w(px(key.width * scale))
                         .h(px(46.))
                         .ml(px(key.margin_left * scale))
-                        .rounded_md()
+                        .rounded_lg()
                         .border_1()
                         .border_color(gpui::rgb(border_color))
                         .bg(gpui::rgb(base_bg))
@@ -260,7 +329,10 @@ impl Dashboard {
                         .flex_col()
                         .justify_between()
                         .cursor_pointer()
-                        .hover(|s| s.border_color(gpui::rgb(ACCENT_BRIGHT)).bg(gpui::rgb(PANEL_HOVER)))
+                        .hover(|s| {
+                            s.border_color(gpui::rgb(ACCENT_BRIGHT))
+                                .bg(gpui::rgb(PANEL_HOVER))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             click_cb(this, key, cx);
                         }))
@@ -295,7 +367,7 @@ impl Dashboard {
                                     div()
                                         .h(px(3.))
                                         .w_full()
-                                        .rounded_sm()
+                                        .rounded_full()
                                         .bg(gpui::rgb(led_bar_color)),
                                 ),
                         ),
@@ -305,28 +377,131 @@ impl Dashboard {
                 div()
                     .flex()
                     .items_center()
-                    .mt(px(if row_idx == 1 { 12. } else if row_idx == 0 { 0. } else { 4. }))
+                    .mt(px(if row_idx == 1 {
+                        12.
+                    } else if row_idx == 0 {
+                        0.
+                    } else {
+                        4.
+                    }))
                     .children(row_keys),
             );
         }
 
         div()
             .p_4()
-            .rounded_xl()
+            .rounded_2xl()
             .border_1()
-            .border_color(gpui::rgb(BORDER))
+            .border_color(gpui::rgb(KB_CHASSIS_EDGE))
             .bg(gpui::rgb(KB_CHASSIS))
+            .shadow_md()
             .flex()
             .flex_col()
             .children(rows)
     }
 
+    /// White work-surface card: the standard container for a coherent task.
     pub(super) fn surface() -> gpui::Div {
         div()
-            .rounded_xl()
+            .rounded_2xl()
             .bg(gpui::rgb(PANEL))
             .border_1()
             .border_color(gpui::rgb(BORDER))
+            .shadow_xs()
+    }
+
+    /// Padded card with the standard internal rhythm.
+    pub(super) fn card() -> gpui::Div {
+        Self::surface().p_5().flex().flex_col().gap_4()
+    }
+
+    /// Card header row: title + optional hint, optional right-side actions.
+    pub(super) fn card_header(
+        title: impl Into<String>,
+        hint: impl Into<String>,
+        right: Option<gpui::AnyElement>,
+    ) -> gpui::Div {
+        let title = title.into();
+        let hint = hint.into();
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::rgb(TEXT))
+                            .child(title),
+                    )
+                    .when(!hint.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .text_xs()
+                                .text_color(gpui::rgb(MUTED))
+                                .child(hint),
+                        )
+                    }),
+            )
+            .when_some(right, |row, right| {
+                row.child(div().flex().items_center().gap_2().child(right))
+            })
+    }
+
+    /// Metric tile used on the Device overview: small label, large value, detail.
+    pub(super) fn stat_card(
+        label: impl Into<String>,
+        value: impl Into<String>,
+        detail: impl Into<String>,
+        accent: u32,
+    ) -> gpui::Div {
+        Self::surface()
+            .flex_1()
+            .min_w(px(190.))
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(gpui::rgb(accent)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(gpui::rgb(MUTED))
+                            .child(label.into()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(gpui::rgb(TEXT))
+                    .child(value.into()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(gpui::rgb(MUTED))
+                    .child(detail.into()),
+            )
     }
 
     pub(super) fn section_label(text: &'static str) -> gpui::Div {
@@ -337,19 +512,35 @@ impl Dashboard {
             .child(text)
     }
 
-    pub(super) fn status_chip(
-        label: impl Into<String>,
-        fg: u32,
-        bg: u32,
-    ) -> gpui::Div {
+    pub(super) fn status_chip(label: impl Into<String>, fg: u32, bg: u32) -> gpui::Div {
         div()
-            .px_3()
-            .py_1()
+            .h(px(26.))
+            .px_2()
             .rounded_md()
             .bg(gpui::rgb(bg))
+            .flex()
+            .items_center()
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(gpui::rgb(fg))
             .child(label.into())
+    }
+
+    pub(super) fn hairline() -> gpui::Div {
+        div().h(px(1.)).w_full().bg(gpui::rgb(BORDER))
+    }
+
+    pub(super) fn notice(text: impl Into<String>, fg: u32, bg: u32) -> gpui::Div {
+        div()
+            .w_full()
+            .px_4()
+            .py_3()
+            .rounded_xl()
+            .border_1()
+            .border_color(gpui::rgb(fg))
+            .bg(gpui::rgb(bg))
+            .text_xs()
+            .text_color(gpui::rgb(TEXT))
+            .child(text.into())
     }
 }

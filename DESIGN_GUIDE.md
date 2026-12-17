@@ -1,78 +1,179 @@
 # MCHOSE Control — interface guide
 
-This guide describes the visual and interaction system for the Rust/GPUI G75 Pro configurator. Keep it current when changing the application shell or a feature page.
+This guide is the single source of truth for the Rust/GPUI G75 Pro configurator UI. Read it before editing the shell or any feature page, and update it when the shared system changes.
 
-## Direction
+## Direction — "Soft Studio"
 
-Use a calm, device-first control surface. The reference is the Linux MCHOSE configurator family: OpenMHub's compact feature navigation and lighting controls, and MCHOSE-HUB's native device page with clear label/value rows. Rebuild those patterns in GPUI; do not copy their source code or product images. The exact G75 Pro controls and verified protocol remain our own.
+A calm, premium desktop control surface for a single piece of hardware. Think modern
+device utilities (macOS System Settings clarity, Linear density, the MCHOSE-HUB Linux
+device card): pale neutral canvas, white rounded cards with hairline borders and a soft
+shadow, one cobalt selection accent, near-black primary buttons, and a dark keyboard
+chassis that reads like a product render.
 
-References:
+References (patterns only — never copy source or images):
 
-- [OpenMHub](https://github.com/brayanspagnol/OpenMHub) — feature navigation, profile rail, lighting effect chooser, clear blue selection.
-- [MCHOSE-HUB for Linux](https://github.com/ddmt0000/MCHOSE-HUB) — native keyboard settings, straightforward information rows, and focused device pages.
+- [MCHOSE-HUB for Linux](https://github.com/aipno/mchose-linux) — sidebar with device
+  card, grouped navigation, large page title, soft rounded surface cards.
+- [OpenMHub](https://github.com/brayanspagnol/OpenMHub) — compact feature navigation,
+  lighting effect chooser, clear blue selection.
+- M HUB web/desktop — the feature set and control semantics we must match.
 
-## Visual rules
+### Explicitly avoid ("AI slop" checklist)
 
-- Light, neutral workspace: pale gray app canvas, white work surfaces, charcoal text, one saturated blue action color.
-- Green, amber, and red indicate connection, caution, and failure only. Never use color as the only status cue.
-- Avoid dashboard KPI grids, decorative gradients, oversized hero cards, repeated pill controls, and empty marketing copy. Show the setting and its value in the same row or control group.
-- Use one compact app header, one horizontal feature navigation row, and one page title/description. Do not repeat global device telemetry on every page.
-- Prefer flat sections and thin separators. Use cards only when they contain a coherent task or editor; keep corner radii restrained and consistent.
-- Use text labels with controls. Avoid emoji and decorative glyphs as primary icons.
-- Keep the interactive keyboard prominent only on Key Mapping, Custom Lighting, and Macro assignment pages.
+- No repeated pill-shaped buttons for every single action, no pill soup.
+- No grid of identical bordered cards for unrelated settings; group related rows in one card.
+- No nested outlined boxes inside outlined boxes; use spacing and hairlines.
+- No oversized marketing hero copy, no emoji or decorative glyphs as icons.
+- No rainbow gradients or more than one saturated accent hue.
+- No raw debug text on screen unless it is a deliberate status/telemetry value.
 
-## Tokens
+## Visual tokens
 
-All UI color values belong in `src/ui/theme.rs`.
+All colours live in `src/ui/theme.rs`. Never hard-code a hex value in a page.
 
-| Token | Role |
+| Token | Value | Role |
+|---|---|---|
+| `BG` | `#EEF0F4` | App canvas behind cards |
+| `SIDEBAR_BG` | `#FFFFFF` | Left navigation rail and footer bar |
+| `PANEL` | `#FFFFFF` | Cards / work surfaces |
+| `PANEL_2` | `#F4F5F8` | Secondary fill, sidebar device card, inset rows |
+| `PANEL_HOVER` | `#E9ECF2` | Hover state |
+| `KB_CHASSIS` | `#191C22` | Keyboard body |
+| `KB_CHASSIS_EDGE` | `#2A2E37` | Keyboard body outline |
+| `KEYCAP_BG` / `KEYCAP_MOD_BG` | `#FAFBFD` / `#E4E8EF` | Keycaps |
+| `BORDER` / `BORDER_STRONG` | `#E4E7EE` / `#CBD1DC` | Hairlines / control outlines |
+| `TEXT` | `#101216` | Primary text |
+| `INK` / `INK_HOVER` | `#14161B` / `#2A2D35` | Primary buttons |
+| `MUTED` | `#6B7280` | Labels, hints, secondary text |
+| `ACCENT` / `ACCENT_BRIGHT` | `#0A5AE6` | Selection, active nav, focus ring |
+| `ACCENT_SURFACE` | `#E8F0FF` | Selected background tint |
+| `GREEN`, `AMBER`, `RED` (+ `*_SURFACE`) | — | Status only: connected/ok, caution, destructive/error |
+
+Spacing rhythm: 4 / 8 px. Radii: `rounded_lg` (8) for controls, `rounded_xl` (12) for
+insets/notices, `rounded_2xl` (16) for cards and the keyboard chassis. Controls are
+34 px tall. Card padding is `p_5` (20 px) with `gap_4` (16 px) internal rhythm.
+
+Typography scale:
+
+- Page title: `text_xl` bold (20 px) — rendered by the shell, never repeated in a page.
+- Card / section title: `text_sm` semibold (14 px).
+- Body / row label: `text_sm` medium or regular.
+- Hints, chips, buttons, field labels: `text_xs` (12 px).
+- Hero metric value: `text_2xl` bold (24 px).
+- Section eyebrow labels: 10 px semibold in `MUTED`, used sparingly.
+
+## Application shell (owned by `src/ui/mod.rs`)
+
+```
+┌──────────────┬────────────────────────────────────────────────────┐
+│ MCHOSE       │ Page title                 [chips] [Rescan] [Sync] │
+│ Control      ├────────────────────────────────────────────────────┤
+│ ┌──────────┐ │                                                    │
+│ │ device   │ │  scrollable workspace (cards, gap_5)              │
+│ │ card     │ │                                                    │
+│ └──────────┘ │                                                    │
+│ DEVICE       │                                                    │
+│  • Device    │                                                    │
+│ KEYBOARD     │                                                    │
+│  • Key Mapping                                                    │
+│  • Lighting  │                                                    │
+│  • Macros    │                                                    │
+│  • Performance                                                    │
+│ LIBRARY      │                                                    │
+│  • Profiles  │                                                    │
+│ footer       ├────────────────────────────────────────────────────┤
+│              │ ● operation status                  Readback verified│
+└──────────────┴────────────────────────────────────────────────────┘
+```
+
+- Sidebar is fixed 248 px, white, right hairline. Active nav item: `ACCENT_SURFACE`
+  background, `ACCENT` text, semibold, cobalt dot; inactive: plain text with a muted dot.
+- Shell owns the page header (title + one-line description + status chips + Rescan + Sync).
+  Pages must NOT render their own page title, Rescan, or Sync buttons.
+- The workspace scroll container (`#page-scroll`) is the only vertical scroller. The
+  `min_h(px(0.))` on the workspace column and scroll container is mandatory — removing it
+  breaks scrolling.
+- The footer bar shows operation status (`control_message`) and a fixed "Readback verified"
+  label; pages must not duplicate operation status text in their body (inline pending
+  hints for a section are fine only when they add context not present in the footer).
+
+## Shared components (`src/ui/components.rs`)
+
+Reuse these — do not invent parallel variants.
+
+| Helper | Use |
 |---|---|
-| `BG` | App canvas, `#E9EBF0` |
-| `SIDEBAR_BG` | Quiet chrome, `#F4F5F8` |
-| `PANEL` | Main work surface, `#FFFFFF` |
-| `PANEL_2` | Secondary control fill, `#F0F2F6` |
-| `PANEL_HOVER` | Hover state, `#E5E9F1` |
-| `TEXT` | Main text, `#17191E` |
-| `MUTED` | Secondary text, `#656B76` |
-| `BORDER` | Dividers and outlines, `#D7DBE3` |
-| `ACCENT` / `ACCENT_BRIGHT` | Primary blue, `#0757DF` |
-| `ACCENT_SURFACE` | Selected blue tint, `#E7EFFF` |
-| `GREEN`, `AMBER`, `RED` | Semantic status only |
+| `Dashboard::card()` | Padded white card (`p_5`, `rounded_2xl`, border, `shadow_xs`, col, `gap_4`). Standard container for a task/section. |
+| `Dashboard::surface()` | Same card without padding — use for lists or custom padding. |
+| `Dashboard::card_header(title, hint, right)` | Card title + muted hint + optional right-side control element. |
+| `Dashboard::stat_card(label, value, detail, accent)` | Hero metric tile (Overview only) with a small status dot. |
+| `Dashboard::pill_button((id, n), label, selected, on_click, cx)` | Selectable option chip / segmented choice. Selected = cobalt tint + border + text. |
+| `Dashboard::primary_button((id, n), label, on_click, cx)` | The one main write/commit action on a page (near-black). Max 1–2 visible per view. |
+| `Dashboard::secondary_button(...)` | Neutral toolbar/utility action. |
+| `Dashboard::danger_button(...)` | Destructive action (delete, remove, restore defaults). |
+| `Dashboard::status_chip(label, fg, bg)` | Small status/label chip. |
+| `Dashboard::notice(text, fg, bg)` | Full-width inline notice/banner (amber caution, etc). |
+| `Dashboard::hairline()` | 1 px divider. |
+| `Dashboard::section_label(text)` | 12 px muted semibold label above a control group. |
+| `Dashboard::render_physical_keyboard(prefix, mode, layer, on_key_click, cx)` | Dark 82-key G75 Pro canvas with live bindings, macros, and LED bars. |
+| `Dashboard::run_control_action(...)` | Every hardware write. Shows pending/result in the footer and re-syncs the snapshot. |
 
-Use a 4/8 px spacing rhythm. Standard controls should be at least 36 px tall with visible hover and selected states. Keep body copy readable and maintain strong text contrast on both normal and selected surfaces.
-
-## Application structure
-
-1. **App header** — MCHOSE Control identity on the left; connection and keyboard mode on the right; no extra decoration.
-2. **Feature navigation** — Device, Keys, Lighting, Macros, Performance, Profiles. Active page uses a pale blue surface and blue text; inactive pages stay neutral.
-3. **Page header** — title, a single short description, and page-specific actions such as Rescan or Sync.
-4. **Page workspace** — feature controls only. Live values belong on Device and their owning feature page, not as a global repeated panel.
-5. **Status footer** — concise operation result; include errors and readback status here.
-
-At narrower window widths, let navigation wrap or scroll, and let settings stack naturally. Avoid fixed-width content that creates horizontal clipping.
+Hardware actions, HID framing, offsets, slot order, and rollback logic are owned by
+`src/services/**` and `src/protocol/**`. Never change protocol behavior in UI work.
 
 ## Page patterns
 
-- **Device:** Device identity and transport at the top; show device facts and current settings as compact, aligned label/value rows. Use one section for identity and one for current state. Keep sync/rescan in the page header.
-- **Keys:** Layer selector, physical keyboard, then a categorized action chooser for the selected key. Explain when a layer or OS mode affects whether a binding can execute.
-- **Lighting:** Effect tiles use consistent dimensions and simple effect previews. Put brightness, speed, color mode, and color controls in labeled groups below. Only show the keyboard painter for Custom/per-key RGB.
-- **Macros:** Macro list and editor are the main workspace. Keep sequence editing and assignment target visible together; make the selected physical key and execution mode explicit before writing.
-- **Performance:** Group polling, latency, OS mode, lock, and sleep controls into labeled rows or small related sections. Show the live value and clear write status.
-- **Profiles:** Use a compact list of named local profiles with their key settings and clear Apply, Duplicate, and Delete actions. Confirm destructive actions.
+Every page returns a single root `div().flex().flex_col().gap_5().w_full()` (full width)
+whose children are `Dashboard::card()` sections. Use `.flex_wrap()` with `.min_w(px(…))`
+for side-by-side columns so narrow windows stack instead of clipping. Never use fixed
+widths wider than ~520 px without a `min_w` fallback.
+
+- **Device (`overview.rs`)**: hero identity card (product, transport, battery bar,
+  permission/usage facts, primary quick actions), a row of 3 `stat_card`s (active effect,
+  polling rate, battery / connection), and a compact "current settings" card with label/value
+  rows + shortcuts into Lighting / Keys / Macros. No full keyboard canvas here.
+- **Key Mapping (`keys.rs`)**: compact toolbar card with layer segmented control
+  (Default / Fn / Fn2) and Mac modifier presets; the dark keyboard canvas; a two-column
+  inspector (selected key summary + reset on one side, categorized action chooser on the
+  other) using a segmented category row and an option grid of `pill_button`s. Show the
+  Mac-mode caution notice (`Dashboard::notice`) when `mac_mode == 2`.
+- **Lighting (`lighting.rs`)**: effect chooser grid of uniform preview tiles (selected tile
+  = cobalt border + tint + check dot); a controls card with brightness (1–9 segmented),
+  speed (5 steps), color mode and effect color swatches; a per-key card with brush swatches,
+  paint-on-click toggle, Paint selected / Fill all / Clear all actions, and the keyboard
+  canvas. Only show effect color when the effect supports it.
+- **Macros (`macros.rs`)**: two-column workspace — left: macro list cards (name, step count,
+  delay, sequence summary, Copy/Remove), right: selected macro editor (name, default delay
+  presets, step list with per-step delay/remove, add-key step controls) plus an assignment
+  card (click a physical key on the canvas to pick the trigger, playback mode, Save &
+  Assign). Make the selected macro and target key unmistakable.
+- **Performance (`performance.rs`)**: grouped cards ("Device response", "Keyboard
+  behavior", "Wireless") with rows: label + hint on the left, segmented `pill_button`s on
+  the right, hairline separators. Maintenance card at the bottom with sleep summary and
+  two-step factory key restore (armed state uses `danger_button`, cancel uses
+  `secondary_button`).
+- **Profiles (`profiles.rs`)**: header action card with "Save current keyboard state" primary
+  action; profile list where each row is a card with name, metadata chips (effect, brightness,
+  polling, latency, OS mode), and Apply / Duplicate / Delete actions; destructive delete must
+  be confirmed (two-step arm/cancel) and empty state should be a calm, helpful card.
 
 ## Interaction and hardware truth
 
-- Every control must visibly distinguish selected, disabled, pending, success, and failure states.
-- Disable conflicting writes while a hardware operation is pending and show progress in the footer.
-- A successful write is not complete until readback confirms the device state. Keep the displayed value tied to the latest verified snapshot.
-- Label local-only edits separately from changes saved to the keyboard.
-- Preserve keyboard navigation and visible focus. Do not make critical functions hover-only.
-- Do not send HID work from the render thread. Reuse the background-action and verified-readback paths in `src/ui/components.rs` and the services layer.
+- Every control must visibly distinguish selected, hover, disabled, pending, success, and
+  failure states.
+- A successful write is not complete until readback confirms it. Displayed values always come
+  from the latest verified `device_state` snapshot.
+- Label local-only edits (macro/profile drafts in `LocalLibrary`) separately from writes to
+  the keyboard.
+- Do not send HID work from the render thread. All writes go through `run_control_action`.
+- Give repeated list items stable, unique GPUI IDs (`(prefix, index)` tuples).
 
 ## GPUI conventions
 
-- Keep each page in `src/ui/pages/` and shared palette values in `src/ui/theme.rs`.
-- Reuse `pill_button`, `primary_button`, and the physical keyboard renderer where their semantics fit; avoid adding a new visual variant for a one-off page.
-- Give controls in repeated lists stable, unique GPUI IDs.
-- Keep event handlers focused on state changes and call the existing verified hardware actions for device writes.
-- Never change HID framing, offsets, slot order, or rollback behavior as part of visual work.
+- One page per file in `src/ui/pages/`; shared palette in `src/ui/theme.rs`; shared shell in
+  `src/ui/mod.rs`; reusable helpers in `src/ui/components.rs`.
+- `div()` is flex by default with `flex_col`; use `.flex()` for rows, `.flex_wrap()`,
+  `.min_w(px(0.))` for truncation, and `.id(...)` on every clickable or scrollable element.
+- `AnyElement` is produced by `.into_any_element()`.
+- Do not add new crate dependencies without checking `Cargo.toml`.
+- Keep `cargo check` clean of new warnings.

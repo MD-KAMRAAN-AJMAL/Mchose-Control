@@ -21,7 +21,9 @@ const LIGHT_COLOR_WRITE: u8 = 0x09;
 const MACRO_WRITE: u8 = 0x03;
 
 use crate::services::{
-    keyboard::{KeyboardSnapshot, build_snapshot, color_offset, light_slot, validate_performance_block},
+    keyboard::{
+        KeyboardSnapshot, build_snapshot, color_offset, light_slot, validate_performance_block,
+    },
     local_library::LocalProfile,
 };
 
@@ -409,7 +411,9 @@ pub(crate) fn write_macros_and_assign(
             write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &updated_perf)?;
             let perf_readback = read_assembled(&device, PERFORMANCE_READ, 128, "performance")?;
             if perf_readback != updated_perf {
-                return Err("Switching out of Mac mode to activate macros could not be verified.".into());
+                return Err(
+                    "Switching out of Mac mode to activate macros could not be verified.".into(),
+                );
             }
         }
         Ok(())
@@ -418,15 +422,16 @@ pub(crate) fn write_macros_and_assign(
     if let Err(operation_error) = operation {
         let mut rollback_errors = Vec::new();
         if perf_touched {
-            if let Err(error) = write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &original_perf)
-                .and_then(|()| read_assembled(&device, PERFORMANCE_READ, 128, "performance"))
-                .and_then(|readback| {
-                    if readback == original_perf {
-                        Ok(())
-                    } else {
-                        Err("Performance block restore differed from the captured data.".into())
-                    }
-                })
+            if let Err(error) =
+                write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &original_perf)
+                    .and_then(|()| read_assembled(&device, PERFORMANCE_READ, 128, "performance"))
+                    .and_then(|readback| {
+                        if readback == original_perf {
+                            Ok(())
+                        } else {
+                            Err("Performance block restore differed from the captured data.".into())
+                        }
+                    })
             {
                 rollback_errors.push(format!("performance: {error}"));
             }
@@ -784,7 +789,11 @@ fn restore_receiver_key_and_perf(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (_api, device, _) = crate::device::open_receiver()?;
-    write_key_layer(&device, layer, &key_write_payload(&key_backup[..KEY_DATA_LEN]))?;
+    write_key_layer(
+        &device,
+        layer,
+        &key_write_payload(&key_backup[..KEY_DATA_LEN]),
+    )?;
     let key_readback = read_key_layer_table(&device, layer)?;
     if key_readback[..KEY_DATA_LEN] != key_backup[..KEY_DATA_LEN] {
         return Err("Restored key table differs from its captured data.".into());
@@ -812,7 +821,11 @@ fn restore_receiver_macro_key_and_perf(
     if macro_readback != macro_backup {
         return Err("Restored macro table differs from its captured data.".into());
     }
-    write_key_layer(&device, layer, &key_write_payload(&key_backup[..KEY_DATA_LEN]))?;
+    write_key_layer(
+        &device,
+        layer,
+        &key_write_payload(&key_backup[..KEY_DATA_LEN]),
+    )?;
     let key_readback = read_key_layer_table(&device, layer)?;
     if key_readback[..KEY_DATA_LEN] != key_backup[..KEY_DATA_LEN] {
         return Err("Restored key table differs from its captured data.".into());
@@ -890,7 +903,11 @@ pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
             validate_performance_block,
             |block| {
                 let packed = block[perf_slot + 1];
-                let speed = if (packed >> 4) <= 4 { packed >> 4 } else { packed & 0x0f };
+                let speed = if (packed >> 4) <= 4 {
+                    packed >> 4
+                } else {
+                    packed & 0x0f
+                };
                 block[perf_slot + 1] = speed << 4;
                 Ok(())
             },
@@ -989,7 +1006,10 @@ pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<(), String> {
     )
 }
 
-pub(super) fn restore_layer_defaults(layer: u8, entries: &[(usize, [u8; 4])]) -> Result<(), String> {
+pub(super) fn restore_layer_defaults(
+    layer: u8,
+    entries: &[(usize, [u8; 4])],
+) -> Result<(), String> {
     if layer > 2 {
         return Err("Key layer must be 0, 1, or 2.".into());
     }
@@ -1013,8 +1033,14 @@ pub(super) fn restore_layer_defaults(layer: u8, entries: &[(usize, [u8; 4])]) ->
     if readback[..KEY_DATA_LEN] == updated {
         return Ok(());
     }
-    let _ = write_key_layer(&device, layer, &key_write_payload(&original[..KEY_DATA_LEN]));
-    Err(format!("Restoring key layer {layer} defaults failed readback; previous layer restored."))
+    let _ = write_key_layer(
+        &device,
+        layer,
+        &key_write_payload(&original[..KEY_DATA_LEN]),
+    );
+    Err(format!(
+        "Restoring key layer {layer} defaults failed readback; previous layer restored."
+    ))
 }
 
 pub(super) fn apply_mac_custom_layout() -> Result<(), String> {
@@ -1078,8 +1104,14 @@ pub(super) fn apply_profile_blocks(profile: &LocalProfile) -> Result<(), String>
         write_key_layer(&device, layer, &key_write_payload(expected))?;
         let readback = read_key_layer_table(&device, layer)?;
         if &readback[..KEY_DATA_LEN] != expected {
-            let _ = write_key_layer(&device, layer, &key_write_payload(&original[..KEY_DATA_LEN]));
-            return Err(format!("Profile key layer {layer} readback differed; restored original."));
+            let _ = write_key_layer(
+                &device,
+                layer,
+                &key_write_payload(&original[..KEY_DATA_LEN]),
+            );
+            return Err(format!(
+                "Profile key layer {layer} readback differed; restored original."
+            ));
         }
     }
     modify_receiver_verified(
@@ -1150,7 +1182,10 @@ fn wake_receiver(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
             std::thread::sleep(Duration::from_millis(200));
         }
     }
-    Err("Keyboard receiver did not answer within 5s. Tap a key to wake the G75 Pro and try again.".into())
+    Err(
+        "Keyboard receiver did not answer within 5s. Tap a key to wake the G75 Pro and try again."
+            .into(),
+    )
 }
 
 fn read_assembled(
@@ -1198,7 +1233,8 @@ fn modify_receiver_verified(
         return Ok(());
     }
     let write_result = write_receiver_packets(device, write_command, 0, &updated);
-    let readback = write_result.and_then(|()| read_assembled(device, read_command, expected_len, label));
+    let readback =
+        write_result.and_then(|()| read_assembled(device, read_command, expected_len, label));
     if matches!(&readback, Ok(value) if value == &updated) {
         return Ok(());
     }
@@ -1208,7 +1244,9 @@ fn modify_receiver_verified(
         Ok(value) if value == original => Err(format!(
             "{label} readback failed ({readback:?}); original block restored and verified."
         )),
-        Ok(_) => Err(format!("{label} readback failed; restore differed from original.")),
+        Ok(_) => Err(format!(
+            "{label} readback failed; restore differed from original."
+        )),
         Err(error) => Err(format!("{label} readback failed; restore failed: {error}")),
     }
 }
@@ -1289,24 +1327,30 @@ fn write_receiver_packets(
         .iter()
         .enumerate()
     {
-        device
-            .send_output_report(packet)
-            .map_err(|error| format!("Receiver 0x{command:02X} write packet {sequence} failed: {error}"))?;
+        device.send_output_report(packet).map_err(|error| {
+            format!("Receiver 0x{command:02X} write packet {sequence} failed: {error}")
+        })?;
         let deadline = Instant::now() + Duration::from_millis(800);
         let mut report = [0u8; 64];
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(format!("No ACK for receiver 0x{command:02X} packet {sequence}."));
+                return Err(format!(
+                    "No ACK for receiver 0x{command:02X} packet {sequence}."
+                ));
             }
             let received = device
                 .read_timeout(
                     &mut report,
                     remaining.as_millis().min(i32::MAX as u128) as i32,
                 )
-                .map_err(|error| format!("Reading receiver 0x{command:02X} ACK {sequence} failed: {error}"))?;
+                .map_err(|error| {
+                    format!("Reading receiver 0x{command:02X} ACK {sequence} failed: {error}")
+                })?;
             if received == 0 {
-                return Err(format!("No ACK for receiver 0x{command:02X} packet {sequence}."));
+                return Err(format!(
+                    "No ACK for receiver 0x{command:02X} packet {sequence}."
+                ));
             }
             let Ok(ack) = crate::protocol::parse_receiver_packet(&report[..received], command)
             else {
