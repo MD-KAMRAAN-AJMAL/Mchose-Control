@@ -1,5 +1,7 @@
 # MCHOSE Control
 
+<img src="assets/logo.png" width="96" alt="MCHOSE Control logo">
+
 A native Rust desktop app built with GPUI. It enumerates external HID devices and includes a bundled, read-only wired protocol probe. The probe never writes device configuration.
 
 ## Run

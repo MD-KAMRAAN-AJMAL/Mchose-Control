@@ -10,6 +10,20 @@ use gpui::{
 };
 use theme::*;
 
+/// Locate the bundled app logo (macOS `.app` Resources first, then repo asset in dev).
+fn logo_path() -> Option<std::path::PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(macos_dir) = exe.parent()
+    {
+        let bundled = macos_dir.join("../Resources/logo.png");
+        if bundled.exists() {
+            return Some(bundled);
+        }
+    }
+    let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/logo.png");
+    dev.exists().then_some(dev)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
     Overview,
@@ -394,7 +408,12 @@ impl Render for Dashboard {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(
+                            .child(if let Some(path) = logo_path() {
+                                gpui::img(path)
+                                    .w(px(34.))
+                                    .h(px(34.))
+                                    .into_any_element()
+                            } else {
                                 div()
                                     .w(px(34.))
                                     .h(px(34.))
@@ -406,8 +425,9 @@ impl Render for Dashboard {
                                     .text_sm()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(gpui::rgb(0xffffff))
-                                    .child("M"),
-                            )
+                                    .child("M")
+                                    .into_any_element()
+                            })
                             .child(
                                 div()
                                     .flex()
