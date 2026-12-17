@@ -1,8 +1,10 @@
 //! Framing for the G75 Pro 2.4 GHz receiver protocol.
 //!
 //! Verified against live MCHOSE G75 Pro 2.4 GHz hardware (`41E4:2001`) and
-//! M HUB's `G75_Pro` wireless driver. Layer 0 remaps and macros execute
-//! physically when `macSwitch` (`perf[27]`) is `0`.
+//! M HUB's `G75_Pro` wireless driver. Firmware ignores Layer 0 custom
+//! bindings while `macSwitch` (`perf[27]`) is non-zero, so the service forces
+//! it to `0` before assigning Layer 0 bindings; physical remap/macro playback
+//! itself is not yet behaviorally confirmed (see `research/macro-profile-support.md`).
 
 pub(crate) const REPORT_ID: u8 = 0x13;
 pub(crate) const REPORT_LEN: usize = 19;
@@ -110,6 +112,7 @@ pub(crate) fn parse_packet_any(raw: &[u8]) -> Result<ReceiverPacket, String> {
     }
     let count = usize::from(data[1]);
     let sequence = usize::from(data[2]);
+    let layer_or_page = data[3] >> 4;
     // The high nibble carries the key layer / macro page. The low nibble is
     // the payload length (M HUB replies use 0x1E for a 14-byte chunk).
     let length = usize::from(data[3] & 0x0f);
@@ -140,6 +143,7 @@ pub(crate) fn parse_packet_any(raw: &[u8]) -> Result<ReceiverPacket, String> {
         command: data[0],
         count,
         sequence,
+        layer_or_page,
         payload: data[4..4 + length].to_vec(),
         raw: data[..REPORT_LEN].to_vec(),
     })
@@ -150,6 +154,7 @@ pub(crate) struct ReceiverPacket {
     pub(crate) command: u8,
     pub(crate) count: usize,
     pub(crate) sequence: usize,
+    pub(crate) layer_or_page: u8,
     pub(crate) payload: Vec<u8>,
     pub(crate) raw: Vec<u8>,
 }
@@ -200,6 +205,7 @@ mod tests {
         assert_eq!(parsed.command, MACRO_READ_COMMAND);
         assert_eq!(parsed.count, 37);
         assert_eq!(parsed.sequence, 0);
+        assert_eq!(parsed.layer_or_page, 1);
         assert_eq!(parsed.payload, vec![0; CHUNK_LEN]);
     }
 

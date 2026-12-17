@@ -3,7 +3,6 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyboardViewMode {
-    Inspect,
     KeyMap,
     PerKeyRgb,
     MacroTarget,
@@ -29,33 +28,46 @@ impl Dashboard {
         success: &'static str,
         action: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) {
-        if this.action_busy {
+        if this.action_busy || this.reading_state {
+            this.control_status = OperationStatus::Warning;
             this.control_message = "Wait for the current keyboard operation to finish.".into();
             cx.notify();
             return;
         }
         this.action_busy = true;
+        this.control_status = OperationStatus::Busy;
         this.control_message = pending.into();
         let task = cx.background_executor().spawn(async move {
             action()?;
-            let refreshed = crate::services::KeyboardService::read_control_state().ok();
-            Ok::<_, String>(refreshed)
+            Ok::<_, String>(crate::services::KeyboardService::read_control_state())
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.action_busy = false;
                 match result {
-                    Ok(Some(snapshot)) => {
+                    Ok(Ok(snapshot)) => {
                         this.brightness = Some(snapshot.brightness);
                         this.device_state = Some(snapshot);
+                        this.state_status = OperationStatus::Ok;
                         this.state_message = "Synced with live keyboard state.".into();
+                        this.control_status = OperationStatus::Ok;
                         this.control_message = success.into();
                     }
-                    Ok(None) => {
-                        this.control_message = success.into();
+                    Ok(Err(refresh_error)) => {
+                        this.state_status = OperationStatus::Warning;
+                        this.state_message = format!(
+                            "Settings updated, but state refresh failed: {refresh_error}"
+                        );
+                        this.control_status = OperationStatus::Warning;
+                        this.control_message = format!(
+                            "{success} (Live view refresh failed: {refresh_error})"
+                        );
                     }
-                    Err(error) => this.control_message = error,
+                    Err(error) => {
+                        this.control_status = OperationStatus::Error;
+                        this.control_message = error;
+                    }
                 }
                 cx.notify();
             });
@@ -69,7 +81,10 @@ impl Dashboard {
             return;
         }
         self.reading_state = true;
+        self.state_status = OperationStatus::Busy;
         self.state_message = "Reading G75 Pro configuration blocks…".into();
+        self.control_status = OperationStatus::Busy;
+        self.control_message = "Reading G75 Pro configuration blocks…".into();
         let task = cx
             .background_executor()
             .spawn(async { crate::services::KeyboardService::read_control_state() });
@@ -81,11 +96,15 @@ impl Dashboard {
                     Ok(state) => {
                         this.brightness = Some(state.brightness);
                         this.device_state = Some(state);
+                        this.state_status = OperationStatus::Ok;
                         this.state_message = "Synced with live keyboard state.".into();
+                        this.control_status = OperationStatus::Ok;
                         this.control_message = "Hardware state synced.".into();
                     }
                     Err(error) => {
+                        this.state_status = OperationStatus::Error;
                         this.state_message = error.clone();
+                        this.control_status = OperationStatus::Error;
                         this.control_message = error;
                     }
                 }
@@ -255,29 +274,43 @@ impl Dashboard {
                     KeyboardViewMode::KeyMap | KeyboardViewMode::MacroTarget => {
                         self.selected_key == key.slot
                     }
-                    KeyboardViewMode::Inspect => false,
                 };
                 let is_macro = current_code.is_some_and(|c| c[0] == 3);
+                let default_code = key.default_for_layer(layer);
                 let is_remapped = current_code.is_some_and(|c| {
                     if layer == 0 {
-                        c != key.default_code && c != [0, 0, 0, 0]
+                        c != default_code && c != [0, 0, 0, 0]
                     } else {
-                        c != [0, 0, 0, 0]
+                        c != default_code
                     }
                 });
+                let macro_label = |c: [u8; 4]| {
+                    let idx = usize::from(c[3]);
+                    snapshot
+                        .and_then(|s| s.device_macro_names.get(idx))
+                        .filter(|name| !name.is_empty())
+                        .map(|name| format!("M{idx} {name}"))
+                        .unwrap_or_else(|| format!("M{idx}"))
+                };
                 let sub_label = match mode {
-                    KeyboardViewMode::KeyMap | KeyboardViewMode::Inspect => current_code
+                    KeyboardViewMode::KeyMap => current_code
                         .filter(|c| {
                             if layer == 0 {
-                                *c != key.default_code
+                                *c != default_code
                             } else {
                                 *c != [0, 0, 0, 0]
                             }
                         })
-                        .map(decode_key_code),
-                    KeyboardViewMode::MacroTarget => current_code
-                        .filter(|c| c[0] == 3)
-                        .map(|c| format!("M{}", c[3])),
+                        .map(|c| {
+                            if c[0] == 3 {
+                                macro_label(c)
+                            } else {
+                                decode_key_code(c)
+                            }
+                        }),
+                    KeyboardViewMode::MacroTarget => {
+                        current_code.filter(|c| c[0] == 3).map(macro_label)
+                    }
                     KeyboardViewMode::PerKeyRgb => None,
                 };
 
@@ -298,7 +331,7 @@ impl Dashboard {
                     BORDER_STRONG
                 };
                 let led_bar_color = match mode {
-                    KeyboardViewMode::PerKeyRgb | KeyboardViewMode::Inspect => {
+                    KeyboardViewMode::PerKeyRgb => {
                         if led_color != 0 { led_color } else { BORDER }
                     }
                     _ => {

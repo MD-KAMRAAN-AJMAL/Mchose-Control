@@ -96,7 +96,7 @@ pub(crate) fn decode_macro_table(raw: &[u8]) -> Result<Vec<MacroSequence>, Strin
         return Ok(Vec::new());
     }
     let directory_size = u16::from_le_bytes([raw[0], raw[1]]) as usize;
-    if directory_size % ENTRY_SIZE != 0 || directory_size > CAPACITY {
+    if !directory_size.is_multiple_of(ENTRY_SIZE) || directory_size > CAPACITY {
         return Err("Macro table directory header is invalid.".into());
     }
     let count = directory_size / ENTRY_SIZE;
@@ -110,7 +110,7 @@ pub(crate) fn decode_macro_table(raw: &[u8]) -> Result<Vec<MacroSequence>, Strin
             return Err(format!("Macro directory entry {index} is invalid."));
         }
         let name_len = raw[address] as usize;
-        if name_len < 2 || 1 + name_len > length || (length - 1 - name_len) % ENTRY_SIZE != 0 {
+        if name_len < 2 || 1 + name_len > length || !(length - 1 - name_len).is_multiple_of(ENTRY_SIZE) {
             return Err(format!(
                 "Macro entry {index} has an invalid name or event length."
             ));

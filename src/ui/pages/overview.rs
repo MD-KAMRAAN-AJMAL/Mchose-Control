@@ -136,9 +136,7 @@ impl Dashboard {
 
     /// Inset battery / power panel on the right side of the hero card.
     fn overview_battery_panel(&self, connection: &str) -> gpui::Div {
-        let sync_failed = self.state_message.contains("Timeout")
-            || self.state_message.contains("failed")
-            || self.state_message.contains("denied");
+        let sync_failed = self.state_status == OperationStatus::Error;
 
         let mut eyebrow = "BATTERY";
         let mut value = "—".to_string();
@@ -151,11 +149,15 @@ impl Dashboard {
         if let Some(snapshot) = self.device_state.as_ref() {
             if snapshot.is_wireless {
                 let pct = snapshot.battery_raw.min(100);
-                let low = pct <= 15;
+                let low = pct <= 15 && !snapshot.battery_charging() && !snapshot.battery_full();
                 value = format!("{pct}%");
                 value_color = TEXT;
                 bar = Self::overview_bar(pct, if low { AMBER } else { GREEN });
-                caption = if low {
+                caption = if snapshot.battery_full() {
+                    "Fully charged".into()
+                } else if snapshot.battery_charging() {
+                    "Charging".into()
+                } else if low {
                     "Low battery".into()
                 } else {
                     "Remaining charge".into()
@@ -376,9 +378,12 @@ impl Dashboard {
         } else {
             d.product.clone()
         };
-        let sync_failed = self.state_message.contains("Timeout")
-            || self.state_message.contains("failed")
-            || self.state_message.contains("denied");
+        let sync_failed = self.state_status == OperationStatus::Error;
+        let target_label = self
+            .device_state
+            .as_ref()
+            .map(|s| s.device_label.clone())
+            .filter(|label| !label.is_empty());
 
         // ── Hero identity card ───────────────────────────────────────────────
         let status = if supported {
@@ -439,7 +444,15 @@ impl Dashboard {
                             .text_xs()
                             .text_color(gpui::rgb(MUTED))
                             .child(format!("{} · {}", d.manufacturer, connection)),
-                    ),
+                    )
+                    .when(target_label.is_some(), |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(gpui::rgb(MUTED))
+                                .child(target_label.clone().unwrap_or_default()),
+                        )
+                    }),
             );
 
         let actions = div()
@@ -565,7 +578,12 @@ impl Dashboard {
                 "Single color"
             };
             let (battery_value, battery_detail, battery_accent) = if snapshot.is_wireless {
-                let detail = if pct <= 15 {
+                let low = pct <= 15 && !snapshot.battery_charging() && !snapshot.battery_full();
+                let detail = if snapshot.battery_full() {
+                    format!("{connection} · full")
+                } else if snapshot.battery_charging() {
+                    format!("{connection} · charging")
+                } else if low {
                     format!("{connection} · low battery")
                 } else {
                     connection.to_string()
@@ -573,7 +591,7 @@ impl Dashboard {
                 (
                     format!("{pct}%"),
                     detail,
-                    if pct <= 15 { AMBER } else { GREEN },
+                    if low { AMBER } else { GREEN },
                 )
             } else {
                 ("USB-C".to_string(), "Wired connection".to_string(), GREEN)
@@ -692,9 +710,13 @@ impl Dashboard {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(Self::status_chip("Mac mode", AMBER, AMBER_SURFACE))
+                    .child(Self::status_chip(
+                        Self::os_mode_label(snapshot.mac_mode),
+                        AMBER,
+                        AMBER_SURFACE,
+                    ))
             } else {
-                Self::overview_value("Windows / Custom")
+                Self::overview_value(Self::os_mode_label(snapshot.mac_mode))
             };
             rows.push(Self::overview_setting_row(
                 "Keyboard mode & sleep timeout",
@@ -704,17 +726,18 @@ impl Dashboard {
             ));
             rows.push(Self::hairline());
 
-            let (battery_value, battery_sub, low_chip) = if snapshot.is_wireless {
+            let (battery_value, battery_sub, status_chip) = if snapshot.is_wireless {
                 let pct = snapshot.battery_raw.min(100);
-                (
-                    format!("{pct}%"),
-                    connection.to_string(),
-                    if pct <= 15 {
-                        Some(Self::status_chip("Low battery", AMBER, AMBER_SURFACE))
-                    } else {
-                        None
-                    },
-                )
+                let chip = if snapshot.battery_full() {
+                    Some(Self::status_chip("Full", GREEN, GREEN_SURFACE))
+                } else if snapshot.battery_charging() {
+                    Some(Self::status_chip("Charging", GREEN, GREEN_SURFACE))
+                } else if pct <= 15 {
+                    Some(Self::status_chip("Low battery", AMBER, AMBER_SURFACE))
+                } else {
+                    None
+                };
+                (format!("{pct}%"), connection.to_string(), chip)
             } else {
                 ("USB-C".to_string(), "Wired connection".to_string(), None)
             };
@@ -725,7 +748,7 @@ impl Dashboard {
                 .justify_end()
                 .gap_2()
                 .child(Self::overview_value(battery_value));
-            if let Some(chip) = low_chip {
+            if let Some(chip) = status_chip {
                 battery_cell = battery_cell.child(chip);
             }
             rows.push(Self::overview_setting_row(

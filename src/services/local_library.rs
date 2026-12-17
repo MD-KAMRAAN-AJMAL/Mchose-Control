@@ -65,9 +65,18 @@ impl LocalLibrary {
     pub(crate) fn load() -> Result<Self, String> {
         let path = library_path()?;
         match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
-                format!("Could not parse local library {}: {error}", path.display())
-            }),
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(parsed) => Ok(parsed),
+                Err(error) => {
+                    let backup = path.with_extension("json.bak");
+                    if let Ok(bak_bytes) = fs::read(&backup)
+                        && let Ok(parsed) = serde_json::from_slice(&bak_bytes)
+                    {
+                        return Ok(parsed);
+                    }
+                    Err(format!("Could not parse local library {}: {error}", path.display()))
+                }
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(format!(
                 "Could not read local library {}: {error}",
@@ -77,6 +86,7 @@ impl LocalLibrary {
     }
 
     pub(crate) fn save(&self) -> Result<(), String> {
+        use std::io::Write;
         let path = library_path()?;
         let parent = path
             .parent()
@@ -85,9 +95,29 @@ impl LocalLibrary {
             .map_err(|error| format!("Could not create local library directory: {error}"))?;
         let bytes = serde_json::to_vec_pretty(self)
             .map_err(|error| format!("Could not encode local library: {error}"))?;
-        // Writing the destination directly also replaces an existing file on
-        // Windows, where std::fs::rename does not replace the destination.
-        fs::write(&path, bytes)
-            .map_err(|error| format!("Could not save local library {}: {error}", path.display()))
+
+        let tmp_path = path.with_extension("json.tmp");
+        let backup_path = path.with_extension("json.bak");
+        {
+            let mut file = fs::File::create(&tmp_path).map_err(|error| {
+                format!("Could not create temporary library {}: {error}", tmp_path.display())
+            })?;
+            file.write_all(&bytes).map_err(|error| {
+                format!("Could not write temporary library {}: {error}", tmp_path.display())
+            })?;
+            file.sync_all().map_err(|error| {
+                format!("Could not flush temporary library {}: {error}", tmp_path.display())
+            })?;
+        }
+        if path.exists() {
+            let _ = fs::copy(&path, &backup_path);
+        }
+        #[cfg(target_os = "windows")]
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
+        fs::rename(&tmp_path, &path).map_err(|error| {
+            format!("Could not save local library {}: {error}", path.display())
+        })
     }
 }

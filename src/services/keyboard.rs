@@ -1,7 +1,7 @@
 use crate::{
     device::{has_wired_device, open_wired_device},
     protocol::{
-        LIGHTING_READ, PERFORMANCE_READ, encode_macro_table, read_vendor_block,
+        LIGHTING_READ, PERFORMANCE_READ, decode_macro_table, encode_macro_table, read_vendor_block,
         receiver_macro_key_record, send_key_layer_block, send_lighting_block, send_macro_block,
         send_performance_block, send_rgb_block,
     },
@@ -30,10 +30,40 @@ pub(crate) struct KeyboardSnapshot {
     pub(crate) mac_mode: u8,
     pub(crate) colors: Vec<(u8, u32)>,
     pub(crate) led_colors: Vec<u32>,
+    pub(crate) device_macro_names: Vec<String>,
     pub(crate) raw_performance: Vec<u8>,
     pub(crate) raw_lighting: Vec<u8>,
     pub(crate) raw_layers: Vec<Vec<u8>>,
     pub(crate) raw_rgb: Vec<u8>,
+}
+
+impl KeyboardSnapshot {
+    /// Decodes `battery_status_raw` nibble layout evidenced in M HUB (`bit4 fullStatus`, `bit4 chargeStatus`).
+    pub(crate) fn battery_charging(&self) -> bool {
+        (self.battery_status_raw >> 4) == 1
+    }
+
+    pub(crate) fn battery_full(&self) -> bool {
+        (self.battery_status_raw & 0x0f) != 0
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LightingCapabilities {
+    pub(crate) brightness: bool,
+    pub(crate) speed: bool,
+    pub(crate) color: bool,
+    pub(crate) multicolor: bool,
+}
+
+/// Capabilities per M HUB `lightSetting` matrix for G75 Pro modes `0..=21`.
+pub(crate) fn lighting_capabilities(mode: u8) -> LightingCapabilities {
+    match mode {
+        1 => LightingCapabilities { brightness: true, speed: false, color: true, multicolor: true },
+        3 | 16 => LightingCapabilities { brightness: true, speed: true, color: false, multicolor: false },
+        2 | 4 | 5 | 7 | 8 | 10..=13 => LightingCapabilities { brightness: true, speed: true, color: true, multicolor: true },
+        _ => LightingCapabilities { brightness: false, speed: false, color: false, multicolor: false },
+    }
 }
 
 pub(super) fn validate_performance_block(block: &[u8]) -> Result<(), String> {
@@ -126,10 +156,14 @@ impl KeyboardService {
         })
     }
     pub(crate) fn set_lighting_brightness(value: u8) -> Result<(), String> {
-        if value > 100 {
-            return Err("Brightness must be between 0 and 100.".into());
+        if !(1..=9).contains(&value) {
+            return Err("G75 Pro brightness must be between level 1 and 9.".into());
         }
         modify_performance_active(|block| {
+            let caps = lighting_capabilities(block[10]);
+            if !caps.brightness {
+                return Err("Current lighting mode does not support brightness adjustment.".into());
+            }
             let offset = light_slot(block[10])
                 .ok_or_else(|| "Current lighting mode has no brightness slot.".to_string())?;
             block[offset] = value;
@@ -141,6 +175,9 @@ impl KeyboardService {
             return Err("Lighting speed must be between 0 and 4.".into());
         }
         modify_performance_active(|block| {
+            if !lighting_capabilities(block[10]).speed {
+                return Err("Current lighting mode does not support animation speed.".into());
+            }
             let offset = light_slot(block[10])
                 .ok_or_else(|| "Current lighting mode has no speed slot.".to_string())?;
             let packed = block[offset + 1];
@@ -153,6 +190,9 @@ impl KeyboardService {
     }
     pub(crate) fn set_lighting_multicolor(multi: bool) -> Result<(), String> {
         modify_performance_active(|block| {
+            if !lighting_capabilities(block[10]).multicolor {
+                return Err("Current lighting mode does not support single/multi-color switching.".into());
+            }
             let offset = light_slot(block[10])
                 .ok_or_else(|| "Current lighting mode has no multi-color setting.".to_string())?;
             let packed = block[offset + 1];
@@ -215,6 +255,11 @@ impl KeyboardService {
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
         let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+
+        // For Layer 0, ensure macSwitch = 0 after successful key write
+        // (firmware ignores Layer 0 custom bindings while macSwitch != 0)
+        let needs_mode_switch = layer == 0;
+
         modify_verified_block(
             &device,
             header,
@@ -226,29 +271,211 @@ impl KeyboardService {
             },
             |device, block| send_key_layer_block(device, layer, block),
             "key mapping",
-        )
+        )?;
+
+        if needs_mode_switch {
+            modify_verified_block(
+                &device,
+                PERFORMANCE_READ,
+                128,
+                validate_performance_block,
+                |block| {
+                    block[27] = 0;
+                    Ok(())
+                },
+                send_performance_block,
+                "Windows/Custom mode (for Layer 0 remap)",
+            )?;
+        }
+        Ok(())
     }
 
     /// Switch to Windows/Custom mode (`macSwitch = 0`) so Layer 0 remaps and
     /// macros execute physically, while placing Option on slot 11 and Command on
-    /// slot 17 to match Mac keycaps.
+    /// slot 17 to match Mac keycaps. Atomic: all changes or none.
     pub(crate) fn apply_mac_custom_layout() -> Result<(), String> {
         if !has_wired_device() {
             return super::receiver::apply_mac_custom_layout();
         }
-        Self::set_mac_mode(false)?;
-        Self::set_key_mapping(0, 11, [0, 4, 0, 0])?;
-        Self::set_key_mapping(0, 17, [0, 8, 0, 0])
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+
+        // Capture originals for rollback
+        let original_perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+        validate_performance_block(&original_perf)?;
+        let key_header = [0x83, 0, 0, 1, 0, 0xf8, 1];
+        let original_keys = read_vendor_block(&device, key_header, 452)?;
+
+        let mut perf_touched = false;
+        let mut keys_touched = false;
+
+        let operation: Result<(), String> = (|| {
+            // 1. Switch to Windows/Custom mode (macSwitch = 0)
+            perf_touched = true;
+            modify_verified_block(
+                &device,
+                PERFORMANCE_READ,
+                128,
+                validate_performance_block,
+                |block| {
+                    block[27] = 0;
+                    block[15] = 0; // Also unlock Win key
+                    Ok(())
+                },
+                send_performance_block,
+                "Windows/Custom mode",
+            )?;
+
+            // 2. Set Option on slot 11, Command on slot 17
+            keys_touched = true;
+            modify_verified_block(
+                &device,
+                key_header,
+                452,
+                |_| Ok(()),
+                |block| {
+                    block[11 * 4..11 * 4 + 4].copy_from_slice(&[0, 4, 0, 0]); // Option
+                    block[17 * 4..17 * 4 + 4].copy_from_slice(&[0, 8, 0, 0]); // Command
+                    Ok(())
+                },
+                |device, block| send_key_layer_block(device, 0, block),
+                "Mac custom layout key mapping",
+            )?;
+            Ok(())
+        })();
+
+        if let Err(operation_error) = operation {
+            let mut rollback_errors = Vec::new();
+            if keys_touched
+                && let Err(error) = modify_verified_block(
+                    &device,
+                    key_header,
+                    452,
+                    |_| Ok(()),
+                    |block| { *block = original_keys; Ok(()) },
+                    |device, block| send_key_layer_block(device, 0, block),
+                    "key map rollback",
+                )
+            {
+                rollback_errors.push(format!("key map: {error}"));
+            }
+            if perf_touched
+                && let Err(error) = modify_verified_block(
+                    &device,
+                    PERFORMANCE_READ,
+                    128,
+                    validate_performance_block,
+                    |block| { *block = original_perf; Ok(()) },
+                    send_performance_block,
+                    "performance rollback",
+                )
+            {
+                rollback_errors.push(format!("performance: {error}"));
+            }
+            if rollback_errors.is_empty() {
+                return Err(format!(
+                    "Apply Mac custom layout failed ({operation_error}); previous device data was restored and verified."
+                ));
+            }
+            return Err(format!(
+                "Apply Mac custom layout failed ({operation_error}); restore needs attention: {}.",
+                rollback_errors.join("; ")
+            ));
+        }
+        Ok(())
     }
 
     /// Restore standard Layer 0 bottom-left Win (slot 11) and Alt (slot 17)
-    /// modifier bindings.
+    /// modifier bindings. Atomic: both keys or none. Leaves keyboard in Windows/Custom mode.
     pub(crate) fn restore_win_modifiers() -> Result<(), String> {
         if !has_wired_device() {
             return super::receiver::restore_win_modifiers();
         }
-        Self::set_key_mapping(0, 11, [0, 8, 0, 0])?;
-        Self::set_key_mapping(0, 17, [0, 4, 0, 0])
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+
+        // Capture originals for rollback
+        let original_perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+        validate_performance_block(&original_perf)?;
+        let key_header = [0x83, 0, 0, 1, 0, 0xf8, 1];
+        let original_keys = read_vendor_block(&device, key_header, 452)?;
+
+        let mut perf_touched = false;
+        let mut keys_touched = false;
+
+        let operation: Result<(), String> = (|| {
+            // Ensure Windows/Custom mode so restored bindings execute
+            perf_touched = true;
+            modify_verified_block(
+                &device,
+                PERFORMANCE_READ,
+                128,
+                validate_performance_block,
+                |block| {
+                    block[27] = 0;
+                    Ok(())
+                },
+                send_performance_block,
+                "Windows/Custom mode",
+            )?;
+
+            // Restore Win on slot 11, Alt on slot 17
+            keys_touched = true;
+            modify_verified_block(
+                &device,
+                key_header,
+                452,
+                |_| Ok(()),
+                |block| {
+                    block[11 * 4..11 * 4 + 4].copy_from_slice(&[0, 8, 0, 0]); // Win
+                    block[17 * 4..17 * 4 + 4].copy_from_slice(&[0, 4, 0, 0]); // Alt
+                    Ok(())
+                },
+                |device, block| send_key_layer_block(device, 0, block),
+                "Windows modifiers restore",
+            )?;
+            Ok(())
+        })();
+
+        if let Err(operation_error) = operation {
+            let mut rollback_errors = Vec::new();
+            if keys_touched
+                && let Err(error) = modify_verified_block(
+                    &device,
+                    key_header,
+                    452,
+                    |_| Ok(()),
+                    |block| { *block = original_keys; Ok(()) },
+                    |device, block| send_key_layer_block(device, 0, block),
+                    "key map rollback",
+                )
+            {
+                rollback_errors.push(format!("key map: {error}"));
+            }
+            if perf_touched
+                && let Err(error) = modify_verified_block(
+                    &device,
+                    PERFORMANCE_READ,
+                    128,
+                    validate_performance_block,
+                    |block| { *block = original_perf; Ok(()) },
+                    send_performance_block,
+                    "performance rollback",
+                )
+            {
+                rollback_errors.push(format!("performance: {error}"));
+            }
+            if rollback_errors.is_empty() {
+                return Err(format!(
+                    "Restore Windows modifiers failed ({operation_error}); previous device data was restored and verified."
+                ));
+            }
+            return Err(format!(
+                "Restore Windows modifiers failed ({operation_error}); restore needs attention: {}.",
+                rollback_errors.join("; ")
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn apply_profile(profile: &LocalProfile) -> Result<(), String> {
@@ -265,58 +492,146 @@ impl KeyboardService {
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
-        modify_verified_block(
-            &device,
-            PERFORMANCE_READ,
-            128,
-            validate_performance_block,
-            |block| {
-                *block = profile.raw_performance.clone();
-                Ok(())
-            },
-            send_performance_block,
-            "profile performance",
-        )?;
-        modify_verified_block(
-            &device,
-            LIGHTING_READ,
-            490,
-            |_| Ok(()),
-            |block| {
-                *block = profile.raw_lighting.clone();
-                Ok(())
-            },
-            send_lighting_block,
-            "profile lighting colors",
-        )?;
-        for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
-            let layer = layer_idx as u8;
-            let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+
+        // Snapshot all 6 blocks upfront so partial failures can restore atomically.
+        let orig_perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+        validate_performance_block(&orig_perf)?;
+        let orig_light = read_vendor_block(&device, LIGHTING_READ, 490)?;
+        let mut orig_layers = Vec::with_capacity(3);
+        for layer in 0..3u8 {
+            orig_layers.push(read_vendor_block(&device, [0x83, layer, 0, 1, 0, 0xf8, 1], 452)?);
+        }
+        let orig_rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378)?;
+
+        let mut perf_touched = false;
+        let mut light_touched = false;
+        let mut layers_touched = [false; 3];
+        let mut rgb_touched = false;
+
+        let op: Result<(), String> = (|| {
+            perf_touched = true;
             modify_verified_block(
                 &device,
-                header,
-                452,
-                |_| Ok(()),
+                PERFORMANCE_READ,
+                128,
+                validate_performance_block,
                 |block| {
-                    *block = layer_data[..452].to_vec();
+                    *block = profile.raw_performance.clone();
                     Ok(())
                 },
-                |device, block| send_key_layer_block(device, layer, block),
-                "profile key layer",
+                send_performance_block,
+                "profile performance",
             )?;
+            light_touched = true;
+            modify_verified_block(
+                &device,
+                LIGHTING_READ,
+                490,
+                |_| Ok(()),
+                |block| {
+                    *block = profile.raw_lighting.clone();
+                    Ok(())
+                },
+                send_lighting_block,
+                "profile lighting colors",
+            )?;
+            for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
+                layers_touched[layer_idx] = true;
+                let layer = layer_idx as u8;
+                let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+                modify_verified_block(
+                    &device,
+                    header,
+                    452,
+                    |_| Ok(()),
+                    |block| {
+                        *block = layer_data[..452].to_vec();
+                        Ok(())
+                    },
+                    |device, block| send_key_layer_block(device, layer, block),
+                    "profile key layer",
+                )?;
+            }
+            rgb_touched = true;
+            modify_verified_block(
+                &device,
+                [0x86, 0, 0, 1, 0, 0x7a, 1],
+                378,
+                |_| Ok(()),
+                |block| {
+                    *block = profile.raw_rgb.clone();
+                    Ok(())
+                },
+                send_rgb_block,
+                "profile per-key RGB",
+            )
+        })();
+
+        if let Err(err) = op {
+            let mut rb_errors = Vec::new();
+            if rgb_touched
+                && let Err(e) = modify_verified_block(
+                    &device,
+                    [0x86, 0, 0, 1, 0, 0x7a, 1],
+                    378,
+                    |_| Ok(()),
+                    |b| { *b = orig_rgb; Ok(()) },
+                    send_rgb_block,
+                    "profile RGB rollback",
+                )
+            {
+                rb_errors.push(format!("rgb: {e}"));
+            }
+            for layer_idx in (0..3).rev() {
+                if layers_touched[layer_idx] {
+                    let layer = layer_idx as u8;
+                    let orig = orig_layers[layer_idx].clone();
+                    if let Err(e) = modify_verified_block(
+                        &device,
+                        [0x83, layer, 0, 1, 0, 0xf8, 1],
+                        452,
+                        |_| Ok(()),
+                        |b| { *b = orig; Ok(()) },
+                        |d, b| send_key_layer_block(d, layer, b),
+                        "profile key layer rollback",
+                    ) {
+                        rb_errors.push(format!("layer {layer}: {e}"));
+                    }
+                }
+            }
+            if light_touched
+                && let Err(e) = modify_verified_block(
+                    &device,
+                    LIGHTING_READ,
+                    490,
+                    |_| Ok(()),
+                    |b| { *b = orig_light; Ok(()) },
+                    send_lighting_block,
+                    "profile lighting rollback",
+                )
+            {
+                rb_errors.push(format!("lighting: {e}"));
+            }
+            if perf_touched
+                && let Err(e) = modify_verified_block(
+                    &device,
+                    PERFORMANCE_READ,
+                    128,
+                    validate_performance_block,
+                    |b| { *b = orig_perf; Ok(()) },
+                    send_performance_block,
+                    "profile performance rollback",
+                )
+            {
+                rb_errors.push(format!("performance: {e}"));
+            }
+            return if rb_errors.is_empty() {
+                Err(format!("Profile apply failed ({err}); previous configuration restored and verified."))
+            } else {
+                Err(format!("Profile apply failed ({err}); rollback incomplete: {}", rb_errors.join("; ")))
+            };
         }
-        modify_verified_block(
-            &device,
-            [0x86, 0, 0, 1, 0, 0x7a, 1],
-            378,
-            |_| Ok(()),
-            |block| {
-                *block = profile.raw_rgb.clone();
-                Ok(())
-            },
-            send_rgb_block,
-            "profile per-key RGB",
-        )
+        Ok(())
     }
 
     pub(crate) fn write_macros_and_assign(
@@ -342,44 +657,163 @@ impl KeyboardService {
         for draft in drafts {
             sequences.push(super::receiver::local_macro_to_sequence(draft)?);
         }
-        let macro_index = sequences
+
+        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+        let (_api, device, _) = open_wired_device()?;
+
+        // Read existing macro table via M HUB's getMacro header (0x82) to preserve existing entries.
+        const WIRED_MACRO_READ: [u8; 7] = [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00];
+        let original_macros = read_vendor_block(&device, WIRED_MACRO_READ, 512)
+            .unwrap_or_else(|_| vec![0u8; 512]);
+        let mut existing_macros = decode_macro_table(&original_macros).unwrap_or_default();
+
+        // Merge local drafts by name
+        for draft in drafts {
+            let sequence = super::receiver::local_macro_to_sequence(draft)?;
+            if let Some(existing) = existing_macros.iter_mut().find(|item| item.name == sequence.name) {
+                *existing = sequence;
+            } else {
+                existing_macros.push(sequence);
+            }
+        }
+
+        let macro_index = existing_macros
             .iter()
             .position(|item| item.name == selected_name)
             .ok_or_else(|| format!("Macro '{selected_name}' is not in the local library."))?;
         let macro_index = u8::try_from(macro_index)
             .map_err(|_| "Macro index exceeds the one-byte key record limit.")?;
-        let encoded = encode_macro_table(&sequences)?;
+
+        let encoded = encode_macro_table(&existing_macros)?;
         let assignment = receiver_macro_key_record(macro_index, mode)?;
 
-        let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-        let (_api, device, _) = open_wired_device()?;
-        send_macro_block(&device, &encoded)?;
-        let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
-        modify_verified_block(
-            &device,
-            header,
-            452,
-            |_| Ok(()),
-            |block| {
-                block[key_slot * 4..key_slot * 4 + 4].copy_from_slice(&assignment);
-                Ok(())
-            },
-            |device, block| send_key_layer_block(device, layer, block),
-            "macro key assignment",
-        )?;
-        if layer == 0 {
+        // Capture original key layer for rollback
+        let key_header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+        let original_keys = read_vendor_block(&device, key_header, 452)?;
+
+        // Capture original performance block if layer 0 (for macSwitch)
+        let original_perf = if layer == 0 {
+            Some(read_vendor_block(&device, PERFORMANCE_READ, 128)?)
+        } else {
+            None
+        };
+
+        // Transactional write: macro table, key assignment, macSwitch (if layer 0)
+        let mut macro_touched = false;
+        let mut keys_touched = false;
+        let mut perf_touched = false;
+
+        let operation: Result<(), String> = (|| {
+            macro_touched = true;
+            send_macro_block(&device, &encoded)?;
+            // Verify macro table readback if firmware answers M HUB's 0x82 getMacro read.
+            if let Ok(macro_readback) = read_vendor_block(&device, WIRED_MACRO_READ, 512) {
+                let mut expected_macros = vec![0u8; 512];
+                expected_macros[..encoded.len().min(512)].copy_from_slice(&encoded[..encoded.len().min(512)]);
+                if macro_readback != expected_macros {
+                    let first_diff = macro_readback
+                        .iter()
+                        .zip(expected_macros.iter())
+                        .position(|(actual, expected)| actual != expected);
+                    if let Some(offset) = first_diff {
+                        return Err(format!(
+                            "Macro table readback differed at offset {offset}: expected 0x{:02X}, received 0x{:02X}.",
+                            expected_macros.get(offset).copied().unwrap_or(0),
+                            macro_readback.get(offset).copied().unwrap_or(0)
+                        ));
+                    }
+                    return Err("Macro table readback did not match written data.".into());
+                }
+            }
+
+            keys_touched = true;
             modify_verified_block(
                 &device,
-                PERFORMANCE_READ,
-                128,
-                validate_performance_block,
+                key_header,
+                452,
+                |_| Ok(()),
                 |block| {
-                    block[27] = 0;
+                    block[key_slot * 4..key_slot * 4 + 4].copy_from_slice(&assignment);
                     Ok(())
                 },
-                send_performance_block,
-                "Windows/Custom mode",
+                |device, block| send_key_layer_block(device, layer, block),
+                "macro key assignment",
             )?;
+
+            // If layer 0, ensure macSwitch = 0 for Layer 0 macros to execute
+            if layer == 0
+                && let Some(perf) = &original_perf
+                && perf[27] != 0
+            {
+                perf_touched = true;
+                modify_verified_block(
+                    &device,
+                    PERFORMANCE_READ,
+                    128,
+                    validate_performance_block,
+                    |block| {
+                        block[27] = 0;
+                        Ok(())
+                    },
+                    send_performance_block,
+                    "Windows/Custom mode",
+                )?;
+            }
+            Ok(())
+        })();
+
+        // Rollback on any failure
+        if let Err(operation_error) = operation {
+            let mut rollback_errors = Vec::new();
+            if perf_touched
+                && let Some(perf) = original_perf
+                && let Err(error) = modify_verified_block(
+                    &device,
+                    PERFORMANCE_READ,
+                    128,
+                    validate_performance_block,
+                    |block| { *block = perf; Ok(()) },
+                    send_performance_block,
+                    "performance rollback",
+                )
+            {
+                rollback_errors.push(format!("performance: {error}"));
+            }
+            if keys_touched
+                && let Err(error) = modify_verified_block(
+                    &device,
+                    key_header,
+                    452,
+                    |_| Ok(()),
+                    |block| { *block = original_keys; Ok(()) },
+                    |device, block| send_key_layer_block(device, layer, block),
+                    "key map rollback",
+                )
+            {
+                rollback_errors.push(format!("key map: {error}"));
+            }
+            if macro_touched
+                && let Err(error) = send_macro_block(&device, &original_macros)
+                    .and_then(|_| read_vendor_block(&device, WIRED_MACRO_READ, 512)
+                        .and_then(|readback| {
+                            if readback == original_macros {
+                                Ok(())
+                            } else {
+                                Err("Macro table restore differed from captured data.".into())
+                            }
+                        }))
+            {
+                rollback_errors.push(format!("macro table: {error}"));
+            }
+            if rollback_errors.is_empty() {
+                return Err(format!(
+                    "Macro save/assignment failed ({operation_error}); previous device data was restored and verified."
+                ));
+            }
+            return Err(format!(
+                "Macro save/assignment failed ({operation_error}); restore needs attention: {}.",
+                rollback_errors.join("; ")
+            ));
         }
         Ok(())
     }
@@ -390,33 +824,56 @@ impl KeyboardService {
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
-        modify_verified_block(
-            &device,
-            PERFORMANCE_READ,
-            128,
-            validate_performance_block,
-            |block| {
-                block[9] = 1;
-                block[10] = 21;
-                Ok(())
-            },
-            send_performance_block,
-            "custom lighting mode",
-        )?;
-        modify_verified_block(
-            &device,
-            [0x86, 0, 0, 1, 0, 0x7a, 1],
-            378,
-            |_| Ok(()),
-            |block| {
-                for (channel, value) in rgb.into_iter().enumerate() {
-                    block[channel * 126..(channel + 1) * 126].fill(value);
-                }
-                Ok(())
-            },
-            send_rgb_block,
-            "all per-key RGB",
-        )
+        let original_perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
+        validate_performance_block(&original_perf)?;
+        let mut perf_touched = false;
+        let op: Result<(), String> = (|| {
+            if original_perf[9] != 1 || original_perf[10] != 21 {
+                perf_touched = true;
+                modify_verified_block(
+                    &device,
+                    PERFORMANCE_READ,
+                    128,
+                    validate_performance_block,
+                    |block| {
+                        block[9] = 1;
+                        block[10] = 21;
+                        Ok(())
+                    },
+                    send_performance_block,
+                    "custom lighting mode",
+                )?;
+            }
+            modify_verified_block(
+                &device,
+                [0x86, 0, 0, 1, 0, 0x7a, 1],
+                378,
+                |_| Ok(()),
+                |block| {
+                    for (channel, value) in rgb.into_iter().enumerate() {
+                        block[channel * 126..(channel + 1) * 126].fill(value);
+                    }
+                    Ok(())
+                },
+                send_rgb_block,
+                "all per-key RGB",
+            )
+        })();
+        if let Err(err) = op {
+            if perf_touched {
+                let _ = modify_verified_block(
+                    &device,
+                    PERFORMANCE_READ,
+                    128,
+                    validate_performance_block,
+                    |b| { *b = original_perf; Ok(()) },
+                    send_performance_block,
+                    "performance rollback",
+                );
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub(crate) fn restore_layer_defaults(
@@ -523,6 +980,37 @@ impl KeyboardService {
             ))
         }
     }
+
+    /// Estimates the encoded keyboard macro table size in bytes (512-byte hardware limit).
+    pub(crate) fn macro_drafts_byte_size(
+        drafts: &[crate::services::local_library::LocalMacro],
+    ) -> usize {
+        let non_empty: Vec<&crate::services::local_library::LocalMacro> = drafts
+            .iter()
+            .filter(|m| !m.steps.is_empty())
+            .collect();
+        if non_empty.is_empty() {
+            return 0;
+        }
+        non_empty
+            .into_iter()
+            .map(|draft| {
+                let event_count = super::receiver::local_macro_to_sequence(draft)
+                    .map(|seq| seq.events.len())
+                    .unwrap_or_else(|_| {
+                        draft
+                            .steps
+                            .iter()
+                            .filter(|step| {
+                                matches!(step, crate::services::local_library::MacroStep::Key(_))
+                            })
+                            .count()
+                            * 2
+                    });
+                4 + 1 + draft.name.len() + event_count * 4
+            })
+            .sum()
+    }
 }
 
 fn modify_performance_active(
@@ -546,7 +1034,7 @@ fn modify_performance(
         128,
         validate_performance_block,
         mutate,
-        |device, block| send_performance_block(device, block),
+        send_performance_block,
         "performance",
     )
 }
@@ -640,9 +1128,24 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         )?);
     }
     let rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378)?;
-    build_snapshot(label, false, battery, perf, colors_raw, layers, rgb)
+    let device_macro_names = read_vendor_block(&device, [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00], 512)
+        .ok()
+        .and_then(|raw| decode_macro_table(&raw).ok())
+        .map(|macros| macros.into_iter().map(|m| m.name).collect())
+        .unwrap_or_default();
+    build_snapshot(
+        label,
+        false,
+        battery,
+        perf,
+        colors_raw,
+        layers,
+        rgb,
+        device_macro_names,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_snapshot(
     device_label: String,
     is_wireless: bool,
@@ -651,6 +1154,7 @@ pub(super) fn build_snapshot(
     colors_raw: Vec<u8>,
     layers: Vec<Vec<u8>>,
     rgb: Vec<u8>,
+    device_macro_names: Vec<String>,
 ) -> Result<KeyboardSnapshot, String> {
     if battery.len() < 2 {
         return Err("Battery response was shorter than expected.".into());
@@ -761,6 +1265,7 @@ pub(super) fn build_snapshot(
         mac_mode: perf[27],
         colors,
         led_colors,
+        device_macro_names,
         raw_performance: perf,
         raw_lighting: colors_raw,
         raw_layers: layers,
@@ -1021,13 +1526,12 @@ fn brightness_write_test() -> Result<String, String> {
     ];
 
     let first_write = send_performance_block(&device, &changed);
-    if first_write.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let changed_readback = if first_write.is_ok() {
-        read_vendor_block(&device, PERFORMANCE_READ, 128)
-    } else {
-        Err(first_write.as_ref().unwrap_err().clone())
+    let changed_readback = match &first_write {
+        Ok(()) => {
+            sleep(Duration::from_millis(350));
+            read_vendor_block(&device, PERFORMANCE_READ, 128)
+        }
+        Err(error) => Err(error.clone()),
     };
     let changed_verified = matches!(&changed_readback, Ok(readback) if readback == &changed);
     result.push(match &changed_readback {
@@ -1043,13 +1547,12 @@ fn brightness_write_test() -> Result<String, String> {
 
     sleep(Duration::from_millis(1200));
     let restore_write = send_performance_block(&device, &original);
-    if restore_write.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let restored = if restore_write.is_ok() {
-        read_vendor_block(&device, PERFORMANCE_READ, 128)
-    } else {
-        Err(restore_write.as_ref().unwrap_err().clone())
+    let restored = match &restore_write {
+        Ok(()) => {
+            sleep(Duration::from_millis(350));
+            read_vendor_block(&device, PERFORMANCE_READ, 128)
+        }
+        Err(error) => Err(error.clone()),
     };
     match &restored {
         Ok(readback) if readback == &original => {

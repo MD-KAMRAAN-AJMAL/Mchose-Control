@@ -30,6 +30,15 @@ pub(super) enum KeyCategory {
     Special,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OperationStatus {
+    Idle,
+    Busy,
+    Ok,
+    Warning,
+    Error,
+}
+
 impl Page {
     fn title(self) -> &'static str {
         match self {
@@ -60,9 +69,11 @@ struct Dashboard {
     brightness: Option<u8>,
     device_state: Option<crate::services::KeyboardSnapshot>,
     state_message: String,
+    state_status: OperationStatus,
     reading_state: bool,
     action_busy: bool,
     control_message: String,
+    control_status: OperationStatus,
     selected_layer: u8,
     selected_key: usize,
     key_category: KeyCategory,
@@ -101,10 +112,12 @@ impl Dashboard {
             } else {
                 "Connect G75 Pro via USB-C or 2.4 GHz receiver and click Sync.".into()
             },
+            state_status: OperationStatus::Idle,
             reading_state: false,
             action_busy: false,
-            control_message: "Ready · every hardware write is verified with full-block readback."
+            control_message: "Ready · hardware writes are read back and rolled back on mismatch."
                 .into(),
+            control_status: OperationStatus::Idle,
             selected_layer: 0,
             selected_key: 9, // Physical 'A' key by default for quick remaps/macros
             key_category: KeyCategory::Basic,
@@ -180,6 +193,30 @@ impl Dashboard {
             .child(label)
     }
 
+    pub(super) fn os_mode_label(mac_mode: u8) -> &'static str {
+        match mac_mode {
+            2 => "Mac mode",
+            0 => "Win (Standard)",
+            _ => "Win / Custom",
+        }
+    }
+
+    pub(super) fn battery_link_summary(
+        snapshot: &crate::services::KeyboardSnapshot,
+    ) -> String {
+        if !snapshot.is_wireless {
+            return "USB-C wired".to_string();
+        }
+        let pct = snapshot.battery_raw.min(100);
+        if snapshot.battery_full() {
+            format!("2.4 GHz · {pct}% · Full")
+        } else if snapshot.battery_charging() {
+            format!("2.4 GHz · {pct}% · Charging")
+        } else {
+            format!("2.4 GHz · {pct}%")
+        }
+    }
+
     fn sidebar_identity(&self) -> gpui::Div {
         div()
             .px_4()
@@ -218,19 +255,10 @@ impl Dashboard {
             )
             .child({
                 let (link, mode) = match self.device_state.as_ref() {
-                    Some(snapshot) => {
-                        let link = if snapshot.is_wireless {
-                            format!("2.4 GHz · {}%", snapshot.battery_raw.min(100))
-                        } else {
-                            "USB-C wired".to_string()
-                        };
-                        let mode = if snapshot.mac_mode == 2 {
-                            "Mac mode"
-                        } else {
-                            "Win / Custom"
-                        };
-                        (link, mode.to_string())
-                    }
+                    Some(snapshot) => (
+                        Self::battery_link_summary(snapshot),
+                        Self::os_mode_label(snapshot.mac_mode).to_string(),
+                    ),
                     None => (
                         if self.devices.is_empty() {
                             "Not connected".to_string()
@@ -292,11 +320,7 @@ impl Render for Dashboard {
 
         let link_chip = if let Some(snapshot) = self.device_state.as_ref() {
             Self::status_chip(
-                if snapshot.is_wireless {
-                    format!("2.4 GHz · {}%", snapshot.battery_raw.min(100))
-                } else {
-                    "USB-C wired".into()
-                },
+                Self::battery_link_summary(snapshot),
                 GREEN,
                 GREEN_SURFACE,
             )
@@ -307,23 +331,43 @@ impl Render for Dashboard {
         };
 
         let mode_chip = self.device_state.as_ref().map(|snapshot| {
+            let label = Self::os_mode_label(snapshot.mac_mode);
             if snapshot.mac_mode == 2 {
-                Self::status_chip("Mac mode", AMBER, AMBER_SURFACE)
+                Self::status_chip(label, AMBER, AMBER_SURFACE)
             } else {
-                Self::status_chip("Win / Custom", GREEN, GREEN_SURFACE)
+                Self::status_chip(label, GREEN, GREEN_SURFACE)
             }
         });
 
-        let is_err = self.control_message.contains("failed")
-            || self.control_message.contains("Err")
-            || self.control_message.contains("Timeout")
-            || self.control_message.contains("not ");
-        let status_dot = if self.action_busy || self.reading_state {
+        let status_dot = if self.action_busy
+            || self.reading_state
+            || self.control_status == OperationStatus::Busy
+        {
             ACCENT_BRIGHT
-        } else if is_err {
-            RED
         } else {
-            GREEN
+            match self.control_status {
+                OperationStatus::Error => RED,
+                OperationStatus::Warning => AMBER,
+                OperationStatus::Ok => GREEN,
+                OperationStatus::Idle => {
+                    if self.devices.is_empty() {
+                        BORDER_STRONG
+                    } else {
+                        GREEN
+                    }
+                }
+                OperationStatus::Busy => ACCENT_BRIGHT,
+            }
+        };
+        let (footer_badge, footer_badge_color) = if self.action_busy || self.reading_state {
+            ("In progress", ACCENT_BRIGHT)
+        } else {
+            match self.control_status {
+                OperationStatus::Error => ("Action failed", RED),
+                OperationStatus::Warning => ("Saved · refresh warning", AMBER),
+                OperationStatus::Ok => ("Readback verified", GREEN),
+                OperationStatus::Idle | OperationStatus::Busy => ("Ready", MUTED),
+            }
         };
 
         div()
@@ -573,9 +617,10 @@ impl Render for Dashboard {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(gpui::rgb(MUTED))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(gpui::rgb(footer_badge_color))
                                     .flex_none()
-                                    .child("Readback verified"),
+                                    .child(footer_badge),
                             ),
                     ),
             )

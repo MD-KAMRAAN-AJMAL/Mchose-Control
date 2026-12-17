@@ -488,6 +488,7 @@ impl Dashboard {
             .as_ref()
             .map(|s| s.effect_mode)
             .unwrap_or(1);
+        let caps = crate::services::lighting_capabilities(active_mode);
         let active_brightness = self
             .device_state
             .as_ref()
@@ -614,6 +615,22 @@ impl Dashboard {
             .as_ref()
             .map(|s| s.effect_name)
             .unwrap_or("Not synced");
+        let summary_text = if caps.multicolor {
+            format!(
+                "{effect_name} · brightness {active_brightness}/9 · {}",
+                if active_multi {
+                    "Multi-color"
+                } else {
+                    "Single color"
+                }
+            )
+        } else if active_mode == 21 {
+            format!("{effect_name} · brightness {active_brightness}/9 · Per-key colors")
+        } else if active_mode == 0 {
+            "Off · backlight disabled".to_string()
+        } else {
+            format!("{effect_name} · brightness {active_brightness}/9 · Built-in spectrum")
+        };
         let summary = div()
             .flex()
             .items_center()
@@ -630,14 +647,7 @@ impl Dashboard {
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(gpui::rgb(MUTED))
-                    .child(format!(
-                        "{effect_name} · brightness {active_brightness}/9 · {}",
-                        if active_multi {
-                            "Multi-color"
-                        } else {
-                            "Single color"
-                        }
-                    )),
+                    .child(summary_text),
             );
 
         // ── Brightness + Motion & Color controls ─────────────────────────────
@@ -719,7 +729,7 @@ impl Dashboard {
         ];
 
         // ── Effect color swatches ────────────────────────────────────────────
-        let has_color_field = matches!(active_mode, 1 | 2 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 13);
+        let has_color_field = caps.color;
         let mut effect_color_buttons = Vec::new();
         for (idx, (label, rgb)) in COLOR_SWATCHES.into_iter().enumerate() {
             let swatch_hex = color_u32(rgb);
@@ -865,8 +875,8 @@ impl Dashboard {
         );
 
         let selected_key_label = physical_key(self.selected_led)
-            .map(|k| k.label)
-            .unwrap_or("LED");
+            .map(|k| k.label.to_string())
+            .unwrap_or_else(|| format!("LED {:03}", self.selected_led));
         let selected_slot = self.selected_led;
 
         let color_mode_chip = (if active_multi {
@@ -919,7 +929,15 @@ impl Dashboard {
                                     .into_any_element(),
                                 ),
                             ))
-                            .child(div().flex().gap_1().children(brightness_buttons)),
+                            .child(div().flex().gap_1().children(brightness_buttons))
+                            .when(active_mode == 0, |card| {
+                                card.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(gpui::rgb(MUTED))
+                                        .child("Backlight is currently Off; brightness applies when an active effect is chosen."),
+                                )
+                            }),
                     )
                     .child(
                         Self::card()
@@ -927,7 +945,11 @@ impl Dashboard {
                             .min_w(px(300.))
                             .child(Self::card_header(
                                 "Motion & Color",
-                                "Animation speed, 1 slow to 5 fast",
+                                if caps.speed && caps.multicolor {
+                                    "Animation speed (1–5) and color palette"
+                                } else {
+                                    "Effect speed and color capabilities for this mode"
+                                },
                                 None,
                             ))
                             .child(
@@ -936,7 +958,18 @@ impl Dashboard {
                                     .flex_col()
                                     .gap_2()
                                     .child(Self::section_label("SPEED"))
-                                    .child(div().flex().gap_1().children(speed_buttons)),
+                                    .child(if caps.speed {
+                                        div().flex().gap_1().children(speed_buttons)
+                                    } else {
+                                        div()
+                                            .px_3()
+                                            .py_2()
+                                            .rounded_lg()
+                                            .bg(gpui::rgb(PANEL_2))
+                                            .text_xs()
+                                            .text_color(gpui::rgb(MUTED))
+                                            .child("Animation speed is not configurable for this effect.")
+                                    }),
                             )
                             .child(
                                 div()
@@ -944,7 +977,22 @@ impl Dashboard {
                                     .flex_col()
                                     .gap_2()
                                     .child(Self::section_label("COLOR MODE"))
-                                    .child(div().flex().gap_1().children(color_modes)),
+                                    .child(if caps.multicolor {
+                                        div().flex().gap_1().children(color_modes)
+                                    } else {
+                                        div()
+                                            .px_3()
+                                            .py_2()
+                                            .rounded_lg()
+                                            .bg(gpui::rgb(PANEL_2))
+                                            .text_xs()
+                                            .text_color(gpui::rgb(MUTED))
+                                            .child(if active_mode == 21 {
+                                                "Individual key colors are set in Per-key RGB below."
+                                            } else {
+                                                "This effect uses a fixed built-in palette."
+                                            })
+                                    }),
                             ),
                     ),
             )
@@ -971,12 +1019,10 @@ impl Dashboard {
                 Self::card()
                     .child(Self::card_header(
                         "Per-key RGB",
-                        "Pick a brush, then click any key to paint its LED",
+                        "Pick a brush, then click any key — or step the raw LED index (0–125)",
                         Some(
                             Self::status_chip(
-                                format!(
-                                    "Selected: {selected_key_label} (slot {selected_slot:02})"
-                                ),
+                                format!("{selected_key_label} · LED {selected_slot:03}"),
                                 ACCENT,
                                 ACCENT_SURFACE,
                             )
@@ -1095,6 +1141,42 @@ impl Dashboard {
                                 cx,
                             )),
                     )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(Self::section_label("RAW LED INDEX"))
+                            .child(Self::secondary_button(
+                                ("rgb-led-prev", 4),
+                                "− LED",
+                                |this, cx| {
+                                    this.selected_led = this.selected_led.saturating_sub(1);
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                            .child(Self::status_chip(
+                                format!("LED {selected_slot:03}"),
+                                ACCENT,
+                                ACCENT_SURFACE,
+                            ))
+                            .child(Self::secondary_button(
+                                ("rgb-led-next", 5),
+                                "+ LED",
+                                |this, cx| {
+                                    this.selected_led = (this.selected_led + 1).min(125);
+                                    cx.notify();
+                                },
+                                cx,
+                            )),
+                    )
+                    .child(Self::notice(
+                        "The 126-LED table is addressed by raw LED index. Clicking a key uses its key slot as the LED index, which matches the community protocol but is not hardware-verified for every firmware revision — step the raw index to target an exact LED.",
+                        MUTED,
+                        PANEL_2,
+                    ))
                     .child(
                         div().w_full().flex().justify_center().child(
                             div()

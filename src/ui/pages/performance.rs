@@ -157,11 +157,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         Dashboard::status_chip(format!("{rate} · {latency}"), MUTED, PANEL_2).into_any_element()
     });
 
-    let mode_chip = snapshot.map(|_| {
+    let mode_chip = snapshot.map(|state| {
+        let label = Dashboard::os_mode_label(state.mac_mode);
         if mac_active {
-            Dashboard::status_chip("Mac mode", AMBER, AMBER_SURFACE).into_any_element()
+            Dashboard::status_chip(label, AMBER, AMBER_SURFACE).into_any_element()
         } else {
-            Dashboard::status_chip("Windows / Custom", MUTED, PANEL_2).into_any_element()
+            Dashboard::status_chip(label, MUTED, PANEL_2).into_any_element()
         }
     });
 

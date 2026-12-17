@@ -3,7 +3,7 @@ use super::super::keyboard_layout::physical_key;
 use super::super::*;
 use crate::services::local_library::{LocalMacro, MacroStep};
 
-const KEY_CHOICES: [&str; 62] = [
+const KEY_CHOICES: [&str; 83] = [
     "A",
     "B",
     "C",
@@ -40,16 +40,37 @@ const KEY_CHOICES: [&str; 62] = [
     "8",
     "9",
     "0",
+    "-",
+    "=",
+    "[",
+    "]",
+    "\\",
+    ";",
+    "'",
+    "`",
+    ",",
+    ".",
+    "/",
     "Command",
     "Control",
     "Alt",
     "Shift",
+    "Right Shift",
+    "Right Control",
+    "Right Alt",
+    "Right Command",
+    "Caps Lock",
     "Enter",
     "Space",
     "Tab",
     "Escape",
     "Backspace",
     "Delete",
+    "Insert",
+    "Home",
+    "Page Up",
+    "End",
+    "Page Down",
     "Arrow Up",
     "Arrow Down",
     "Arrow Left",
@@ -810,6 +831,31 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let target_layer = this.selected_layer;
     let target_slot = this.selected_key;
     let execution_mode = this.macro_mode;
+    let used_bytes = crate::services::KeyboardService::macro_drafts_byte_size(&drafts);
+    let capacity_chip = if used_bytes > 512 {
+        Dashboard::status_chip(format!("{used_bytes} / 512 B · Over limit"), RED, RED_SURFACE)
+    } else if used_bytes > 420 {
+        Dashboard::status_chip(format!("{used_bytes} / 512 B"), AMBER, AMBER_SURFACE)
+    } else {
+        Dashboard::status_chip(format!("{used_bytes} / 512 B"), MUTED, PANEL_2)
+    };
+    let current_hw_macro = this
+        .device_state
+        .as_ref()
+        .and_then(|s| s.raw_layers.get(usize::from(target_layer)))
+        .and_then(|bytes| bytes.get(target_slot * 4..target_slot * 4 + 4))
+        .filter(|code| code[0] == 3)
+        .map(|code| {
+            let slot = usize::from(code[3]);
+            this.device_state
+                .as_ref()
+                .and_then(|s| s.device_macro_names.get(slot))
+                .filter(|name| !name.is_empty())
+                .map(|name| format!(" · Current: M{slot} ({name})"))
+                .unwrap_or_else(|| format!(" · Current: Macro #{slot}"))
+        })
+        .unwrap_or_default();
+    let target_summary = format!("{target_summary}{current_hw_macro}");
 
     let assign_button = Dashboard::primary_button(
         ("macro-assign-cta", target_slot),
@@ -856,7 +902,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(Dashboard::card_header(
             "Assign to a key",
             "Click any key on the keyboard below to choose the trigger, then save the macro to your keyboard.",
-            None,
+            Some(capacity_chip.into_any_element()),
         ))
         .child(
             div()
@@ -923,6 +969,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 ),
         )
         .child(div().w_full().flex().justify_center().child(target_keyboard))
+        .when(used_bytes > 512, |col| {
+            col.child(Dashboard::notice(
+                "Total macro table size exceeds the 512-byte receiver capacity. Shorten macro names or remove steps before saving.",
+                RED,
+                RED_SURFACE,
+            ))
+        })
         .when(active_macro.is_none() || needs_steps, |col| {
             col.child(Dashboard::notice(
                 if active_macro.is_none() {

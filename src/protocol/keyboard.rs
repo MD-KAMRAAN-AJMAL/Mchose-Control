@@ -129,7 +129,7 @@ fn send_config_payload(
     }
     let mut report = vec![0u8; 520];
     report[0] = 0x06;
-    report[1..].copy_from_slice(&payload);
+    report[1..].copy_from_slice(payload);
     static LAST_WRITE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let mut last = LAST_WRITE.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(previous) = *last {

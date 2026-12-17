@@ -13,12 +13,14 @@ pub(crate) struct DeviceSummary {
     pub(crate) permission: String,
 }
 
+type DeviceKey = (u16, u16, String, String, String);
+type UsageEntry = (i32, u16, u16);
+
 pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
     let Ok(api) = HidApi::new() else {
         return Vec::new();
     };
-    let mut grouped: BTreeMap<(u16, u16, String, String, String), BTreeSet<(i32, u16, u16)>> =
-        BTreeMap::new();
+    let mut grouped: BTreeMap<DeviceKey, BTreeSet<UsageEntry>> = BTreeMap::new();
     for d in api.device_list() {
         if d.vendor_id() == 0 || d.vendor_id() == 0x05ac {
             continue;

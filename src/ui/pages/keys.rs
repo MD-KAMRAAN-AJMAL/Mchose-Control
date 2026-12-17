@@ -103,7 +103,19 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .and_then(|bytes| bytes.get(target_slot * 4..target_slot * 4 + 4))
         .and_then(|slice| <[u8; 4]>::try_from(slice).ok());
     let current_decoded = current_code
-        .map(decode_key_code)
+        .map(|code| {
+            if code[0] == 3 {
+                let idx = usize::from(code[3]);
+                this.device_state
+                    .as_ref()
+                    .and_then(|s| s.device_macro_names.get(idx))
+                    .filter(|name| !name.is_empty())
+                    .map(|name| format!("Macro #{idx} · {name} ({})", decode_key_code(code)))
+                    .unwrap_or_else(|| decode_key_code(code))
+            } else {
+                decode_key_code(code)
+            }
+        })
         .unwrap_or_else(|| "Sync the keyboard to read this key".into());
 
     let mut layer_buttons = Vec::new();
@@ -191,21 +203,39 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             ))
                             .child(Dashboard::secondary_button(
                                 ("keys-layer-reset", 2),
-                                "Restore Layer",
+                                match target_layer {
+                                    0 => "Restore Default Layer",
+                                    1 => "Restore Fn Defaults",
+                                    _ => "Clear Fn2 Layer",
+                                },
                                 move |this, cx| {
-                                    let entries: Vec<(usize, [u8; 4])> = if target_layer == 0 {
-                                        G75_PRO_KEYS
+                                    let entries: Vec<(usize, [u8; 4])> = match target_layer {
+                                        0 => G75_PRO_KEYS
                                             .iter()
                                             .map(|key| (key.slot, key.default_code))
-                                            .collect()
+                                            .collect(),
+                                        1 => G75_PRO_KEYS
+                                            .iter()
+                                            .map(|key| (key.slot, key.default_fn_code))
+                                            .collect(),
+                                        _ => Vec::new(),
+                                    };
+                                    let (pending, done) = if target_layer == 2 {
+                                        (
+                                            "Clearing Fn2 layer bindings…",
+                                            "Fn2 layer cleared and verified.",
+                                        )
                                     } else {
-                                        Vec::new()
+                                        (
+                                            "Restoring layer defaults…",
+                                            "Layer restored to factory defaults and verified.",
+                                        )
                                     };
                                     Dashboard::run_control_action(
                                         this,
                                         cx,
-                                        "Restoring layer defaults…",
-                                        "Layer restored to factory defaults and verified.",
+                                        pending,
+                                        done,
                                         move || {
                                             crate::services::KeyboardService::restore_layer_defaults(
                                                 target_layer,
@@ -308,8 +338,21 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 let macro_name = item.name.clone();
                 let drafts = this.library.macros.clone();
                 let mode = this.macro_mode;
-                let active =
-                    current_code.is_some_and(|code| code[0] == 3 && usize::from(code[3]) == idx);
+                let active = current_code.is_some_and(|code| {
+                    if code[0] != 3 {
+                        return false;
+                    }
+                    let slot = usize::from(code[3]);
+                    match this
+                        .device_state
+                        .as_ref()
+                        .and_then(|s| s.device_macro_names.get(slot))
+                        .filter(|name| !name.is_empty())
+                    {
+                        Some(hw_name) => hw_name == &item.name,
+                        None => slot == idx,
+                    }
+                });
                 action_buttons.push(Dashboard::pill_button(
                     ("key-macro-bind", idx),
                     format!("Bind Macro · {}", item.name),
@@ -347,35 +390,31 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             KeyCategory::Macros => &[],
         };
 
-        if this.key_category == KeyCategory::Special {
-            if let Some(info) = selected_info {
-                let reset_code = if target_layer == 0 {
-                    info.default_code
-                } else {
-                    [0, 0, 0, 0]
-                };
-                action_buttons.push(Dashboard::pill_button(
-                    ("key-action-reset", target_slot),
-                    format!("Reset '{}' to Factory Default", info.label),
-                    current_code == Some(reset_code),
-                    move |this, cx| {
-                        Dashboard::run_control_action(
-                            this,
-                            cx,
-                            "Resetting key binding…",
-                            "Key restored to default and verified.",
-                            move || {
-                                crate::services::KeyboardService::set_key_mapping(
-                                    target_layer,
-                                    target_slot,
-                                    reset_code,
-                                )
-                            },
-                        );
-                    },
-                    cx,
-                ));
-            }
+        if this.key_category == KeyCategory::Special
+            && let Some(info) = selected_info
+        {
+            let reset_code = info.default_for_layer(target_layer);
+            action_buttons.push(Dashboard::pill_button(
+                ("key-action-reset", target_slot),
+                format!("Reset '{}' to Factory Default", info.label),
+                current_code == Some(reset_code),
+                move |this, cx| {
+                    Dashboard::run_control_action(
+                        this,
+                        cx,
+                        "Resetting key binding…",
+                        "Key restored to default and verified.",
+                        move || {
+                            crate::services::KeyboardService::set_key_mapping(
+                                target_layer,
+                                target_slot,
+                                reset_code,
+                            )
+                        },
+                    );
+                },
+                cx,
+            ));
         }
 
         for (idx, action) in catalog.iter().enumerate() {
@@ -423,11 +462,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     // ── Selected key inspector ─────────────────────────────────────────────
     let reset_button = selected_info.map(|info| {
         let reset_slot = info.slot;
-        let reset_code = if target_layer == 0 {
-            info.default_code
-        } else {
-            [0, 0, 0, 0]
-        };
+        let reset_code = info.default_for_layer(target_layer);
         Dashboard::danger_button(
             ("key-quick-reset", info.slot),
             "Reset This Key",
@@ -451,10 +486,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     });
 
     let default_label = selected_info.map(|info| {
-        if layer == 0 {
-            format!("Factory · {}", decode_key_code(info.default_code))
-        } else {
+        let default_code = info.default_for_layer(layer);
+        if default_code == [0, 0, 0, 0] {
             "Unassigned by default".to_string()
+        } else {
+            format!("Factory · {}", decode_key_code(default_code))
         }
     });
 
@@ -649,7 +685,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .is_some_and(|state| state.mac_mode == 2),
             |page| {
                 page.child(Dashboard::notice(
-                    "Built-in Mac Mode (0x02) is currently active on hardware. Applying any Layer 0 remap automatically switches macSwitch to 0 (Windows/Custom Mode) so your binding executes physically.",
+                    "Built-in Mac Mode (0x02) is currently active on hardware. Applying any Layer 0 remap automatically switches to Windows / Custom Mode so your binding executes physically.",
                     AMBER,
                     AMBER_SURFACE,
                 ))

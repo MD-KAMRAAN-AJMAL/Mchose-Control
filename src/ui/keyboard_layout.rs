@@ -9,6 +9,17 @@ pub(crate) struct PhysicalKey {
     pub(crate) margin_left: f32,
     pub(crate) is_modifier: bool,
     pub(crate) default_code: [u8; 4],
+    pub(crate) default_fn_code: [u8; 4],
+}
+
+impl PhysicalKey {
+    pub(crate) fn default_for_layer(self, layer: u8) -> [u8; 4] {
+        match layer {
+            0 => self.default_code,
+            1 => self.default_fn_code,
+            _ => [0, 0, 0, 0],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +38,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 0.,
         is_modifier: true,
         default_code: [0, 0, 0, 41],
+        default_fn_code: [7, 0, 0, 4],
     },
     PhysicalKey {
         slot: 6,
@@ -36,6 +48,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 16.,
         is_modifier: false,
         default_code: [0, 0, 0, 58],
+        default_fn_code: [2, 0, 0, 112],
     },
     PhysicalKey {
         slot: 12,
@@ -45,6 +58,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 59],
+        default_fn_code: [2, 0, 0, 111],
     },
     PhysicalKey {
         slot: 18,
@@ -54,6 +68,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 60],
+        default_fn_code: [0, 4, 0, 43],
     },
     PhysicalKey {
         slot: 24,
@@ -63,6 +78,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 61],
+        default_fn_code: [0, 8, 0, 8],
     },
     PhysicalKey {
         slot: 30,
@@ -72,6 +88,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 12.,
         is_modifier: true,
         default_code: [0, 0, 0, 62],
+        default_fn_code: [2, 0, 2, 35],
     },
     PhysicalKey {
         slot: 36,
@@ -81,6 +98,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 63],
+        default_fn_code: [2, 0, 1, 138],
     },
     PhysicalKey {
         slot: 42,
@@ -90,6 +108,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 64],
+        default_fn_code: [2, 0, 0, 182],
     },
     PhysicalKey {
         slot: 48,
@@ -99,6 +118,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 65],
+        default_fn_code: [2, 0, 0, 205],
     },
     PhysicalKey {
         slot: 54,
@@ -108,6 +128,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 12.,
         is_modifier: false,
         default_code: [0, 0, 0, 66],
+        default_fn_code: [2, 0, 0, 181],
     },
     PhysicalKey {
         slot: 60,
@@ -117,6 +138,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 67],
+        default_fn_code: [2, 0, 0, 226],
     },
     PhysicalKey {
         slot: 66,
@@ -126,6 +148,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 68],
+        default_fn_code: [2, 0, 0, 234],
     },
     PhysicalKey {
         slot: 72,
@@ -135,6 +158,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 69],
+        default_fn_code: [2, 0, 0, 233],
     },
     PhysicalKey {
         slot: 78,
@@ -144,6 +168,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 16.,
         is_modifier: true,
         default_code: [0, 0, 0, 73],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 90,
@@ -153,6 +178,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 76],
+        default_fn_code: [0, 0, 0, 0],
     },
     // Row 1: Number row (15 keys)
     PhysicalKey {
@@ -163,6 +189,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 0.,
         is_modifier: false,
         default_code: [0, 0, 0, 53],
+        default_fn_code: [7, 0, 0, 8],
     },
     PhysicalKey {
         slot: 7,
@@ -172,6 +199,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 30],
+        default_fn_code: [7, 0, 0, 5],
     },
     PhysicalKey {
         slot: 13,
@@ -181,6 +209,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 31],
+        default_fn_code: [7, 0, 0, 6],
     },
     PhysicalKey {
         slot: 19,
@@ -190,6 +219,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 32],
+        default_fn_code: [7, 0, 0, 7],
     },
     PhysicalKey {
         slot: 25,
@@ -199,6 +229,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 33],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 31,
@@ -208,6 +239,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 34],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 37,
@@ -217,6 +249,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 35],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 43,
@@ -226,6 +259,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 36],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 49,
@@ -235,6 +269,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 37],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 55,
@@ -244,6 +279,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 38],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 61,
@@ -253,6 +289,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 39],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 67,
@@ -262,6 +299,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 45],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 73,
@@ -271,6 +309,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 46],
+        default_fn_code: [8, 2, 0, 0],
     },
     PhysicalKey {
         slot: 79,
@@ -280,6 +319,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 42],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 91,
@@ -289,6 +329,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 74],
+        default_fn_code: [0, 0, 0, 0],
     },
     // Row 2: Top alpha row (15 keys)
     PhysicalKey {
@@ -299,6 +340,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 0.,
         is_modifier: true,
         default_code: [0, 0, 0, 43],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 8,
@@ -308,6 +350,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 20],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 14,
@@ -317,6 +360,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 26],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 20,
@@ -326,6 +370,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 8],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 26,
@@ -335,6 +380,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 21],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 32,
@@ -344,6 +390,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 23],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 38,
@@ -353,6 +400,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 28],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 44,
@@ -362,6 +410,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 24],
+        default_fn_code: [0, 0, 0, 70],
     },
     PhysicalKey {
         slot: 50,
@@ -371,6 +420,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 12],
+        default_fn_code: [0, 0, 0, 71],
     },
     PhysicalKey {
         slot: 56,
@@ -380,6 +430,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 18],
+        default_fn_code: [0, 0, 0, 72],
     },
     PhysicalKey {
         slot: 62,
@@ -389,6 +440,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 19],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 68,
@@ -398,6 +450,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 47],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 74,
@@ -407,6 +460,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 48],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 80,
@@ -416,6 +470,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 49],
+        default_fn_code: [8, 0, 0, 0],
     },
     PhysicalKey {
         slot: 92,
@@ -425,6 +480,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 75],
+        default_fn_code: [0, 0, 0, 0],
     },
     // Row 3: Home alpha row (14 keys)
     PhysicalKey {
@@ -435,6 +491,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 0.,
         is_modifier: true,
         default_code: [0, 0, 0, 57],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 9,
@@ -444,6 +501,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 4],
+        default_fn_code: [7, 0, 0, 24],
     },
     PhysicalKey {
         slot: 15,
@@ -453,6 +511,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 22],
+        default_fn_code: [7, 0, 0, 26],
     },
     PhysicalKey {
         slot: 21,
@@ -462,6 +521,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 7],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 27,
@@ -471,6 +531,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 9],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 33,
@@ -480,6 +541,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 10],
+        default_fn_code: [7, 0, 0, 10],
     },
     PhysicalKey {
         slot: 39,
@@ -489,6 +551,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 11],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 45,
@@ -498,6 +561,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 13],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 51,
@@ -507,6 +571,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 14],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 57,
@@ -516,6 +581,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 15],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 63,
@@ -525,6 +591,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 51],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 69,
@@ -534,6 +601,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 52],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 81,
@@ -543,6 +611,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 40],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 93,
@@ -552,6 +621,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 78],
+        default_fn_code: [0, 0, 0, 0],
     },
     // Row 4: Bottom alpha row (13 keys)
     PhysicalKey {
@@ -562,6 +632,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 0.,
         is_modifier: true,
         default_code: [0, 2, 0, 0],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 10,
@@ -571,6 +642,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 29],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 16,
@@ -580,6 +652,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 27],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 22,
@@ -589,6 +662,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 6],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 28,
@@ -598,6 +672,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 25],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 34,
@@ -607,6 +682,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 5],
+        default_fn_code: [7, 0, 0, 17],
     },
     PhysicalKey {
         slot: 40,
@@ -616,6 +692,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 17],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 46,
@@ -625,6 +702,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 16],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 52,
@@ -634,6 +712,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 54],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 58,
@@ -643,6 +722,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 55],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 64,
@@ -652,6 +732,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 56],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 82,
@@ -661,6 +742,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 32, 0, 0],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 88,
@@ -670,6 +752,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 82],
+        default_fn_code: [8, 3, 1, 0],
     },
     PhysicalKey {
         slot: 94,
@@ -679,6 +762,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 77],
+        default_fn_code: [0, 0, 0, 0],
     },
     // Row 5: Bottom modifier + arrow row (10 keys)
     PhysicalKey {
@@ -689,6 +773,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 0.,
         is_modifier: true,
         default_code: [0, 1, 0, 0],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 11,
@@ -698,6 +783,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 8, 0, 0],
+        default_fn_code: [7, 0, 0, 1],
     },
     PhysicalKey {
         slot: 17,
@@ -707,6 +793,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 4, 0, 0],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 35,
@@ -716,6 +803,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: false,
         default_code: [0, 0, 0, 44],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 53,
@@ -725,6 +813,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [13, 0, 0, 0],
+        default_fn_code: [13, 0, 0, 0],
     },
     PhysicalKey {
         slot: 59,
@@ -734,6 +823,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 16, 0, 0],
+        default_fn_code: [0, 0, 0, 0],
     },
     PhysicalKey {
         slot: 83,
@@ -743,6 +833,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 28.,
         is_modifier: true,
         default_code: [0, 0, 0, 80],
+        default_fn_code: [8, 4, 2, 0],
     },
     PhysicalKey {
         slot: 89,
@@ -752,6 +843,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 81],
+        default_fn_code: [8, 3, 2, 0],
     },
     PhysicalKey {
         slot: 95,
@@ -761,6 +853,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
         margin_left: 4.,
         is_modifier: true,
         default_code: [0, 0, 0, 79],
+        default_fn_code: [8, 4, 1, 0],
     },
 ];
 
