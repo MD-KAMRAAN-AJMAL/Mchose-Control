@@ -18,7 +18,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     this,
                     cx,
                     "Updating polling rate…",
-                    "Polling rate saved and verified.",
+                    "Polling rate updated.",
                     move || crate::services::KeyboardService::set_polling_rate(index),
                 );
             },
@@ -42,7 +42,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     this,
                     cx,
                     "Updating latency mode…",
-                    "Latency mode saved and verified.",
+                    "Latency mode updated.",
                     move || crate::services::KeyboardService::set_latency_mode(mode),
                 );
             },
@@ -66,7 +66,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     this,
                     cx,
                     "Updating Windows key lock…",
-                    "Windows key lock saved and verified.",
+                    "Windows key lock updated.",
                     move || crate::services::KeyboardService::set_win_key_lock(value),
                 );
             },
@@ -89,8 +89,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 Dashboard::run_control_action(
                     this,
                     cx,
-                    "Switching keyboard OS mode…",
-                    "Keyboard OS mode saved and verified.",
+                    "Switching keyboard mode…",
+                    "Keyboard mode updated.",
                     move || crate::services::KeyboardService::set_mac_mode(value),
                 );
             },
@@ -122,7 +122,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     this,
                     cx,
                     "Updating wireless sleep timeout…",
-                    "Sleep timeout saved and verified.",
+                    "Sleep timeout updated.",
                     move || crate::services::KeyboardService::set_sleep_minutes(minutes),
                 );
             },
@@ -176,18 +176,18 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .min_w(px(460.))
         .child(Dashboard::card_header(
             "Device response",
-            "Report timing, verified after every change",
+            "Polling rate and response mode",
             response_chip,
         ))
         .child(rows(vec![
             setting_row(
                 "Polling rate",
-                "USB-C and 2.4 GHz report frequency",
+                "Report frequency over USB-C and 2.4 GHz",
                 rate_buttons,
             ),
             setting_row(
                 "Latency",
-                "Speed (Low Latency) or the standard profile",
+                "Choose Speed for lowest latency or Standard",
                 latency_buttons,
             ),
         ]));
@@ -203,18 +203,18 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(rows(vec![
             setting_row(
                 "Operating mode",
-                "Mac mode uses the built-in layout; Windows / Custom adds remaps",
+                "Mac mode uses the built-in layout; Windows / Custom enables remaps",
                 mac_buttons,
             ),
             setting_row(
                 "Windows key",
-                "Blocks the Windows key during play",
+                "Prevents accidental Windows key presses",
                 win_buttons,
             ),
         ]))
         .when(mac_active, |card| {
             card.child(Dashboard::notice(
-                "Mac mode is active. Custom remaps and macros on the Default Layer are paused until you switch back to Windows / Custom.",
+                "Mac mode is active. Remaps and macros on the Default Layer are paused until you switch back to Windows / Custom.",
                 AMBER,
                 AMBER_SURFACE,
             ))
@@ -223,7 +223,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let wireless_card = Dashboard::card()
         .child(Dashboard::card_header(
             "Wireless",
-            "Power saving on the 2.4 GHz receiver",
+            "Power saving for wireless use",
             sleep_chip,
         ))
         .child(setting_row(
@@ -235,7 +235,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             div()
                 .text_xs()
                 .text_color(gpui::rgb(MUTED))
-                .child("Sleep applies on 2.4 GHz wireless. USB-C keeps the keyboard awake."),
+                .child("Sleep applies on the 2.4 GHz connection. USB-C keeps the keyboard awake."),
         );
 
     let maintenance_card = Dashboard::card()
@@ -286,7 +286,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .w_full()
         .when(snapshot.is_none(), |page| {
             page.child(Dashboard::notice(
-                "Connect and sync the G75 Pro to view current settings. Every change is verified against the keyboard before it is shown here.",
+                "Connect and sync the G75 Pro to view and change settings. Every change is verified against the keyboard.",
                 AMBER,
                 AMBER_SURFACE,
             ))
@@ -440,7 +440,7 @@ fn restore_controls(armed: bool, cx: &mut Context<Dashboard>) -> gpui::Div {
                 div()
                     .text_xs()
                     .text_color(gpui::rgb(TEXT))
-                    .child("All Layer 0 remaps and macro assignments will be replaced by the factory layout."),
+                    .child("All Default Layer remaps and macro assignments will be replaced by the factory layout."),
             )
             .child(
                 div()
@@ -460,8 +460,8 @@ fn restore_controls(armed: bool, cx: &mut Context<Dashboard>) -> gpui::Div {
                             Dashboard::run_control_action(
                                 this,
                                 cx,
-                                "Restoring Default Layer factory key map…",
-                                "Default Layer keys restored to factory layout.",
+                                "Restoring Default Layer…",
+                                "Default Layer restored to factory layout.",
                                 move || {
                                     crate::services::KeyboardService::restore_layer_defaults(
                                         0, &entries,
@@ -505,6 +505,6 @@ fn restore_controls(armed: bool, cx: &mut Context<Dashboard>) -> gpui::Div {
             div()
                 .text_xs()
                 .text_color(gpui::rgb(MUTED))
-                .child("Two-step confirmation. Nothing is written until you confirm."),
+                .child("You'll be asked to confirm before anything changes."),
         )
 }

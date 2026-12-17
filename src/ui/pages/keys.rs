@@ -181,7 +181,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                         this,
                                         cx,
                                         "Applying Mac modifier layout…",
-                                        "Mac Cmd / Option layout saved and verified in Win/Custom mode.",
+                                        "Mac Cmd / Option layout applied in Windows / Custom mode.",
                                         crate::services::KeyboardService::apply_mac_custom_layout,
                                     );
                                 },
@@ -195,7 +195,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                         this,
                                         cx,
                                         "Restoring standard modifiers…",
-                                        "Standard Win / Alt layout saved and verified.",
+                                        "Standard Win / Alt layout applied.",
                                         crate::services::KeyboardService::restore_win_modifiers,
                                     );
                                 },
@@ -204,7 +204,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             .child(Dashboard::secondary_button(
                                 ("keys-layer-reset", 2),
                                 match target_layer {
-                                    0 => "Restore Default Layer",
+                                    0 => "Restore Defaults",
                                     1 => "Restore Fn Defaults",
                                     _ => "Clear Fn2 Layer",
                                 },
@@ -222,13 +222,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     };
                                     let (pending, done) = if target_layer == 2 {
                                         (
-                                            "Clearing Fn2 layer bindings…",
-                                            "Fn2 layer cleared and verified.",
+                                            "Clearing Fn2 layer…",
+                                            "Fn2 layer cleared.",
                                         )
                                     } else {
                                         (
                                             "Restoring layer defaults…",
-                                            "Layer restored to factory defaults and verified.",
+                                            "Layer restored to defaults.",
                                         )
                                     };
                                     Dashboard::run_control_action(
@@ -266,7 +266,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(Dashboard::card_header(
             "G75 Pro layout",
             format!(
-                "Click any key to inspect and remap it · {} keys",
+                "Click any key to inspect or remap it · {} keys",
                 G75_PRO_KEYS.len()
             ),
             None,
@@ -323,13 +323,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(gpui::rgb(TEXT))
-                            .child("No local macros yet"),
+                            .child("No macros yet"),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(gpui::rgb(MUTED))
-                            .child("Create and save a macro on the Macros page, then return here to bind it to a key."),
+                            .child("Create a macro on the Macros page, then come back here to assign it to a key."),
                     )
                     .into_any_element(),
             );
@@ -355,7 +355,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 });
                 action_buttons.push(Dashboard::pill_button(
                     ("key-macro-bind", idx),
-                    format!("Bind Macro · {}", item.name),
+                    format!("Assign macro · {}", item.name),
                     active,
                     move |this, cx| {
                         let drafts = drafts.clone();
@@ -363,8 +363,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         Dashboard::run_control_action(
                             this,
                             cx,
-                            "Writing macro and assigning key…",
-                            "Macro assigned to key and verified.",
+                            "Saving macro and assigning key…",
+                            "Macro assigned to key.",
                             move || {
                                 crate::services::KeyboardService::write_macros_and_assign(
                                     &drafts,
@@ -396,14 +396,14 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             let reset_code = info.default_for_layer(target_layer);
             action_buttons.push(Dashboard::pill_button(
                 ("key-action-reset", target_slot),
-                format!("Reset '{}' to Factory Default", info.label),
+                format!("Reset {} to Default", info.label),
                 current_code == Some(reset_code),
                 move |this, cx| {
                     Dashboard::run_control_action(
                         this,
                         cx,
                         "Resetting key binding…",
-                        "Key restored to default and verified.",
+                        "Key restored to default.",
                         move || {
                             crate::services::KeyboardService::set_key_mapping(
                                 target_layer,
@@ -428,8 +428,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     Dashboard::run_control_action(
                         this,
                         cx,
-                        "Writing key mapping…",
-                        "Key mapping saved and verified.",
+                        "Saving key mapping…",
+                        "Key mapping saved.",
                         move || {
                             crate::services::KeyboardService::set_key_mapping(
                                 target_layer,
@@ -454,7 +454,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     };
     let option_summary =
         if this.key_category == KeyCategory::Macros && this.library.macros.is_empty() {
-            "No local macros".to_string()
+            "No macros".to_string()
         } else {
             format!("{option_count} available")
         };
@@ -471,7 +471,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                     this,
                     cx,
                     "Resetting key…",
-                    "Key restored to default and verified.",
+                    "Key restored to default.",
                     move || {
                         crate::services::KeyboardService::set_key_mapping(
                             target_layer,
@@ -608,7 +608,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             div()
                                 .text_xs()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Changes save to the keyboard immediately and are checked against readback."),
+                                .child("Changes are written to the keyboard immediately and verified."),
                         ),
                 )
                 .child(Dashboard::status_chip(
@@ -668,7 +668,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(gpui::rgb(ACCENT_BRIGHT))
-                            .child("Saving to keyboard and checking the readback…"),
+                            .child("Saving to keyboard…"),
                     ),
             )
         });
@@ -685,7 +685,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .is_some_and(|state| state.mac_mode == 2),
             |page| {
                 page.child(Dashboard::notice(
-                    "Built-in Mac Mode (0x02) is currently active on hardware. Applying any Layer 0 remap automatically switches to Windows / Custom Mode so your binding executes physically.",
+                    "Mac mode is active. Changing a key on the Default Layer will switch the keyboard to Windows / Custom mode.",
                     AMBER,
                     AMBER_SURFACE,
                 ))

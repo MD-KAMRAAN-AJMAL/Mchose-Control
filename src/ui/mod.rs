@@ -5,10 +5,84 @@ mod theme;
 
 use crate::device::{DeviceSummary, scan_devices};
 use gpui::{
-    App, Application, Bounds, Context, FontWeight, Render, Window, WindowBounds, WindowOptions,
-    div, prelude::*, px, size,
+    App, Application, Bounds, Context, FontWeight, KeyBinding, Menu, MenuItem, Render,
+    SystemMenuType, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use theme::*;
+
+actions!(
+    mchose_control,
+    [
+        QuitApp,
+        CloseAppWindow,
+        MinimizeAppWindow,
+        HideApp,
+        HideOtherApps
+    ]
+);
+
+/// Install the standard macOS menu bar and window-management shortcuts.
+/// GPUI apps have no menu bar by default, which leaves Cmd+Q, Cmd+W, Cmd+M,
+/// and Cmd+H inert.
+fn install_native_chrome(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", QuitApp, None),
+        KeyBinding::new("cmd-w", CloseAppWindow, None),
+        KeyBinding::new("cmd-m", MinimizeAppWindow, None),
+        KeyBinding::new("cmd-h", HideApp, None),
+        KeyBinding::new("cmd-alt-h", HideOtherApps, None),
+    ]);
+    cx.on_action(|_: &QuitApp, cx| cx.quit());
+    cx.on_action(|_: &CloseAppWindow, cx| {
+        let window = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next());
+        if let Some(window) = window {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+    });
+    cx.on_action(|_: &MinimizeAppWindow, cx| {
+        if let Some(window) = cx.active_window() {
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+        }
+    });
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
+
+    cx.set_menus(vec![
+        Menu {
+            name: "MCHOSE Control".into(),
+            items: vec![
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Hide MCHOSE Control", HideApp),
+                MenuItem::action("Hide Others", HideOtherApps),
+                MenuItem::separator(),
+                MenuItem::action("Quit MCHOSE Control", QuitApp),
+            ],
+        },
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                MenuItem::action("Minimize", MinimizeAppWindow),
+                MenuItem::action("Close Window", CloseAppWindow),
+            ],
+        },
+    ]);
+}
+
+fn open_dashboard(cx: &mut App, devices: Vec<DeviceSummary>) {
+    let bounds = Bounds::centered(None, size(px(1360.), px(880.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(1060.), px(680.))),
+            ..Default::default()
+        },
+        move |_, cx| cx.new(|cx| Dashboard::new(devices.clone(), cx)),
+    )
+    .expect("open MCHOSE Control window");
+}
 
 /// Locate the bundled app logo (macOS `.app` Resources first, then repo asset in dev).
 fn logo_path() -> Option<std::path::PathBuf> {
@@ -67,12 +141,12 @@ impl Page {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Overview => "Connection, battery, and live G75 Pro telemetry",
-            Self::Keys => "Remap any of the 82 physical keys across three layers",
-            Self::Lighting => "Effects, brightness, color, and per-key RGB",
-            Self::Macros => "Record sequences and assign them to a key",
-            Self::Performance => "Polling rate, latency, OS mode, and sleep",
-            Self::Profiles => "Save and restore complete keyboard configurations",
+            Self::Overview => "Connection, battery, and live keyboard status",
+            Self::Keys => "Remap keys across the Default, Fn, and Fn2 layers",
+            Self::Lighting => "Choose lighting effects, brightness, and per-key colors",
+            Self::Macros => "Build key sequences and assign them to a key",
+            Self::Performance => "Polling rate, latency, keyboard mode, and sleep",
+            Self::Profiles => "Save and restore full keyboard configurations",
         }
     }
 }
@@ -108,7 +182,7 @@ impl Dashboard {
         {
             Ok(library) => (
                 library,
-                "Macros and profiles are saved locally on this Mac.".into(),
+                "Macros and profiles are stored on this Mac.".into(),
             ),
             Err(error) => (
                 crate::services::local_library::LocalLibrary::default(),
@@ -124,12 +198,12 @@ impl Dashboard {
             state_message: if has_device {
                 "Syncing with G75 Pro…".into()
             } else {
-                "Connect G75 Pro via USB-C or 2.4 GHz receiver and click Sync.".into()
+                "Connect the G75 Pro and click Sync Keyboard to begin.".into()
             },
             state_status: OperationStatus::Idle,
             reading_state: false,
             action_busy: false,
-            control_message: "Ready · hardware writes are read back and rolled back on mismatch."
+            control_message: "Ready · changes are verified against the keyboard."
                 .into(),
             control_status: OperationStatus::Idle,
             selected_layer: 0,
@@ -210,8 +284,8 @@ impl Dashboard {
     pub(super) fn os_mode_label(mac_mode: u8) -> &'static str {
         match mac_mode {
             2 => "Mac mode",
-            0 => "Win (Standard)",
-            _ => "Win / Custom",
+            0 => "Windows (Standard)",
+            _ => "Windows / Custom",
         }
     }
 
@@ -339,9 +413,9 @@ impl Render for Dashboard {
                 GREEN_SURFACE,
             )
         } else if self.devices.is_empty() {
-            Self::status_chip("No device", MUTED, PANEL_2)
+            Self::status_chip("Not connected", MUTED, PANEL_2)
         } else {
-            Self::status_chip("Device found", ACCENT_BRIGHT, ACCENT_SURFACE)
+            Self::status_chip("Not synced", ACCENT_BRIGHT, ACCENT_SURFACE)
         };
 
         let mode_chip = self.device_state.as_ref().map(|snapshot| {
@@ -378,8 +452,8 @@ impl Render for Dashboard {
         } else {
             match self.control_status {
                 OperationStatus::Error => ("Action failed", RED),
-                OperationStatus::Warning => ("Saved · refresh warning", AMBER),
-                OperationStatus::Ok => ("Readback verified", GREEN),
+                OperationStatus::Warning => ("Saved · refresh failed", AMBER),
+                OperationStatus::Ok => ("Verified", GREEN),
                 OperationStatus::Idle | OperationStatus::Busy => ("Ready", MUTED),
             }
         };
@@ -648,17 +722,14 @@ impl Render for Dashboard {
 }
 
 pub(crate) fn launch(devices: Vec<DeviceSummary>) {
-    Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1360.), px(880.)), cx);
+    let app = Application::new();
+    app.on_reopen(|cx| {
         cx.activate(true);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(1060.), px(680.))),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|cx| Dashboard::new(devices.clone(), cx)),
-        )
-        .expect("open MCHOSE Control window");
+        open_dashboard(cx, scan_devices());
+    });
+    app.run(move |cx: &mut App| {
+        install_native_chrome(cx);
+        cx.activate(true);
+        open_dashboard(cx, devices);
     });
 }

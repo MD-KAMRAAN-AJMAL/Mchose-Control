@@ -565,7 +565,7 @@ impl Dashboard {
                             this,
                             cx,
                             "Switching lighting effect…",
-                            "Lighting effect updated and verified.",
+                            "Lighting effect updated.",
                             move || crate::services::KeyboardService::set_lighting_mode(mode),
                         );
                     }))
@@ -617,7 +617,7 @@ impl Dashboard {
             .unwrap_or("Not synced");
         let summary_text = if caps.multicolor {
             format!(
-                "{effect_name} · brightness {active_brightness}/9 · {}",
+                "{effect_name} · Brightness {active_brightness}/9 · {}",
                 if active_multi {
                     "Multi-color"
                 } else {
@@ -625,11 +625,11 @@ impl Dashboard {
                 }
             )
         } else if active_mode == 21 {
-            format!("{effect_name} · brightness {active_brightness}/9 · Per-key colors")
+            format!("{effect_name} · Brightness {active_brightness}/9 · Per-key colors")
         } else if active_mode == 0 {
             "Off · backlight disabled".to_string()
         } else {
-            format!("{effect_name} · brightness {active_brightness}/9 · Built-in spectrum")
+            format!("{effect_name} · Brightness {active_brightness}/9 · Built-in spectrum")
         };
         let summary = div()
             .flex()
@@ -663,7 +663,7 @@ impl Dashboard {
                             this,
                             cx,
                             "Updating brightness level…",
-                            "Brightness saved and verified.",
+                            "Brightness updated.",
                             move || {
                                 crate::services::KeyboardService::set_lighting_brightness(level)
                             },
@@ -686,7 +686,7 @@ impl Dashboard {
                             this,
                             cx,
                             "Updating animation speed…",
-                            "Animation speed saved and verified.",
+                            "Animation speed updated.",
                             move || crate::services::KeyboardService::set_lighting_speed(speed),
                         );
                     },
@@ -720,7 +720,7 @@ impl Dashboard {
                         this,
                         cx,
                         "Switching to multi-color…",
-                        "Multi-color cycle enabled.",
+                        "Multi-color mode enabled.",
                         || crate::services::KeyboardService::set_lighting_multicolor(true),
                     );
                 },
@@ -759,8 +759,8 @@ impl Dashboard {
                         Self::run_control_action(
                             this,
                             cx,
-                            "Updating effect color & single-color mode…",
-                            "Effect color saved (multi-color automatically switched to single color).",
+                            "Updating effect color…",
+                            "Effect color updated · switched to single color.",
                             move || {
                                 crate::services::KeyboardService::set_effect_color(active_mode, rgb)
                             },
@@ -863,8 +863,8 @@ impl Dashboard {
                     Self::run_control_action(
                         this,
                         cx,
-                        "Painting key LED and enabling Custom mode (21)…",
-                        "Per-key LED updated and verified.",
+                        "Painting key LED…",
+                        "Key LED updated.",
                         move || crate::services::KeyboardService::set_per_key_color(slot, brush),
                     );
                 } else {
@@ -896,7 +896,7 @@ impl Dashboard {
                 Self::card()
                     .child(Self::card_header(
                         "Lighting effect",
-                        "Pick an animation — each tile previews its motion",
+                        "Choose an effect for your keyboard",
                         Some(summary.into_any_element()),
                     ))
                     .child(
@@ -919,7 +919,7 @@ impl Dashboard {
                             .min_w(px(300.))
                             .child(Self::card_header(
                                 "Brightness",
-                                "Backlight output, 1 dim to 9 max",
+                                "Backlight brightness from 1 to 9",
                                 Some(
                                     Self::status_chip(
                                         format!("{active_brightness} / 9"),
@@ -935,7 +935,7 @@ impl Dashboard {
                                     div()
                                         .text_xs()
                                         .text_color(gpui::rgb(MUTED))
-                                        .child("Backlight is currently Off; brightness applies when an active effect is chosen."),
+                                        .child("Backlight is off. Brightness applies once an effect is selected."),
                                 )
                             }),
                     )
@@ -946,9 +946,9 @@ impl Dashboard {
                             .child(Self::card_header(
                                 "Motion & Color",
                                 if caps.speed && caps.multicolor {
-                                    "Animation speed (1–5) and color palette"
+                                    "Animation speed (1–5) and color mode"
                                 } else {
-                                    "Effect speed and color capabilities for this mode"
+                                    "Speed and color options for this effect"
                                 },
                                 None,
                             ))
@@ -988,9 +988,9 @@ impl Dashboard {
                                             .text_xs()
                                             .text_color(gpui::rgb(MUTED))
                                             .child(if active_mode == 21 {
-                                                "Individual key colors are set in Per-key RGB below."
+                                                "Set individual key colors in Per-key RGB below."
                                             } else {
-                                                "This effect uses a fixed built-in palette."
+                                                "This effect uses a fixed color palette."
                                             })
                                     }),
                             ),
@@ -1002,7 +1002,7 @@ impl Dashboard {
                     Self::card()
                         .child(Self::card_header(
                             "Effect color",
-                            "Choosing a swatch switches to single color.",
+                            "Selecting a swatch switches to single-color mode.",
                             Some(color_mode_chip),
                         ))
                         .child(
@@ -1019,7 +1019,7 @@ impl Dashboard {
                 Self::card()
                     .child(Self::card_header(
                         "Per-key RGB",
-                        "Pick a brush, then click any key — or step the raw LED index (0–125)",
+                        "Pick a brush, then click any key to paint it",
                         Some(
                             Self::status_chip(
                                 format!("{selected_key_label} · LED {selected_slot:03}"),
@@ -1046,7 +1046,7 @@ impl Dashboard {
                                     div()
                                         .text_xs()
                                         .text_color(gpui::rgb(MUTED))
-                                        .child("Painting any key switches the keyboard to Custom (Per-Key) mode (21)."),
+                                        .child("Painting a key switches the keyboard to Custom (Per-Key) mode."),
                                 ),
                         )
                     })
@@ -1087,13 +1087,13 @@ impl Dashboard {
                             ))
                             .child(Self::primary_button(
                                 ("rgb-paint-one", 1),
-                                format!("Paint '{selected_key_label}'"),
+                                format!("Paint {}", selected_key_label),
                                 move |this, cx| {
                                     Self::run_control_action(
                                         this,
                                         cx,
-                                        "Painting selected key LED…",
-                                        "Key LED painted and verified.",
+                                        "Painting selected key…",
+                                        "Key LED updated.",
                                         move || {
                                             crate::services::KeyboardService::set_per_key_color(
                                                 selected_slot,
@@ -1106,13 +1106,13 @@ impl Dashboard {
                             ))
                             .child(Self::secondary_button(
                                 ("rgb-fill-all", 2),
-                                "Fill All Keys",
+                                "Paint All Keys",
                                 move |this, cx| {
                                     Self::run_control_action(
                                         this,
                                         cx,
-                                        "Painting all keys in Custom mode…",
-                                        "All keys painted and verified.",
+                                        "Painting all keys…",
+                                        "All keys painted.",
                                         move || {
                                             crate::services::KeyboardService::set_all_per_key_colors(
                                                 brush,
@@ -1124,13 +1124,13 @@ impl Dashboard {
                             ))
                             .child(Self::danger_button(
                                 ("rgb-clear-all", 3),
-                                "Clear All (Off)",
+                                "Clear All",
                                 |this, cx| {
                                     Self::run_control_action(
                                         this,
                                         cx,
-                                        "Turning off all custom per-key LEDs…",
-                                        "All custom LEDs turned off.",
+                                        "Clearing per-key colors…",
+                                        "Per-key colors cleared.",
                                         || {
                                             crate::services::KeyboardService::set_all_per_key_colors(
                                                 [0, 0, 0],
@@ -1147,7 +1147,7 @@ impl Dashboard {
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(Self::section_label("RAW LED INDEX"))
+                            .child(Self::section_label("LED INDEX"))
                             .child(Self::secondary_button(
                                 ("rgb-led-prev", 4),
                                 "− LED",
@@ -1173,7 +1173,7 @@ impl Dashboard {
                             )),
                     )
                     .child(Self::notice(
-                        "The 126-LED table is addressed by raw LED index. Clicking a key uses its key slot as the LED index, which matches the community protocol but is not hardware-verified for every firmware revision — step the raw index to target an exact LED.",
+                        "Per-key colors are addressed by LED index. Selecting a key uses its key slot, which matches the community protocol but may vary by firmware. Use − LED / + LED to target an exact LED.",
                         MUTED,
                         PANEL_2,
                     ))

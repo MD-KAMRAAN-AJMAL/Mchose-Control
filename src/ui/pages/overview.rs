@@ -142,7 +142,7 @@ impl Dashboard {
         let mut value = "—".to_string();
         let mut value_color = MUTED;
         let mut bar = Self::overview_bar(0, GREEN);
-        let mut caption = "Sync to read battery level".to_string();
+        let mut caption = "Sync to read battery".to_string();
         let mut caption_color = MUTED;
         let mut caption_right = Some(connection.to_string());
 
@@ -284,7 +284,7 @@ impl Dashboard {
                                     .text_sm()
                                     .text_color(gpui::rgb(MUTED))
                                     .child(
-                                        "Connect the MCHOSE G75 Pro with its 2.4 GHz receiver or a USB-C cable, wake the keyboard, then choose Rescan in the top bar.",
+                                        "Connect the G75 Pro using its 2.4 GHz receiver or a USB-C cable, wake the keyboard, and choose Rescan in the top bar.",
                                     ),
                             ),
                     ),
@@ -305,14 +305,14 @@ impl Dashboard {
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(gpui::rgb(TEXT))
-                            .child("After the first verified sync"),
+                            .child("Once synced"),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(gpui::rgb(MUTED))
                             .child(
-                                "Device identity, USB access, battery or USB-C power, the active lighting effect, polling rate, and keyboard mode appear here.",
+                                "Connection details, battery or USB-C power, lighting, polling rate, and keyboard mode will appear here.",
                             ),
                     ),
             )
@@ -323,7 +323,7 @@ impl Dashboard {
         Self::card()
             .child(Self::card_header(
                 "Available while offline",
-                "Saved profiles and macro drafts live on this Mac. Pages can be browsed now; hardware changes need the keyboard connected.",
+                "Profiles and macros are stored on this Mac. You can browse every page now; changes to the keyboard require a connection.",
                 None,
             ))
             .child(
@@ -616,11 +616,11 @@ impl Dashboard {
                 .child(Self::stat_card(
                     "Polling rate",
                     snapshot.polling_rate,
-                    format!("{} latency mode", snapshot.latency),
+                    format!("Latency · {}", snapshot.latency),
                     ACCENT,
                 ))
                 .child(Self::stat_card(
-                    "Battery / link",
+                    "Battery / connection",
                     battery_value,
                     battery_detail,
                     battery_accent,
@@ -659,7 +659,7 @@ impl Dashboard {
                     MUTED,
                 ))
                 .child(Self::stat_card(
-                    "Battery / link",
+                    "Battery / connection",
                     "—",
                     link_detail,
                     MUTED,
@@ -682,7 +682,7 @@ impl Dashboard {
                 "Lighting",
                 "Effect, brightness, color mode, and speed",
                 Self::overview_value(format!(
-                    "{} · brightness {}/9",
+                    "{} · Brightness {}/9",
                     snapshot.effect_name, snapshot.brightness
                 )),
                 Some(format!(
@@ -696,7 +696,7 @@ impl Dashboard {
                 "Polling rate & latency",
                 "Report rate and response mode",
                 Self::overview_value(snapshot.polling_rate),
-                Some(format!("{} latency mode", snapshot.latency)),
+                Some(format!("Latency · {}", snapshot.latency)),
             ));
             rows.push(Self::hairline());
 
@@ -761,7 +761,7 @@ impl Dashboard {
             let (state_title, state_hint, state_color) = if self.reading_state {
                 (
                     "Reading settings…",
-                    "Reading configuration blocks from the keyboard. Values appear after readback.",
+                    "Reading settings from the keyboard. Values will appear when the read completes.",
                     TEXT,
                 )
             } else if sync_failed {
@@ -780,7 +780,7 @@ impl Dashboard {
             settings_hint = if self.reading_state {
                 "Reading from the keyboard…"
             } else if sync_failed {
-                "Keyboard found · read failed"
+                "Could not read keyboard settings"
             } else {
                 "Waiting for the first sync"
             };

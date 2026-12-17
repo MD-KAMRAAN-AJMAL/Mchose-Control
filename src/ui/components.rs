@@ -13,7 +13,7 @@ impl Dashboard {
         match self.library.save() {
             Ok(()) => {
                 self.library_message =
-                    "Saved to local library. Use Apply / Save to Keyboard to push changes to hardware."
+                    "Saved on this Mac. Use Apply to Keyboard or Save & Assign to write changes to the keyboard."
                         .into();
             }
             Err(error) => self.library_message = error,
@@ -30,7 +30,7 @@ impl Dashboard {
     ) {
         if this.action_busy || this.reading_state {
             this.control_status = OperationStatus::Warning;
-            this.control_message = "Wait for the current keyboard operation to finish.".into();
+            this.control_message = "Another keyboard action is still in progress.".into();
             cx.notify();
             return;
         }
@@ -50,18 +50,18 @@ impl Dashboard {
                         this.brightness = Some(snapshot.brightness);
                         this.device_state = Some(snapshot);
                         this.state_status = OperationStatus::Ok;
-                        this.state_message = "Synced with live keyboard state.".into();
+                        this.state_message = "Keyboard settings refreshed.".into();
                         this.control_status = OperationStatus::Ok;
                         this.control_message = success.into();
                     }
                     Ok(Err(refresh_error)) => {
                         this.state_status = OperationStatus::Warning;
                         this.state_message = format!(
-                            "Settings updated, but state refresh failed: {refresh_error}"
+                            "Change saved, but keyboard state refresh failed: {refresh_error}"
                         );
                         this.control_status = OperationStatus::Warning;
                         this.control_message = format!(
-                            "{success} (Live view refresh failed: {refresh_error})"
+                            "{success} Refresh failed: {refresh_error}"
                         );
                     }
                     Err(error) => {
@@ -82,9 +82,9 @@ impl Dashboard {
         }
         self.reading_state = true;
         self.state_status = OperationStatus::Busy;
-        self.state_message = "Reading G75 Pro configuration blocks…".into();
+        self.state_message = "Reading keyboard settings…".into();
         self.control_status = OperationStatus::Busy;
-        self.control_message = "Reading G75 Pro configuration blocks…".into();
+        self.control_message = "Reading keyboard settings…".into();
         let task = cx
             .background_executor()
             .spawn(async { crate::services::KeyboardService::read_control_state() });
@@ -97,9 +97,9 @@ impl Dashboard {
                         this.brightness = Some(state.brightness);
                         this.device_state = Some(state);
                         this.state_status = OperationStatus::Ok;
-                        this.state_message = "Synced with live keyboard state.".into();
+                        this.state_message = "Keyboard settings refreshed.".into();
                         this.control_status = OperationStatus::Ok;
-                        this.control_message = "Hardware state synced.".into();
+                        this.control_message = "Keyboard synced.".into();
                     }
                     Err(error) => {
                         this.state_status = OperationStatus::Error;

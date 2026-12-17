@@ -78,7 +78,7 @@ fn empty_state() -> gpui::Div {
                 .text_xs()
                 .text_color(gpui::rgb(MUTED))
                 .child(
-                    "Sync the keyboard, then choose “Save current keyboard state” above to keep performance, lighting, and key layers as a local snapshot.",
+                    "Sync the keyboard, then click “Save current keyboard state” above to save performance, lighting, and key layers as a profile.",
                 ),
         )
 }
@@ -87,7 +87,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let save_profile = |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
         let Some(state) = this.device_state.as_ref() else {
             this.library_message =
-                "Sync the keyboard first before saving a profile snapshot.".into();
+                "Sync the keyboard before saving a profile.".into();
             cx.notify();
             return;
         };
@@ -142,8 +142,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             Dashboard::run_control_action(
                 this,
                 cx,
-                "Applying saved profile blocks to keyboard…",
-                "Profile applied and verified across all blocks.",
+                "Applying profile to keyboard…",
+                "Profile applied and verified.",
                 move || crate::services::KeyboardService::apply_profile(&profile),
             );
         };
@@ -215,7 +215,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         let os_chip = if is_mac {
             Dashboard::status_chip("Mac mode", AMBER, AMBER_SURFACE)
         } else {
-            Dashboard::status_chip("Win / Custom", GREEN, GREEN_SURFACE)
+            Dashboard::status_chip("Windows / Custom", GREEN, GREEN_SURFACE)
         };
 
         profile_cards.push(
@@ -344,7 +344,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                         .text_xs()
                                         .text_color(gpui::rgb(MUTED))
                                         .child(
-                                            "Local snapshots of performance, lighting, all three key layers, and per-key RGB. Saved on this Mac.",
+                                            "Profiles store performance, lighting, all three key layers, and per-key RGB on this Mac.",
                                         ),
                                 ),
                         )
@@ -365,7 +365,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 )
                 .when(this.device_state.is_none(), |card| {
                     card.child(Dashboard::notice(
-                        "No synced keyboard state yet. Click Sync Keyboard above to read the device before saving a snapshot.",
+                        "No synced keyboard state yet. Click Sync Keyboard above before saving a profile.",
                         AMBER,
                         AMBER_SURFACE,
                     ))
@@ -395,7 +395,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             div()
                                 .text_xs()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Apply writes a snapshot to the keyboard"),
+                                .child("Apply writes a profile to the keyboard"),
                         ),
                 )
                 .children(profile_cards),
@@ -432,7 +432,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(gpui::rgb(TEXT))
-                                .child("Applying profile — waiting for verified keyboard readback."),
+                                .child("Applying profile to keyboard…"),
                         ),
                 )
             })

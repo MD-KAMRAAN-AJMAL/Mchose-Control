@@ -192,7 +192,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             .iter()
             .map(|step| match step {
                 MacroStep::Key(key) => key.clone(),
-                MacroStep::Delay(ms) => format!("Wait {ms}ms"),
+                MacroStep::Delay(ms) => format!("Wait {ms} ms"),
             })
             .collect::<Vec<_>>()
             .join(" → ");
@@ -347,7 +347,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                                         .text_color(gpui::rgb(TEXT))
                                                 })
                                                 .on_click(duplicate)
-                                                .child("Copy"),
+                                                .child("Duplicate"),
                                         )
                                         .child(
                                             div()
@@ -364,7 +364,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                                         .text_color(gpui::rgb(RED))
                                                 })
                                                 .on_click(remove)
-                                                .child("Remove"),
+                                                .child("Delete"),
                                         ),
                                 ),
                         ),
@@ -392,11 +392,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let has_macros = macro_count > 0;
     let library_hint = if has_macros {
         format!(
-            "{macro_count} macro{} · saved locally",
+            "{macro_count} macro{} · saved on this Mac",
             if macro_count == 1 { "" } else { "s" }
         )
     } else {
-        "Saved locally".to_string()
+        "Saved on this Mac".to_string()
     };
 
     let library_card = Dashboard::card()
@@ -432,7 +432,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         div()
                             .text_xs()
                             .text_color(gpui::rgb(MUTED))
-                            .child("Click '+ New Macro' to create your first macro. Add key taps and waits to build its sequence, then assign it to a key below."),
+                            .child("Click + New Macro to get started. Add key taps and waits to build the sequence, then assign it to a key below."),
                     ),
             )
         })
@@ -651,7 +651,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let editor_card = active_macro.map(move |item| {
         let step_count = item.steps.len();
         let editor_hint = format!(
-            "Sequence editor · {step_count} step{} · saved locally",
+            "Sequence editor · {step_count} step{} · saved on this Mac",
             if step_count == 1 { "" } else { "s" }
         );
         Dashboard::card()
@@ -708,7 +708,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             div()
                                 .text_xs()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Pick a key below to append a tap step, or insert a wait. Steps play from top to bottom."),
+                                .child("Pick a key below to add a tap step, or add a wait. Steps play from top to bottom."),
                         ),
                 )
             })
@@ -728,7 +728,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         div()
                             .text_xs()
                             .text_color(gpui::rgb(MUTED))
-                            .child("Click a key to append a tap step"),
+                            .child("Click a key to add a tap step"),
                     ),
             )
             .child(div().flex().flex_wrap().gap_1().children(key_step_buttons))
@@ -770,7 +770,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let mut modes = Vec::new();
     for (idx, (mode, label)) in [
         (1u8, "Run once"),
-        (2, "Repeat until another key"),
+        (2, "Repeat until stopped"),
         (4, "Repeat while held"),
     ]
     .into_iter()
@@ -808,22 +808,22 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .copied()
         .unwrap_or("Default");
     let mode_hint = match this.macro_mode {
-        2 => "Loops the sequence until any other key is pressed.",
-        4 => "Repeats the sequence for as long as the key is held down.",
+        2 => "Repeats the sequence until another key is pressed.",
+        4 => "Repeats the sequence while the key is held down.",
         _ => "Plays the sequence once each time the key is pressed.",
     };
     let target_summary = match active_macro {
         Some(_) if active_step_count == 0 => format!(
-            "Macro '{}' · no steps yet",
+            "{} · no steps yet",
             selected_macro_name.as_deref().unwrap_or("Macro")
         ),
         Some(_) => format!(
-            "Macro '{}' · {} step{} ready to assign",
+            "{} · {} step{} ready to assign",
             selected_macro_name.as_deref().unwrap_or("Macro"),
             active_step_count,
             if active_step_count == 1 { "" } else { "s" }
         ),
-        None => "No macro selected — create or select one in the library first.".to_string(),
+        None => "No macro selected. Create or select one in the library first.".to_string(),
     };
     let needs_steps = active_macro.is_some() && active_step_count == 0;
 
@@ -881,8 +881,8 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             Dashboard::run_control_action(
                 this,
                 cx,
-                "Writing macro table & key binding (auto-enables Win/Custom mode)…",
-                "Macro saved, bound to target key, and verified by readback.",
+                "Saving macro and assigning key…",
+                "Macro saved and assigned to key.",
                 move || {
                     crate::services::KeyboardService::write_macros_and_assign(
                         &drafts,
@@ -901,7 +901,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .w_full()
         .child(Dashboard::card_header(
             "Assign to a key",
-            "Click any key on the keyboard below to choose the trigger, then save the macro to your keyboard.",
+            "Click a key below to choose the trigger, then save the macro to your keyboard.",
             Some(capacity_chip.into_any_element()),
         ))
         .child(
@@ -971,7 +971,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(div().w_full().flex().justify_center().child(target_keyboard))
         .when(used_bytes > 512, |col| {
             col.child(Dashboard::notice(
-                "Total macro table size exceeds the 512-byte receiver capacity. Shorten macro names or remove steps before saving.",
+                "This macro set exceeds the keyboard's 512-byte limit. Shorten names or remove steps before saving.",
                 RED,
                 RED_SURFACE,
             ))
@@ -979,9 +979,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .when(active_macro.is_none() || needs_steps, |col| {
             col.child(Dashboard::notice(
                 if active_macro.is_none() {
-                    "Create or select a macro first, then add at least one key step before assigning."
+                    "Create or select a macro and add at least one key step before assigning."
                 } else {
-                    "This macro has no steps yet. Add at least one key tap above before assigning it to a key."
+                    "This macro has no steps yet. Add a key tap above before assigning it to a key."
                 },
                 AMBER,
                 AMBER_SURFACE,
