@@ -8,6 +8,7 @@ use gpui::{
     App, Application, Bounds, Context, FontWeight, KeyBinding, Menu, MenuItem, Render,
     SystemMenuType, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
+use std::time::Duration;
 use theme::*;
 
 actions!(
@@ -79,7 +80,11 @@ fn open_dashboard(cx: &mut App, devices: Vec<DeviceSummary>) {
             window_min_size: Some(size(px(1060.), px(680.))),
             ..Default::default()
         },
-        move |_, cx| cx.new(|cx| Dashboard::new(devices.clone(), cx)),
+        move |window, cx| {
+            let dashboard = cx.new(|cx| Dashboard::new(devices.clone(), cx));
+            dashboard.update(cx, |this, cx| this.start_auto_rescan(window, cx));
+            dashboard
+        },
     )
     .expect("open MCHOSE Control window");
 }
@@ -269,6 +274,39 @@ impl Dashboard {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(gpui::rgb(MUTED))
             .child(label)
+    }
+
+    /// Periodically re-enumerate HID devices and refresh the keyboard snapshot
+    /// while the window is active. Skipped when minimized/hidden or when another
+    /// keyboard action is already running.
+    fn start_auto_rescan(&mut self, window: &Window, cx: &mut Context<Self>) {
+        const AUTO_RESCAN_INTERVAL: Duration = Duration::from_secs(30);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AUTO_RESCAN_INTERVAL).await;
+                let active = cx
+                    .update(|window, _| window.is_window_active())
+                    .unwrap_or(false);
+                if !active {
+                    continue;
+                }
+                let devices = cx
+                    .background_executor()
+                    .spawn(async { scan_devices() })
+                    .await;
+                let updated = this.update(cx, |this, cx| {
+                    if this.action_busy || this.reading_state {
+                        return;
+                    }
+                    this.devices = devices;
+                    this.trigger_sync_state(cx);
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn os_mode_label(mac_mode: u8) -> &'static str {
