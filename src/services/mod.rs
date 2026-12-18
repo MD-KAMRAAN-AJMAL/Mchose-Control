@@ -1,11 +1,12 @@
 mod keyboard;
 mod receiver;
 
-pub(crate) use keyboard::{lighting_capabilities, KeyboardService, KeyboardSnapshot};
+pub(crate) use keyboard::{KeyboardService, KeyboardSnapshot, lighting_capabilities};
 pub(crate) use receiver::{
     capture_receiver_key_batch, capture_receiver_key_usage,
     read_key_layers as read_receiver_key_layers, read_link_state as read_receiver_link_state,
-    read_macro_raw as read_receiver_macro_raw, test_macro_playback as test_receiver_macro_playback,
-    test_receiver_key_slot,
+    read_macro_raw as read_receiver_macro_raw, read_receiver_signature, read_state_summary,
+    test_macro_playback as test_receiver_macro_playback, test_receiver_key_slot,
+    test_receiver_key_sync, test_receiver_light_visible, test_receiver_rgb_visible,
 };
 pub(crate) mod local_library;

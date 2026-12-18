@@ -1,5 +1,11 @@
 # G75 Pro macro and profile protocol status
 
+> **Update 2026-12-18:** The earlier wireless remap/macro failure conclusions below are
+> superseded. Guarded reversible tests confirmed that Layer 0 remaps and macro playback
+> execute physically over both the 2.4 GHz dongle and Bluetooth LE once performance byte
+> `perf[27]` (`macSwitch`) is set to `0` (Windows/Custom mode); captured devices had been
+> in Mac mode (`2`). See the final section for the verified results and logs.
+
 ## Wired USB-C
 
 The attached keyboard identifies as `258A:010C`, `BY Tech / Gaming Keyboard`.
@@ -130,6 +136,61 @@ No G75 Pro onboard profile command or receiver trace has been identified. The
 app's profiles are computer-local settings snapshots, not device profile
 slots. Keep onboard profile switching disabled until a model-specific command
 path and readback are established.
+
+## Resolution (verified 2026-12-18)
+
+The key was `macSwitch` (`perf[27]`): the G75 Pro firmware ignores Layer 0 custom
+bindings and macros while `macSwitch` is non-zero. Devices in previous experiments were
+in Mac mode (`macSwitch = 2`). Forcing `perf[27] = 0` (Windows/Custom mode) and verifying
+the write makes both remaps and macro playback execute physically.
+
+Guard-dependent reversible tests passed on both wireless transports:
+
+- **2.4 GHz dongle (`MCHOSE_TRANSPORT=receiver`):**
+  - `--test-receiver-key-slot` (updated to force and verify `macSwitch 2 → 0`, settle
+    writes, and check a fresh receiver handle) temporarily remapped raw slot 9 from A to
+    B. HID capture recorded usage `0x05` (B), user confirmed typing `b`, Stage 2
+    power-cycle check was skipped because the remap applied immediately, and the original
+    key layer + performance block (including `macSwitch`) were restored and verified.
+    Log: `/tmp/dongle-slot-test.txt`.
+  - `--test-receiver-macro-playback` uploaded `MBProbe` (single B key), assigned it to
+    physical A with verified `macSwitch = 0`, and the user confirmed physical A typed `b`
+    in a fresh text field. Original macro/key/perf tables restored and verified. Log:
+    `/tmp/dongle-macro-playback.txt` (capture handle saw 0 reports because the keyboard
+    slept before the press; user-visible output was `b` and the earlier Bluetooth run
+    captured `0x05`).
+- **Bluetooth LE (`MCHOSE_TRANSPORT=bluetooth`):**
+  - `--test-receiver-key-slot` produced the same verified physical A→B remap; HID capture
+    recorded standard 9-byte report `[01, 00, 00, 05, 00, 00, 00, 00, 00]` (B usage
+    `0x05`), user confirmed `b`, and original blocks were restored/verified. Log:
+    `/tmp/bt-slot-test3.txt`.
+  - `--test-receiver-macro-playback` assigned `MBProbe` to physical A with verified
+    `macSwitch = 0`; user confirmed physical A typed `b` in a fresh text field. An
+    earlier run captured 4 non-empty reports with HID usages `[05]`. Original tables
+    restored/verified. Logs: `/tmp/bt-macro-playback.txt`,
+    `/tmp/bt-macro-playback3.txt`.
+
+Additional Bluetooth hardware checks: read-only state/keymap/macro/signature reads
+passed; visible lighting effect test (`--test-receiver-light-visible`, effect `21 → 3`
+for ~10 s, restored/verified) and per-key RGB test (`--test-receiver-rgb-visible`, all
+126 LEDs green for ~10 s, restored/verified) both passed with user visual confirmation.
+
+Bluetooth LE keyboard input framing differs from the dongle: BLE reports standard
+keyboard reports as **9 bytes** with report ID `0x01` first (`[01, modifier, 0,
+key1..key6]`); the dongle delivers bare **8-byte** reports (`[modifier, 0,
+key1..key6]`). Both can emit 20-byte vendor report `0x13` frames on the keyboard input
+collection; decode helpers ignore non-standard shapes.
+
+Known caveat: both Bluetooth and (occasionally) wireless keyboards sleep quickly. The
+first key pressed after sleep wakes the keyboard and types/plays normally, but an
+already-open hidapi input handle may not receive that first report. Wake with Space,
+wait 1–2 s, then press the test key for clean HID capture.
+
+Not verified: wired key remap and wired macro behavior (wired macro upload remains
+destructive/unverified, see `BUG_AUDIT.md` C-1); remaining Bluetooth UI operations
+(effect color, single LED, profile apply, Mac layout preset/restore) share the verified
+wireless engine but were not individually hardware-tested; per-key RGB key↔LED mapping
+remains unverified (M-1).
 
 Sources: `research/web-driver/cizhou-main.js`,
 `research/community-mchosebar/Sources/Core/Protocol.swift`,

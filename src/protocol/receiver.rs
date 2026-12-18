@@ -1,10 +1,12 @@
 //! Framing for the G75 Pro 2.4 GHz receiver protocol.
 //!
-//! Verified against live MCHOSE G75 Pro 2.4 GHz hardware (`41E4:2001`) and
-//! M HUB's `G75_Pro` wireless driver. Firmware ignores Layer 0 custom
-//! bindings while `macSwitch` (`perf[27]`) is non-zero, so the service forces
-//! it to `0` before assigning Layer 0 bindings; physical remap/macro playback
-//! itself is not yet behaviorally confirmed (see `research/macro-profile-support.md`).
+//! Verified against live MCHOSE G75 Pro 2.4 GHz hardware (`41E4:2001`),
+//! Bluetooth LE (`3554:FA07`), and M HUB's `G75_Pro` wireless driver.
+//! Firmware ignores Layer 0 custom bindings and macros while `macSwitch`
+//! (`perf[27]`) is non-zero, so the service forces and verifies `0` when
+//! assigning Layer 0 bindings; physical remap (A→B) and macro playback were
+//! confirmed on both the 2.4 GHz dongle and Bluetooth LE (see
+//! `research/macro-profile-support.md`).
 
 pub(crate) const REPORT_ID: u8 = 0x13;
 pub(crate) const REPORT_LEN: usize = 19;
@@ -43,10 +45,16 @@ pub(crate) fn key_layer_read_request(layer: u8) -> Result<[u8; REPORT_LEN + 1], 
     if layer > 2 {
         return Err("Receiver key layer must be 0, 1, or 2.".into());
     }
+    Ok(probe_key_layer_read_request(layer))
+}
+
+/// Read-only diagnostic probe for key-layer indices beyond the documented
+/// 0..=2 range. Never use this request as a template for writes.
+pub(crate) fn probe_key_layer_read_request(layer: u8) -> [u8; REPORT_LEN + 1] {
     let mut packet = read_request(0x41);
     packet[4] = layer << 4;
     packet[REPORT_LEN] = checksum(&packet[..REPORT_LEN]);
-    Ok(packet)
+    packet
 }
 
 pub(crate) fn write_packets(command: u8, layer: u8, payload: &[u8]) -> Vec<[u8; REPORT_LEN + 1]> {

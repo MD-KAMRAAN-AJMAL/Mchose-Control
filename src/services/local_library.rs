@@ -74,7 +74,10 @@ impl LocalLibrary {
                     {
                         return Ok(parsed);
                     }
-                    Err(format!("Could not parse local library {}: {error}", path.display()))
+                    Err(format!(
+                        "Could not parse local library {}: {error}",
+                        path.display()
+                    ))
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -100,13 +103,22 @@ impl LocalLibrary {
         let backup_path = path.with_extension("json.bak");
         {
             let mut file = fs::File::create(&tmp_path).map_err(|error| {
-                format!("Could not create temporary library {}: {error}", tmp_path.display())
+                format!(
+                    "Could not create temporary library {}: {error}",
+                    tmp_path.display()
+                )
             })?;
             file.write_all(&bytes).map_err(|error| {
-                format!("Could not write temporary library {}: {error}", tmp_path.display())
+                format!(
+                    "Could not write temporary library {}: {error}",
+                    tmp_path.display()
+                )
             })?;
             file.sync_all().map_err(|error| {
-                format!("Could not flush temporary library {}: {error}", tmp_path.display())
+                format!(
+                    "Could not flush temporary library {}: {error}",
+                    tmp_path.display()
+                )
             })?;
         }
         if path.exists() {
@@ -116,8 +128,7 @@ impl LocalLibrary {
         if path.exists() {
             let _ = fs::remove_file(&path);
         }
-        fs::rename(&tmp_path, &path).map_err(|error| {
-            format!("Could not save local library {}: {error}", path.display())
-        })
+        fs::rename(&tmp_path, &path)
+            .map_err(|error| format!("Could not save local library {}: {error}", path.display()))
     }
 }

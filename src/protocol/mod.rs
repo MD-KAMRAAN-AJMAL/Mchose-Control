@@ -17,6 +17,7 @@ pub(crate) use receiver::{
     macro_key_record as receiver_macro_key_record,
     macro_table_read_request as receiver_macro_table_read_request,
     parse_packet as parse_receiver_packet, parse_packet_any as parse_receiver_packet_any,
+    probe_key_layer_read_request as probe_receiver_key_layer_read_request,
     read_request as receiver_read_request, write_packets as receiver_write_packets,
 };
 

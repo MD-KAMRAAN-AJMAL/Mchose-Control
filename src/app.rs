@@ -25,6 +25,18 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--probe-receiver-state") {
+        let result = crate::services::read_state_summary().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-receiver-state-read.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--probe-receiver-signature") {
+        let result = crate::services::read_receiver_signature().unwrap_or_else(|error| error);
+        let _ = std::fs::write("/tmp/mchose-receiver-signature-read.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--probe-receiver-link") {
         let result = crate::services::read_receiver_link_state().unwrap_or_else(|error| error);
         let _ = std::fs::write("/tmp/mchose-receiver-link-read.txt", &result);
@@ -57,6 +69,27 @@ pub(crate) fn run() {
         let result = crate::services::test_receiver_macro_playback()
             .unwrap_or_else(|error| format!("Macro test failed safely: {error}"));
         let _ = std::fs::write("/tmp/mchose-receiver-macro-playback.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--test-receiver-light-visible") {
+        let result = crate::services::test_receiver_light_visible()
+            .unwrap_or_else(|error| format!("Receiver light-visible test failed safely: {error}"));
+        let _ = std::fs::write("/tmp/mchose-receiver-light-test.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--test-receiver-rgb-visible") {
+        let result = crate::services::test_receiver_rgb_visible()
+            .unwrap_or_else(|error| format!("Receiver RGB-visible test failed safely: {error}"));
+        let _ = std::fs::write("/tmp/mchose-receiver-rgb-test.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--test-receiver-key-sync") {
+        let result = crate::services::test_receiver_key_sync()
+            .unwrap_or_else(|error| format!("Receiver key-sync test failed safely: {error}"));
+        let _ = std::fs::write("/tmp/mchose-receiver-key-sync.txt", &result);
         println!("{result}");
         return;
     }

@@ -6,10 +6,33 @@ const USAGE_PAGE: u16 = 0xff02;
 const KEYBOARD_USAGE_PAGE: u16 = 0x0001;
 const KEYBOARD_USAGE: u16 = 0x0006;
 
+fn forced_transport() -> Option<String> {
+    std::env::var("MCHOSE_TRANSPORT")
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase())
+}
+
+fn force_receiver_transport() -> bool {
+    matches!(
+        forced_transport().as_deref(),
+        Some("receiver" | "dongle" | "24g" | "wireless")
+    )
+}
+
+fn force_bluetooth_transport() -> bool {
+    matches!(
+        forced_transport().as_deref(),
+        Some("bluetooth" | "ble" | "bt")
+    )
+}
+
 pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
     // Prefer Bluetooth when the keyboard is paired and connected over BLE:
     // a receiver dongle can stay plugged in while the keyboard is in BT mode.
-    if crate::device::has_bluetooth_device() {
+    // MCHOSE_TRANSPORT=receiver|bluetooth overrides the choice for testing.
+    if force_bluetooth_transport()
+        || (!force_receiver_transport() && crate::device::has_bluetooth_device())
+    {
         return crate::device::open_bluetooth_device();
     }
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;
@@ -50,7 +73,9 @@ pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
 }
 
 pub(crate) fn open_receiver_keyboard_inputs() -> Result<(HidApi, Vec<HidDevice>, String), String> {
-    if crate::device::has_bluetooth_device() {
+    if force_bluetooth_transport()
+        || (!force_receiver_transport() && crate::device::has_bluetooth_device())
+    {
         return crate::device::open_bluetooth_keyboard_inputs();
     }
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;

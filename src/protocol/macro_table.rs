@@ -110,7 +110,10 @@ pub(crate) fn decode_macro_table(raw: &[u8]) -> Result<Vec<MacroSequence>, Strin
             return Err(format!("Macro directory entry {index} is invalid."));
         }
         let name_len = raw[address] as usize;
-        if name_len < 2 || 1 + name_len > length || !(length - 1 - name_len).is_multiple_of(ENTRY_SIZE) {
+        if name_len < 2
+            || 1 + name_len > length
+            || !(length - 1 - name_len).is_multiple_of(ENTRY_SIZE)
+        {
             return Err(format!(
                 "Macro entry {index} has an invalid name or event length."
             ));
