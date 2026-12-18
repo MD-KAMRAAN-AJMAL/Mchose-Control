@@ -146,7 +146,8 @@ widths wider than ~520 px without a `min_w` fallback.
   delay, sequence summary, Copy/Remove), right: selected macro editor (name, default delay
   presets, step list with per-step delay/remove, add-key step controls) plus an assignment
   card (click a physical key on the canvas to pick the trigger, playback mode, Save &
-  Assign). Make the selected macro and target key unmistakable.
+  Assign, plus Reset Key to Default when the selected key is bound to a macro). Make the
+  selected macro and target key unmistakable.
 - **Performance (`performance.rs`)**: grouped cards ("Device response", "Keyboard
   behavior", "Wireless") with rows: label + hint on the left, segmented `pill_button`s on
   the right, hairline separators. Maintenance card at the bottom with sleep summary and

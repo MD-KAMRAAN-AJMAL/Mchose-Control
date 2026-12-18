@@ -857,6 +857,36 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         })
         .unwrap_or_default();
     let target_summary = format!("{target_summary}{current_hw_macro}");
+    let current_binding_is_macro = this
+        .device_state
+        .as_ref()
+        .and_then(|s| s.raw_layers.get(usize::from(target_layer)))
+        .and_then(|bytes| bytes.get(target_slot * 4..target_slot * 4 + 4))
+        .is_some_and(|code| code[0] == 3);
+    let reset_default_code = physical_key(target_slot)
+        .map(|key| key.default_for_layer(target_layer))
+        .unwrap_or([0, 0, 0, 0]);
+
+    let reset_key_button = Dashboard::danger_button(
+        ("macro-reset-key", target_slot),
+        "Reset Key to Default",
+        move |this, cx| {
+            Dashboard::run_control_action(
+                this,
+                cx,
+                "Removing macro binding…",
+                "Key binding reset to default.",
+                move || {
+                    crate::services::KeyboardService::set_key_mapping(
+                        target_layer,
+                        target_slot,
+                        reset_default_code,
+                    )
+                },
+            );
+        },
+        cx,
+    );
 
     let assign_button = Dashboard::primary_button(
         ("macro-assign-cta", target_slot),
@@ -1044,6 +1074,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                             .child("Writing macro to keyboard…"),
                                     ),
                             )
+                        })
+                        .when(current_binding_is_macro, |row| {
+                            row.child(reset_key_button)
                         })
                         .child(assign_button),
                 ),
