@@ -2569,20 +2569,25 @@ fn wake_receiver(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
     Err("Keyboard did not answer within 5s. Wake the G75 Pro and try again.".into())
 }
 
-fn with_bluetooth_read_retry<T>(
+fn with_receiver_read_retry<T>(
     device: &hidapi::HidDevice,
     mut read: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
     match read() {
         Ok(value) => Ok(value),
-        Err(first_error) if is_bluetooth_device(device) => {
+        Err(first_error) => {
             // BLE drops notifications and a sleeping/waking keyboard can leave
-            // one read incomplete. One clean retry recovers without masking a
-            // persistent mismatch.
+            // one read incomplete. A dongle read can likewise miss a reply
+            // while the keyboard is waking. One clean retry (re-waking the
+            // dongle path first) recovers without masking a persistent mismatch.
             std::thread::sleep(Duration::from_millis(150));
+            if !is_bluetooth_device(device)
+                && let Err(wake_error) = wake_receiver(device)
+            {
+                return Err(format!("{first_error} (wake retry failed: {wake_error})"));
+            }
             read().map_err(|second_error| format!("{second_error} (retried: {first_error})"))
         }
-        Err(error) => Err(error),
     }
 }
 
@@ -2592,7 +2597,7 @@ fn read_assembled(
     expected_len: usize,
     label: &str,
 ) -> Result<Vec<u8>, String> {
-    with_bluetooth_read_retry(device, || {
+    with_receiver_read_retry(device, || {
         let result = read_receiver_payload(device, command)?;
         let total = result
             .count
@@ -2660,7 +2665,7 @@ fn modify_receiver_verified(
 }
 
 fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
-    with_bluetooth_read_retry(device, || {
+    with_receiver_read_retry(device, || {
         wake_receiver(device)?;
         let _ = read_receiver_payload(device, PERFORMANCE_READ)?;
         let result = read_receiver_payload_with_request(
@@ -2694,7 +2699,7 @@ fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, Stri
 }
 
 fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>, String> {
-    with_bluetooth_read_retry(device, || {
+    with_receiver_read_retry(device, || {
         let request = crate::protocol::receiver_key_layer_read_request(layer)?;
         let result = read_receiver_payload_with_request(
             device,
