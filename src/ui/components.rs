@@ -11,11 +11,7 @@ pub(super) enum KeyboardViewMode {
 impl Dashboard {
     pub(super) fn save_local_library(&mut self, cx: &mut Context<Dashboard>) {
         match self.library.save() {
-            Ok(()) => {
-                self.library_message =
-                    "Saved on this Mac. Use Apply to Keyboard or Save & Assign to write changes to the keyboard."
-                        .into();
-            }
+            Ok(()) => self.library_message.clear(),
             Err(error) => self.library_message = error,
         }
         cx.notify();
@@ -50,19 +46,13 @@ impl Dashboard {
                         this.brightness = Some(snapshot.brightness);
                         this.device_state = Some(snapshot);
                         this.state_status = OperationStatus::Ok;
-                        this.state_message = "Keyboard settings refreshed.".into();
                         this.control_status = OperationStatus::Ok;
                         this.control_message = success.into();
                     }
                     Ok(Err(refresh_error)) => {
                         this.state_status = OperationStatus::Warning;
-                        this.state_message = format!(
-                            "Change saved, but keyboard state refresh failed: {refresh_error}"
-                        );
                         this.control_status = OperationStatus::Warning;
-                        this.control_message = format!(
-                            "{success} Refresh failed: {refresh_error}"
-                        );
+                        this.control_message = format!("{success} Refresh failed: {refresh_error}");
                     }
                     Err(error) => {
                         this.control_status = OperationStatus::Error;
@@ -82,7 +72,6 @@ impl Dashboard {
         }
         self.reading_state = true;
         self.state_status = OperationStatus::Busy;
-        self.state_message = "Reading keyboard settings…".into();
         self.control_status = OperationStatus::Busy;
         self.control_message = "Reading keyboard settings…".into();
         let task = cx
@@ -97,13 +86,11 @@ impl Dashboard {
                         this.brightness = Some(state.brightness);
                         this.device_state = Some(state);
                         this.state_status = OperationStatus::Ok;
-                        this.state_message = "Keyboard settings refreshed.".into();
                         this.control_status = OperationStatus::Ok;
                         this.control_message = "Keyboard synced.".into();
                     }
                     Err(error) => {
                         this.state_status = OperationStatus::Error;
-                        this.state_message = error.clone();
                         this.control_status = OperationStatus::Error;
                         this.control_message = error;
                     }
@@ -238,10 +225,7 @@ impl Dashboard {
             .font_weight(FontWeight::MEDIUM)
             .text_color(gpui::rgb(RED))
             .cursor_pointer()
-            .hover(|s| {
-                s.bg(gpui::rgb(RED_SURFACE))
-                    .border_color(gpui::rgb(RED))
-            })
+            .hover(|s| s.bg(gpui::rgb(RED_SURFACE)).border_color(gpui::rgb(RED)))
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .child(label)
             .into_any_element()
@@ -332,7 +316,11 @@ impl Dashboard {
                 };
                 let led_bar_color = match mode {
                     KeyboardViewMode::PerKeyRgb => {
-                        if led_color != 0 { led_color } else { BORDER }
+                        if led_color != 0 {
+                            led_color
+                        } else {
+                            BORDER
+                        }
                     }
                     _ => {
                         if selected {
@@ -475,12 +463,7 @@ impl Dashboard {
                             .child(title),
                     )
                     .when(!hint.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .text_xs()
-                                .text_color(gpui::rgb(MUTED))
-                                .child(hint),
-                        )
+                        col.child(div().text_xs().text_color(gpui::rgb(MUTED)).child(hint))
                     }),
             )
             .when_some(right, |row, right| {

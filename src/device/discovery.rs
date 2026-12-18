@@ -50,7 +50,17 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
                     .into_iter()
                     .collect::<Vec<_>>()
                     .join(" · ");
-                let permission = if (vendor_id == 0x258a && product_id == 0x010c)
+                let is_bluetooth = vendor_id == 0x3554 && product_id == 0xfa07;
+                let permission = if is_bluetooth {
+                    let has_vendor = usage_records
+                        .iter()
+                        .any(|(_, page, usage)| *page == 0xff02 && *usage == 0x0002);
+                    if has_vendor {
+                        "Bluetooth open · MCHOSE G75 Pro".to_string()
+                    } else {
+                        "Bluetooth vendor collection not available".to_string()
+                    }
+                } else if (vendor_id == 0x258a && product_id == 0x010c)
                     || (vendor_id == 0x41e4 && product_id == 0x2001)
                 {
                     let target_page = if vendor_id == 0x41e4 { 0xff02 } else { 0xff00 };

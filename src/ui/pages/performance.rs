@@ -180,14 +180,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             response_chip,
         ))
         .child(rows(vec![
-            setting_row(
-                "Polling rate",
-                "Report frequency over USB-C and 2.4 GHz",
-                rate_buttons,
-            ),
+            setting_row("Polling rate", "Report frequency", rate_buttons),
             setting_row(
                 "Latency",
-                "Choose Speed for lowest latency or Standard",
+                "Speed (low latency) or Standard",
                 latency_buttons,
             ),
         ]));
@@ -203,18 +199,14 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .child(rows(vec![
             setting_row(
                 "Operating mode",
-                "Mac mode uses the built-in layout; Windows / Custom enables remaps",
+                "Mac layout or remappable Windows / Custom mode",
                 mac_buttons,
             ),
-            setting_row(
-                "Windows key",
-                "Prevents accidental Windows key presses",
-                win_buttons,
-            ),
+            setting_row("Windows key", "Lock the Windows key", win_buttons),
         ]))
         .when(mac_active, |card| {
             card.child(Dashboard::notice(
-                "Mac mode is active. Remaps and macros on the Default Layer are paused until you switch back to Windows / Custom.",
+                "Mac mode is active. Default Layer remaps and macros are paused.",
                 AMBER,
                 AMBER_SURFACE,
             ))
@@ -228,14 +220,14 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         ))
         .child(setting_row(
             "Sleep after",
-            "Idle minutes before the keyboard powers down",
+            "Idle time before sleep",
             sleep_buttons,
         ))
         .child(
             div()
                 .text_xs()
                 .text_color(gpui::rgb(MUTED))
-                .child("Sleep applies on the 2.4 GHz connection. USB-C keeps the keyboard awake."),
+                .child("Applies on Bluetooth and 2.4 GHz. USB-C keeps the keyboard awake."),
         );
 
     let maintenance_card = Dashboard::card()
@@ -265,7 +257,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             div()
                                 .text_xs()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Factory restore writes the original G75 Pro layout to every key on the Default Layer. Fn and Fn2 layers, lighting, and saved profiles are left untouched."),
+                                .child("Restores the original Default Layer layout. Fn layers, lighting, and profiles are untouched."),
                         ),
                 )
                 .child(
@@ -286,7 +278,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .w_full()
         .when(snapshot.is_none(), |page| {
             page.child(Dashboard::notice(
-                "Connect and sync the G75 Pro to view and change settings. Every change is verified against the keyboard.",
+                "Connect and sync the G75 Pro to change settings.",
                 AMBER,
                 AMBER_SURFACE,
             ))
@@ -334,12 +326,7 @@ fn setting_row(
                         .text_color(gpui::rgb(TEXT))
                         .child(label),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(gpui::rgb(MUTED))
-                        .child(hint),
-                ),
+                .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(hint)),
         )
         .child(
             div()
@@ -384,12 +371,7 @@ fn summary_strip(items: Vec<(&'static str, String)>) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(gpui::rgb(MUTED))
-                        .child(label),
-                )
+                .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(label))
                 .child(
                     div()
                         .text_sm()
@@ -488,19 +470,15 @@ fn restore_controls(armed: bool, cx: &mut Context<Dashboard>) -> gpui::Div {
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            div()
-                .flex()
-                .child(Dashboard::secondary_button(
-                    ("perf-reset-arm", 0),
-                    "Restore default key mapping",
-                    |this, cx| {
-                        this.confirm_factory_reset = true;
-                        cx.notify();
-                    },
-                    cx,
-                )),
-        )
+        .child(div().flex().child(Dashboard::secondary_button(
+            ("perf-reset-arm", 0),
+            "Restore default key mapping",
+            |this, cx| {
+                this.confirm_factory_reset = true;
+                cx.notify();
+            },
+            cx,
+        )))
         .child(
             div()
                 .text_xs()

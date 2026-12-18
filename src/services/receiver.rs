@@ -11,6 +11,24 @@ const KEY_DATA_LEN: usize = KEY_RECORDS * 4;
 
 static RECEIVER_TRANSACTION: Mutex<()> = Mutex::new(());
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
+const RETRY_ATTEMPTS: usize = 40;
+const RETRY_GAP: Duration = Duration::from_millis(150);
+const RETRY_WINDOW: Duration = Duration::from_secs(2);
+const RETRY_IDLE: Duration = Duration::from_millis(180);
+const RETRY_TOTAL: Duration = Duration::from_secs(20);
+/// Bluetooth HID drops packets when the keyboard bursts a multi-packet reply.
+/// Nothing on the host side recovers a dropped notification, so a Bluetooth
+/// read keeps asking at roughly the connection interval and assembles the
+/// reply from the union of every packet that does arrive.
+const BLE_REQUEST_INTERVAL: Duration = Duration::from_millis(15);
+const BLE_READ_POLL_MS: i32 = 4;
+const BLE_READ_NO_REPLY: Duration = Duration::from_millis(2500);
+const BLE_READ_STALL: Duration = Duration::from_secs(8);
+const BLE_READ_TOTAL: Duration = Duration::from_secs(20);
+const BLE_TRANSIENT_ERRORS: usize = 8;
+const ACK_ATTEMPTS: usize = 6;
+const ACK_WINDOW: Duration = Duration::from_millis(600);
+const ACK_GAP: Duration = Duration::from_millis(60);
 const BATTERY_READ: u8 = 0x4a;
 const PERFORMANCE_READ: u8 = 0x44;
 const PERFORMANCE_WRITE: u8 = 0x04;
@@ -281,8 +299,13 @@ pub(crate) fn read_key_layers() -> Result<String, String> {
     let mut output = vec![label];
     for layer in 0..=2 {
         let request = crate::protocol::receiver_key_layer_read_request(layer)?;
-        let result =
-            read_receiver_payload_with_request(&device, request, KEY_READ, &[KEY_READ], Some(layer))?;
+        let result = read_receiver_payload_with_request(
+            &device,
+            request,
+            KEY_READ,
+            &[KEY_READ],
+            Some(layer),
+        )?;
         let Some(total) = result.count else {
             output.push(format!("Layer {layer}: no reply."));
             continue;
@@ -310,7 +333,11 @@ pub(crate) fn read_key_layers() -> Result<String, String> {
         let reserved_tail = if bytes.len() >= 504 {
             format!("{:02x?}", &bytes[KEY_DATA_LEN..504])
         } else {
-            format!("{:02x?} (truncated, {} bytes)", &bytes[KEY_DATA_LEN..], bytes.len() - KEY_DATA_LEN)
+            format!(
+                "{:02x?} (truncated, {} bytes)",
+                &bytes[KEY_DATA_LEN..],
+                bytes.len() - KEY_DATA_LEN
+            )
         };
         output.push(format!(
             "Layer {layer}: {}/{} packets, {} bytes; {populated} populated key records; HID A usage at slots [{}]; reserved tail {}; raw {:02x?}",
@@ -513,8 +540,7 @@ pub(super) fn local_macro_to_sequence(
                 if let Some(previous) = events.last_mut() {
                     previous.delay_ms = previous.delay_ms.saturating_add(u32::from(*delay));
                 } else {
-                    pending_leading_delay =
-                        pending_leading_delay.saturating_add(u32::from(*delay));
+                    pending_leading_delay = pending_leading_delay.saturating_add(u32::from(*delay));
                 }
             }
         }
@@ -890,9 +916,10 @@ pub(super) fn read_control_state() -> Result<KeyboardSnapshot, String> {
         .and_then(|raw| crate::protocol::decode_macro_table(&raw).ok())
         .map(|macros| macros.into_iter().map(|m| m.name).collect())
         .unwrap_or_default();
+    let is_bluetooth = label.starts_with("Bluetooth");
     build_snapshot(
-        label,
         true,
+        is_bluetooth,
         battery,
         perf,
         colors_raw,
@@ -1041,7 +1068,10 @@ pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String
                 128,
                 PERFORMANCE_WRITE,
                 validate_performance_block,
-                |block| { *block = original_perf; Ok(()) },
+                |block| {
+                    *block = original_perf;
+                    Ok(())
+                },
                 "performance rollback",
             )
         {
@@ -1119,7 +1149,10 @@ pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<(), String> {
                 128,
                 PERFORMANCE_WRITE,
                 validate_performance_block,
-                |block| { *block = original_perf; Ok(()) },
+                |block| {
+                    *block = original_perf;
+                    Ok(())
+                },
                 "performance rollback",
             )
         {
@@ -1171,8 +1204,7 @@ pub(super) fn restore_layer_defaults(
         layer,
         &key_write_payload(&original[..KEY_DATA_LEN]),
     );
-    let restore_readback = restore_write
-        .and_then(|()| read_key_layer_table(&device, layer));
+    let restore_readback = restore_write.and_then(|()| read_key_layer_table(&device, layer));
     match restore_readback {
         Ok(readback) if readback[..KEY_DATA_LEN] == original[..KEY_DATA_LEN] => Err(format!(
             "Restoring key layer {layer} defaults failed readback; previous layer restored and verified."
@@ -1291,7 +1323,10 @@ pub(super) fn apply_profile_blocks(profile: &LocalProfile) -> Result<(), String>
                 378,
                 DIY_RGB_WRITE,
                 |_| Ok(()),
-                |b| { *b = orig_rgb; Ok(()) },
+                |b| {
+                    *b = orig_rgb;
+                    Ok(())
+                },
                 "profile RGB rollback",
             )
         {
@@ -1313,7 +1348,10 @@ pub(super) fn apply_profile_blocks(profile: &LocalProfile) -> Result<(), String>
                 490,
                 LIGHT_COLOR_WRITE,
                 |_| Ok(()),
-                |b| { *b = orig_light; Ok(()) },
+                |b| {
+                    *b = orig_light;
+                    Ok(())
+                },
                 "profile lighting rollback",
             )
         {
@@ -1326,16 +1364,24 @@ pub(super) fn apply_profile_blocks(profile: &LocalProfile) -> Result<(), String>
                 128,
                 PERFORMANCE_WRITE,
                 validate_performance_block,
-                |b| { *b = orig_perf; Ok(()) },
+                |b| {
+                    *b = orig_perf;
+                    Ok(())
+                },
                 "profile performance rollback",
             )
         {
             rb_errors.push(format!("performance: {e}"));
         }
         return if rb_errors.is_empty() {
-            Err(format!("Profile apply failed ({err}); previous configuration restored and verified."))
+            Err(format!(
+                "Profile apply failed ({err}); previous configuration restored and verified."
+            ))
         } else {
-            Err(format!("Profile apply failed ({err}); rollback needs attention: {}", rb_errors.join("; ")))
+            Err(format!(
+                "Profile apply failed ({err}); rollback needs attention: {}",
+                rb_errors.join("; ")
+            ))
         };
     }
     Ok(())
@@ -1433,10 +1479,7 @@ fn wake_receiver(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
             std::thread::sleep(Duration::from_millis(200));
         }
     }
-    Err(
-        "Keyboard receiver did not answer within 5s. Tap a key to wake the G75 Pro and try again."
-            .into(),
-    )
+    Err("Keyboard did not answer within 5s. Wake the G75 Pro and try again.".into())
 }
 
 fn read_assembled(
@@ -1497,8 +1540,8 @@ fn modify_receiver_verified(
     if restore_write.is_ok() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    let restore = restore_write
-        .and_then(|()| read_assembled(device, read_command, expected_len, label));
+    let restore =
+        restore_write.and_then(|()| read_assembled(device, read_command, expected_len, label));
     match restore {
         Ok(value) if value == original => Err(format!(
             "{label} readback failed ({readback:?}); original block restored and verified."
@@ -1584,42 +1627,60 @@ fn write_receiver_packets(
     layer: u8,
     payload: &[u8],
 ) -> Result<(), String> {
+    let total_packets = payload.len().div_ceil(14);
     for (sequence, packet) in crate::protocol::receiver_write_packets(command, layer, payload)
         .iter()
         .enumerate()
     {
-        device.send_output_report(packet).map_err(|error| {
-            format!("Receiver 0x{command:02X} write packet {sequence} failed: {error}")
-        })?;
-        let deadline = Instant::now() + Duration::from_millis(800);
-        let mut report = [0u8; 64];
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(format!(
-                    "No ACK for receiver 0x{command:02X} packet {sequence}."
-                ));
+        let mut acknowledged = false;
+        let mut last_error = None;
+        for attempt in 0..ACK_ATTEMPTS {
+            if let Err(error) = device.send_output_report(packet) {
+                last_error = Some(format!("send failed: {error}"));
+            } else {
+                let deadline = Instant::now() + ACK_WINDOW;
+                let mut report = [0u8; 64];
+                while Instant::now() < deadline {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    match device
+                        .read_timeout(&mut report, remaining.as_millis().clamp(1, 250) as i32)
+                    {
+                        Ok(0) => continue,
+                        Ok(received) => {
+                            let Ok(ack) = crate::protocol::parse_receiver_packet(
+                                &report[..received],
+                                command,
+                            ) else {
+                                continue;
+                            };
+                            if ack.sequence == sequence && ack.count == total_packets {
+                                acknowledged = true;
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            last_error = Some(format!("ACK read failed: {error}"));
+                            break;
+                        }
+                    }
+                }
             }
-            let received = device
-                .read_timeout(
-                    &mut report,
-                    remaining.as_millis().min(i32::MAX as u128) as i32,
-                )
-                .map_err(|error| {
-                    format!("Reading receiver 0x{command:02X} ACK {sequence} failed: {error}")
-                })?;
-            if received == 0 {
-                return Err(format!(
-                    "No ACK for receiver 0x{command:02X} packet {sequence}."
-                ));
-            }
-            let Ok(ack) = crate::protocol::parse_receiver_packet(&report[..received], command)
-            else {
-                continue;
-            };
-            if ack.sequence == sequence && ack.count == payload.len().div_ceil(14) {
+            if acknowledged {
                 break;
             }
+            if attempt + 1 < ACK_ATTEMPTS {
+                std::thread::sleep(ACK_GAP);
+            }
+        }
+        if !acknowledged {
+            return Err(match last_error {
+                Some(error) => format!(
+                    "No ACK for receiver 0x{command:02X} packet {sequence} after {ACK_ATTEMPTS} attempts ({error})."
+                ),
+                None => format!(
+                    "No ACK for receiver 0x{command:02X} packet {sequence} after {ACK_ATTEMPTS} attempts."
+                ),
+            });
         }
     }
     Ok(())
@@ -1660,64 +1721,230 @@ fn read_receiver_payload_with_request(
     accepted_replies: &[u8],
     expected_nibble: Option<u8>,
 ) -> Result<ReadResult, String> {
-    device
-        .send_output_report(&request)
-        .map_err(|error| format!("Receiver read command 0x{command:02X} send failed: {error}"))?;
-
-    let deadline = Instant::now() + RESPONSE_TIMEOUT;
+    if is_bluetooth_device(device) {
+        return read_receiver_payload_bluetooth(
+            device,
+            request,
+            command,
+            accepted_replies,
+            expected_nibble,
+        );
+    }
+    let started = Instant::now();
     let mut count = None;
     let mut packets = BTreeMap::new();
     let mut raw_packets = Vec::new();
     let mut observed_reports = Vec::new();
-    while Instant::now() < deadline {
-        let mut report = [0u8; 64];
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as i32;
-        let received = device
-            .read_timeout(&mut report, timeout_ms.max(1))
-            .map_err(|error| format!("Reading receiver command 0x{command:02X} failed: {error}"))?;
-        if received == 0 {
-            break;
-        }
-        if observed_reports.len() < 8 {
-            observed_reports.push(report[..received].to_vec());
-        }
-        let Ok(parsed) = crate::protocol::parse_receiver_packet_any(&report[..received]) else {
-            continue;
+    let mut attempts = 0;
+    let mut saw_any = false;
+
+    while attempts < RETRY_ATTEMPTS && started.elapsed() < RETRY_TOTAL {
+        attempts += 1;
+        device.send_output_report(&request).map_err(|error| {
+            format!("Receiver read command 0x{command:02X} send failed: {error}")
+        })?;
+
+        // Give the first attempt the full wake window. Later attempts only need
+        // to recover the packets that the first burst lost.
+        let attempt_timeout = if attempts == 1 {
+            RESPONSE_TIMEOUT
+        } else {
+            RETRY_WINDOW
         };
-        if !accepted_replies.contains(&parsed.command) {
-            continue;
-        }
-        if let Some(expected) = expected_nibble
-            && parsed.layer_or_page != expected
-        {
-            continue;
-        }
-        if count.is_some_and(|expected| expected != parsed.count) {
-            return Err(format!(
-                "Receiver command 0x{command:02X} changed packet count during one read."
-            ));
-        }
-        count = Some(parsed.count);
-        if parsed.count == 0 {
-            raw_packets.push(parsed.raw);
-            break;
-        }
-        if let Some(previous) = packets.get(&parsed.sequence) {
-            if previous != &parsed.payload {
+        let attempt_start = Instant::now();
+        let mut last_data: Option<Instant> = None;
+        let mut saw_this_attempt = false;
+
+        loop {
+            if attempt_start.elapsed() >= attempt_timeout {
+                break;
+            }
+            let timeout_ms = if last_data.is_some() { 40 } else { 120 };
+            let mut report = [0u8; 64];
+            let received = device
+                .read_timeout(&mut report, timeout_ms)
+                .map_err(|error| {
+                    format!("Reading receiver command 0x{command:02X} failed: {error}")
+                })?;
+            if received == 0 {
+                if last_data.is_some_and(|at| at.elapsed() >= RETRY_IDLE) {
+                    break;
+                }
+                continue;
+            }
+            saw_this_attempt = true;
+            saw_any = true;
+            last_data = Some(Instant::now());
+            if observed_reports.len() < 8 {
+                observed_reports.push(report[..received].to_vec());
+            }
+            let Ok(parsed) = crate::protocol::parse_receiver_packet_any(&report[..received]) else {
+                continue;
+            };
+            if !accepted_replies.contains(&parsed.command) {
+                continue;
+            }
+            if let Some(expected) = expected_nibble
+                && parsed.layer_or_page != expected
+            {
+                continue;
+            }
+            if count.is_some_and(|expected| expected != parsed.count) {
                 return Err(format!(
-                    "Receiver command 0x{command:02X} packet {} changed during the same read.",
-                    parsed.sequence
+                    "Receiver command 0x{command:02X} changed packet count during one read."
                 ));
             }
-        } else {
-            packets.insert(parsed.sequence, parsed.payload);
-            raw_packets.push(parsed.raw);
+            count = Some(parsed.count);
+            if parsed.count == 0 {
+                raw_packets.push(parsed.raw);
+                break;
+            }
+            if let Some(previous) = packets.get(&parsed.sequence) {
+                if previous != &parsed.payload {
+                    return Err(format!(
+                        "Receiver command 0x{command:02X} packet {} changed during the same read.",
+                        parsed.sequence
+                    ));
+                }
+            } else {
+                packets.insert(parsed.sequence, parsed.payload);
+                raw_packets.push(parsed.raw);
+            }
+            if packets.len() == count.unwrap_or_default() {
+                break;
+            }
         }
-        if packets.len() == count.unwrap_or_default() {
+
+        if packets.len() == count.unwrap_or_default() && count.is_some() {
+            break;
+        }
+        if !saw_this_attempt && !saw_any {
+            // No reply at all: the keyboard is asleep or out of range.
+            break;
+        }
+        if attempts < RETRY_ATTEMPTS && started.elapsed() < RETRY_TOTAL {
+            std::thread::sleep(RETRY_GAP);
+        }
+    }
+
+    Ok(ReadResult {
+        count,
+        packets,
+        raw_packets,
+        observed_reports,
+    })
+}
+
+fn is_bluetooth_device(device: &hidapi::HidDevice) -> bool {
+    device
+        .get_device_info()
+        .is_ok_and(|info| matches!(info.bus_type(), hidapi::BusType::Bluetooth))
+}
+
+fn read_receiver_payload_bluetooth(
+    device: &hidapi::HidDevice,
+    request: [u8; 20],
+    command: u8,
+    accepted_replies: &[u8],
+    expected_nibble: Option<u8>,
+) -> Result<ReadResult, String> {
+    // Drop any notifications still queued from the previous read so they
+    // cannot be mistaken for the reply to this request.
+    let mut stale = [0u8; 64];
+    for _ in 0..64 {
+        match device.read_timeout(&mut stale, 0) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let started = Instant::now();
+    let mut count = None;
+    let mut packets = BTreeMap::new();
+    let mut raw_packets = Vec::new();
+    let mut observed_reports = Vec::new();
+    let mut next_send = started;
+    let mut last_progress = started;
+    let mut complete = false;
+    let mut consecutive_send_errors = 0usize;
+    let mut consecutive_read_errors = 0usize;
+
+    while !complete && started.elapsed() < BLE_READ_TOTAL {
+        if Instant::now() >= next_send {
+            match device.send_output_report(&request) {
+                Ok(()) => consecutive_send_errors = 0,
+                Err(error) => {
+                    consecutive_send_errors += 1;
+                    if consecutive_send_errors >= BLE_TRANSIENT_ERRORS {
+                        return Err(format!(
+                            "Receiver read command 0x{command:02X} send failed: {error}"
+                        ));
+                    }
+                }
+            }
+            next_send = Instant::now() + BLE_REQUEST_INTERVAL;
+        }
+
+        let mut report = [0u8; 64];
+        match device.read_timeout(&mut report, BLE_READ_POLL_MS) {
+            Ok(0) => {
+                consecutive_read_errors = 0;
+            }
+            Ok(received) => {
+                consecutive_read_errors = 0;
+                if observed_reports.len() < 8 {
+                    observed_reports.push(report[..received].to_vec());
+                }
+                if let Ok(parsed) = crate::protocol::parse_receiver_packet_any(&report[..received])
+                {
+                    let accepted = accepted_replies.contains(&parsed.command)
+                        && expected_nibble.is_none_or(|expected| parsed.layer_or_page == expected);
+                    if accepted {
+                        if count.is_some_and(|expected| expected != parsed.count) {
+                            return Err(format!(
+                                "Receiver command 0x{command:02X} changed packet count during one read."
+                            ));
+                        }
+                        count = Some(parsed.count);
+                        if parsed.count == 0 {
+                            raw_packets.push(parsed.raw);
+                            complete = true;
+                        } else if let Some(previous) = packets.get(&parsed.sequence) {
+                            if previous != &parsed.payload {
+                                return Err(format!(
+                                    "Receiver command 0x{command:02X} packet {} changed during the same read.",
+                                    parsed.sequence
+                                ));
+                            }
+                        } else {
+                            packets.insert(parsed.sequence, parsed.payload);
+                            raw_packets.push(parsed.raw);
+                            last_progress = Instant::now();
+                            if packets.len() == parsed.count {
+                                complete = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                consecutive_read_errors += 1;
+                if consecutive_read_errors >= BLE_TRANSIENT_ERRORS {
+                    return Err(format!(
+                        "Reading receiver command 0x{command:02X} failed: {error}"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        let elapsed = started.elapsed();
+        if count.is_none() && elapsed >= BLE_READ_NO_REPLY
+            || last_progress.elapsed() >= BLE_READ_STALL
+        {
             break;
         }
     }
+
     Ok(ReadResult {
         count,
         packets,

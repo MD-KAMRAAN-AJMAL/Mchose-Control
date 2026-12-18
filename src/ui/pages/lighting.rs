@@ -133,13 +133,7 @@ fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(
-                    div()
-                        .w(px(12.))
-                        .h(px(12.))
-                        .rounded_md()
-                        .bg(cobalt(0.22)),
-                )
+                .child(div().w(px(12.)).h(px(12.)).rounded_md().bg(cobalt(0.22)))
                 .child(
                     div()
                         .w(px(20.))
@@ -157,13 +151,7 @@ fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
                                 .bg(gpui::rgb(ACCENT)),
                         ),
                 )
-                .child(
-                    div()
-                        .w(px(12.))
-                        .h(px(12.))
-                        .rounded_md()
-                        .bg(cobalt(0.22)),
-                ),
+                .child(div().w(px(12.)).h(px(12.)).rounded_md().bg(cobalt(0.22))),
         ),
         // Rain — staggered vertical drops.
         5 => {
@@ -272,13 +260,7 @@ fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
             for (height, alpha) in [(6., 0.4), (14., 0.7), (22., 1.0), (14., 0.7), (6., 0.4)] {
                 bars.push(preview_bar(4., height, alpha));
             }
-            stage.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(bars),
-            )
+            stage.child(div().flex().items_center().gap(px(4.)).children(bars))
         }
         // Shadow — a lit key with offset trailing echoes.
         12 => stage
@@ -396,13 +378,7 @@ fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
             for (height, alpha) in [(24., 0.95), (18., 0.7), (12., 0.45), (6., 0.25)] {
                 bars.push(preview_bar(5., height, alpha));
             }
-            stage.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(bars),
-            )
+            stage.child(div().flex().items_center().gap(px(4.)).children(bars))
         }
         // Bloom — petals radiating from a lit center.
         17 => stage
@@ -553,12 +529,11 @@ impl Dashboard {
                     .justify_between()
                     .cursor_pointer()
                     .hover(|s| {
-                        s.border_color(gpui::rgb(ACCENT))
-                            .bg(gpui::rgb(if selected {
-                                ACCENT_SURFACE
-                            } else {
-                                PANEL_HOVER
-                            }))
+                        s.border_color(gpui::rgb(ACCENT)).bg(gpui::rgb(if selected {
+                            ACCENT_SURFACE
+                        } else {
+                            PANEL_HOVER
+                        }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         Self::run_control_action(
@@ -653,46 +628,40 @@ impl Dashboard {
         // ── Brightness + Motion & Color controls ─────────────────────────────
         let mut brightness_buttons = Vec::new();
         for level in 1..=9u8 {
-            brightness_buttons.push(
-                div().flex_1().min_w(px(0.)).child(Self::pill_button(
-                    ("light-bri", usize::from(level)),
-                    format!("{level}"),
-                    active_brightness == level,
-                    move |this, cx| {
-                        Self::run_control_action(
-                            this,
-                            cx,
-                            "Updating brightness level…",
-                            "Brightness updated.",
-                            move || {
-                                crate::services::KeyboardService::set_lighting_brightness(level)
-                            },
-                        );
-                    },
-                    cx,
-                )),
-            );
+            brightness_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
+                ("light-bri", usize::from(level)),
+                format!("{level}"),
+                active_brightness == level,
+                move |this, cx| {
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Updating brightness level…",
+                        "Brightness updated.",
+                        move || crate::services::KeyboardService::set_lighting_brightness(level),
+                    );
+                },
+                cx,
+            )));
         }
 
         let mut speed_buttons = Vec::new();
         for speed in 0..=4u8 {
-            speed_buttons.push(
-                div().flex_1().min_w(px(0.)).child(Self::pill_button(
-                    ("light-spd", usize::from(speed)),
-                    format!("{}", speed + 1),
-                    active_speed == speed,
-                    move |this, cx| {
-                        Self::run_control_action(
-                            this,
-                            cx,
-                            "Updating animation speed…",
-                            "Animation speed updated.",
-                            move || crate::services::KeyboardService::set_lighting_speed(speed),
-                        );
-                    },
-                    cx,
-                )),
-            );
+            speed_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
+                ("light-spd", usize::from(speed)),
+                format!("{}", speed + 1),
+                active_speed == speed,
+                move |this, cx| {
+                    Self::run_control_action(
+                        this,
+                        cx,
+                        "Updating animation speed…",
+                        "Animation speed updated.",
+                        move || crate::services::KeyboardService::set_lighting_speed(speed),
+                    );
+                },
+                cx,
+            )));
         }
 
         let color_modes = vec![
@@ -749,11 +718,7 @@ impl Dashboard {
                     .cursor_pointer()
                     .hover(|s| {
                         s.border_color(gpui::rgb(if active { ACCENT } else { BORDER_STRONG }))
-                            .bg(gpui::rgb(if active {
-                                ACCENT_SURFACE
-                            } else {
-                                PANEL_HOVER
-                            }))
+                            .bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL_HOVER }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         Self::run_control_action(
@@ -812,16 +777,12 @@ impl Dashboard {
                     .gap_2()
                     .cursor_pointer()
                     .hover(|s| {
-                        s.border_color(gpui::rgb(if selected {
-                            ACCENT
-                        } else {
-                            BORDER_STRONG
-                        }))
-                        .bg(gpui::rgb(if selected {
-                            ACCENT_SURFACE
-                        } else {
-                            PANEL_HOVER
-                        }))
+                        s.border_color(gpui::rgb(if selected { ACCENT } else { BORDER_STRONG }))
+                            .bg(gpui::rgb(if selected {
+                                ACCENT_SURFACE
+                            } else {
+                                PANEL_HOVER
+                            }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.rgb_brush = rgb;
@@ -896,7 +857,7 @@ impl Dashboard {
                 Self::card()
                     .child(Self::card_header(
                         "Lighting effect",
-                        "Choose an effect for your keyboard",
+                        "Choose a lighting effect",
                         Some(summary.into_any_element()),
                     ))
                     .child(
@@ -919,7 +880,7 @@ impl Dashboard {
                             .min_w(px(300.))
                             .child(Self::card_header(
                                 "Brightness",
-                                "Backlight brightness from 1 to 9",
+                                "Backlight level",
                                 Some(
                                     Self::status_chip(
                                         format!("{active_brightness} / 9"),
@@ -968,7 +929,7 @@ impl Dashboard {
                                             .bg(gpui::rgb(PANEL_2))
                                             .text_xs()
                                             .text_color(gpui::rgb(MUTED))
-                                            .child("Animation speed is not configurable for this effect.")
+                                            .child("No speed control for this effect.")
                                     }),
                             )
                             .child(
@@ -990,7 +951,7 @@ impl Dashboard {
                                             .child(if active_mode == 21 {
                                                 "Set individual key colors in Per-key RGB below."
                                             } else {
-                                                "This effect uses a fixed color palette."
+                                                "Fixed color palette."
                                             })
                                     }),
                             ),
@@ -1002,7 +963,7 @@ impl Dashboard {
                     Self::card()
                         .child(Self::card_header(
                             "Effect color",
-                            "Selecting a swatch switches to single-color mode.",
+                            "Switches to single-color mode.",
                             Some(color_mode_chip),
                         ))
                         .child(
@@ -1019,7 +980,7 @@ impl Dashboard {
                 Self::card()
                     .child(Self::card_header(
                         "Per-key RGB",
-                        "Pick a brush, then click any key to paint it",
+                        "Pick a brush, then click a key",
                         Some(
                             Self::status_chip(
                                 format!("{selected_key_label} · LED {selected_slot:03}"),
@@ -1173,7 +1134,7 @@ impl Dashboard {
                             )),
                     )
                     .child(Self::notice(
-                        "Per-key colors are addressed by LED index. Selecting a key uses its key slot, which matches the community protocol but may vary by firmware. Use − LED / + LED to target an exact LED.",
+                        "Click a key to select its LED slot, or use − LED / + LED.",
                         MUTED,
                         PANEL_2,
                     ))

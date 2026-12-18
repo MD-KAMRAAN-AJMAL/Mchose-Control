@@ -1,7 +1,7 @@
 use super::super::components::KeyboardViewMode;
 use super::super::keyboard_layout::{
-    decode_key_code, physical_key, BASIC_KEY_CHOICES, G75_PRO_KEYS, MEDIA_CHOICES, MOUSE_CHOICES,
-    SHORTCUT_CHOICES, SPECIAL_CHOICES,
+    BASIC_KEY_CHOICES, G75_PRO_KEYS, MEDIA_CHOICES, MOUSE_CHOICES, SHORTCUT_CHOICES,
+    SPECIAL_CHOICES, decode_key_code, physical_key,
 };
 use super::super::*;
 
@@ -116,7 +116,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 decode_key_code(code)
             }
         })
-        .unwrap_or_else(|| "Sync the keyboard to read this key".into());
+        .unwrap_or_else(|| "Sync to read".into());
 
     let mut layer_buttons = Vec::new();
     for index in 0u8..=2 {
@@ -265,10 +265,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let keyboard_card = Dashboard::card()
         .child(Dashboard::card_header(
             "G75 Pro layout",
-            format!(
-                "Click any key to inspect or remap it · {} keys",
-                G75_PRO_KEYS.len()
-            ),
+            "Click a key to inspect or remap",
             None,
         ))
         .child(
@@ -514,21 +511,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         )
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_2xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(gpui::rgb(TEXT))
-                        .child(selected_name),
-                )
-                .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(format!(
-                    "{} layer · {}",
-                    layer_name(layer),
-                    layer_hint(layer)
-                ))),
+                .text_2xl()
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui::rgb(TEXT))
+                .child(selected_name),
         )
         .child(
             div()
@@ -608,7 +594,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             div()
                                 .text_xs()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Changes are written to the keyboard immediately and verified."),
+                                .child("Changes apply immediately."),
                         ),
                 )
                 .child(Dashboard::status_chip(
@@ -685,7 +671,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .is_some_and(|state| state.mac_mode == 2),
             |page| {
                 page.child(Dashboard::notice(
-                    "Mac mode is active. Changing a key on the Default Layer will switch the keyboard to Windows / Custom mode.",
+                    "Mac mode pauses Default Layer remaps. Changing a Default Layer key switches to Windows / Custom mode.",
                     AMBER,
                     AMBER_SURFACE,
                 ))

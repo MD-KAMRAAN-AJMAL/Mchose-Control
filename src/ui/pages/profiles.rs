@@ -77,17 +77,14 @@ fn empty_state() -> gpui::Div {
                 .text_center()
                 .text_xs()
                 .text_color(gpui::rgb(MUTED))
-                .child(
-                    "Sync the keyboard, then click “Save current keyboard state” above to save performance, lighting, and key layers as a profile.",
-                ),
+                .child("Sync the keyboard, then save the current state as a profile."),
         )
 }
 
 pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gpui::Div {
     let save_profile = |this: &mut Dashboard, cx: &mut Context<Dashboard>| {
         let Some(state) = this.device_state.as_ref() else {
-            this.library_message =
-                "Sync the keyboard before saving a profile.".into();
+            this.library_message = "Sync the keyboard before saving a profile.".into();
             cx.notify();
             return;
         };
@@ -270,11 +267,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                         .items_center()
                                         .gap(px(6.))
                                         .child(Dashboard::status_chip(effect, MUTED, PANEL_2))
-                                        .child(Dashboard::status_chip(
-                                            brightness,
-                                            MUTED,
-                                            PANEL_2,
-                                        ))
+                                        .child(Dashboard::status_chip(brightness, MUTED, PANEL_2))
                                         .child(Dashboard::status_chip(polling, MUTED, PANEL_2))
                                         .child(Dashboard::status_chip(latency, MUTED, PANEL_2))
                                         .child(os_chip),
@@ -305,72 +298,62 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         );
     }
 
-    let mut page = div()
-        .flex()
-        .flex_col()
-        .gap_5()
-        .w_full()
-        .child(
-            Dashboard::surface()
-                .w_full()
-                .p_5()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .flex_1()
-                                .min_w(px(280.))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(gpui::rgb(TEXT))
-                                        .child("Saved profiles"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(gpui::rgb(MUTED))
-                                        .child(
-                                            "Profiles store performance, lighting, all three key layers, and per-key RGB on this Mac.",
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .child(Dashboard::status_chip(count_label, MUTED, PANEL_2))
-                                .child(Dashboard::primary_button(
-                                    ("profile-save", 0),
-                                    "Save current keyboard state",
-                                    save_profile,
-                                    cx,
-                                )),
-                        ),
-                )
-                .when(this.device_state.is_none(), |card| {
-                    card.child(Dashboard::notice(
-                        "No synced keyboard state yet. Click Sync Keyboard above before saving a profile.",
-                        AMBER,
-                        AMBER_SURFACE,
-                    ))
-                }),
-        );
+    let mut page = div().flex().flex_col().gap_5().w_full().child(
+        Dashboard::surface()
+            .w_full()
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .min_w(px(280.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui::rgb(TEXT))
+                                    .child("Saved profiles"),
+                            )
+                            .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
+                                "Saved on this Mac. Apply writes a profile to the keyboard.",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(Dashboard::status_chip(count_label, MUTED, PANEL_2))
+                            .child(Dashboard::primary_button(
+                                ("profile-save", 0),
+                                "Save current keyboard state",
+                                save_profile,
+                                cx,
+                            )),
+                    ),
+            )
+            .when(this.device_state.is_none(), |card| {
+                card.child(Dashboard::notice(
+                    "Sync the keyboard before saving a profile.",
+                    AMBER,
+                    AMBER_SURFACE,
+                ))
+            }),
+    );
 
     if profile_count == 0 {
         page = page.child(empty_state());
@@ -390,13 +373,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(Dashboard::section_label("SAVED ON THIS MAC"))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(gpui::rgb(MUTED))
-                                .child("Apply writes a profile to the keyboard"),
-                        ),
+                        .child(Dashboard::section_label("PROFILES")),
                 )
                 .children(profile_cards),
         );

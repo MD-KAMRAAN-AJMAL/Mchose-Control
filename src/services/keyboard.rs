@@ -14,8 +14,8 @@ pub(crate) struct KeyboardService;
 
 #[derive(Clone)]
 pub(crate) struct KeyboardSnapshot {
-    pub(crate) device_label: String,
     pub(crate) is_wireless: bool,
+    pub(crate) is_bluetooth: bool,
     pub(crate) battery_raw: u8,
     pub(crate) battery_status_raw: u8,
     pub(crate) effect_name: &'static str,
@@ -59,10 +59,30 @@ pub(crate) struct LightingCapabilities {
 /// Capabilities per M HUB `lightSetting` matrix for G75 Pro modes `0..=21`.
 pub(crate) fn lighting_capabilities(mode: u8) -> LightingCapabilities {
     match mode {
-        1 => LightingCapabilities { brightness: true, speed: false, color: true, multicolor: true },
-        3 | 16 => LightingCapabilities { brightness: true, speed: true, color: false, multicolor: false },
-        2 | 4 | 5 | 7 | 8 | 10..=13 => LightingCapabilities { brightness: true, speed: true, color: true, multicolor: true },
-        _ => LightingCapabilities { brightness: false, speed: false, color: false, multicolor: false },
+        1 => LightingCapabilities {
+            brightness: true,
+            speed: false,
+            color: true,
+            multicolor: true,
+        },
+        3 | 16 => LightingCapabilities {
+            brightness: true,
+            speed: true,
+            color: false,
+            multicolor: false,
+        },
+        2 | 4 | 5 | 7 | 8 | 10..=13 => LightingCapabilities {
+            brightness: true,
+            speed: true,
+            color: true,
+            multicolor: true,
+        },
+        _ => LightingCapabilities {
+            brightness: false,
+            speed: false,
+            color: false,
+            multicolor: false,
+        },
     }
 }
 
@@ -191,7 +211,9 @@ impl KeyboardService {
     pub(crate) fn set_lighting_multicolor(multi: bool) -> Result<(), String> {
         modify_performance_active(|block| {
             if !lighting_capabilities(block[10]).multicolor {
-                return Err("Current lighting mode does not support single/multi-color switching.".into());
+                return Err(
+                    "Current lighting mode does not support single/multi-color switching.".into(),
+                );
             }
             let offset = light_slot(block[10])
                 .ok_or_else(|| "Current lighting mode has no multi-color setting.".to_string())?;
@@ -352,7 +374,10 @@ impl KeyboardService {
                     key_header,
                     452,
                     |_| Ok(()),
-                    |block| { *block = original_keys; Ok(()) },
+                    |block| {
+                        *block = original_keys;
+                        Ok(())
+                    },
                     |device, block| send_key_layer_block(device, 0, block),
                     "key map rollback",
                 )
@@ -365,7 +390,10 @@ impl KeyboardService {
                     PERFORMANCE_READ,
                     128,
                     validate_performance_block,
-                    |block| { *block = original_perf; Ok(()) },
+                    |block| {
+                        *block = original_perf;
+                        Ok(())
+                    },
                     send_performance_block,
                     "performance rollback",
                 )
@@ -445,7 +473,10 @@ impl KeyboardService {
                     key_header,
                     452,
                     |_| Ok(()),
-                    |block| { *block = original_keys; Ok(()) },
+                    |block| {
+                        *block = original_keys;
+                        Ok(())
+                    },
                     |device, block| send_key_layer_block(device, 0, block),
                     "key map rollback",
                 )
@@ -458,7 +489,10 @@ impl KeyboardService {
                     PERFORMANCE_READ,
                     128,
                     validate_performance_block,
-                    |block| { *block = original_perf; Ok(()) },
+                    |block| {
+                        *block = original_perf;
+                        Ok(())
+                    },
                     send_performance_block,
                     "performance rollback",
                 )
@@ -499,7 +533,11 @@ impl KeyboardService {
         let orig_light = read_vendor_block(&device, LIGHTING_READ, 490)?;
         let mut orig_layers = Vec::with_capacity(3);
         for layer in 0..3u8 {
-            orig_layers.push(read_vendor_block(&device, [0x83, layer, 0, 1, 0, 0xf8, 1], 452)?);
+            orig_layers.push(read_vendor_block(
+                &device,
+                [0x83, layer, 0, 1, 0, 0xf8, 1],
+                452,
+            )?);
         }
         let orig_rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378)?;
 
@@ -575,7 +613,10 @@ impl KeyboardService {
                     [0x86, 0, 0, 1, 0, 0x7a, 1],
                     378,
                     |_| Ok(()),
-                    |b| { *b = orig_rgb; Ok(()) },
+                    |b| {
+                        *b = orig_rgb;
+                        Ok(())
+                    },
                     send_rgb_block,
                     "profile RGB rollback",
                 )
@@ -591,7 +632,10 @@ impl KeyboardService {
                         [0x83, layer, 0, 1, 0, 0xf8, 1],
                         452,
                         |_| Ok(()),
-                        |b| { *b = orig; Ok(()) },
+                        |b| {
+                            *b = orig;
+                            Ok(())
+                        },
                         |d, b| send_key_layer_block(d, layer, b),
                         "profile key layer rollback",
                     ) {
@@ -605,7 +649,10 @@ impl KeyboardService {
                     LIGHTING_READ,
                     490,
                     |_| Ok(()),
-                    |b| { *b = orig_light; Ok(()) },
+                    |b| {
+                        *b = orig_light;
+                        Ok(())
+                    },
                     send_lighting_block,
                     "profile lighting rollback",
                 )
@@ -618,7 +665,10 @@ impl KeyboardService {
                     PERFORMANCE_READ,
                     128,
                     validate_performance_block,
-                    |b| { *b = orig_perf; Ok(()) },
+                    |b| {
+                        *b = orig_perf;
+                        Ok(())
+                    },
                     send_performance_block,
                     "profile performance rollback",
                 )
@@ -626,9 +676,14 @@ impl KeyboardService {
                 rb_errors.push(format!("performance: {e}"));
             }
             return if rb_errors.is_empty() {
-                Err(format!("Profile apply failed ({err}); previous configuration restored and verified."))
+                Err(format!(
+                    "Profile apply failed ({err}); previous configuration restored and verified."
+                ))
             } else {
-                Err(format!("Profile apply failed ({err}); rollback incomplete: {}", rb_errors.join("; ")))
+                Err(format!(
+                    "Profile apply failed ({err}); rollback incomplete: {}",
+                    rb_errors.join("; ")
+                ))
             };
         }
         Ok(())
@@ -663,14 +718,17 @@ impl KeyboardService {
 
         // Read existing macro table via M HUB's getMacro header (0x82) to preserve existing entries.
         const WIRED_MACRO_READ: [u8; 7] = [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00];
-        let original_macros = read_vendor_block(&device, WIRED_MACRO_READ, 512)
-            .unwrap_or_else(|_| vec![0u8; 512]);
+        let original_macros =
+            read_vendor_block(&device, WIRED_MACRO_READ, 512).unwrap_or_else(|_| vec![0u8; 512]);
         let mut existing_macros = decode_macro_table(&original_macros).unwrap_or_default();
 
         // Merge local drafts by name
         for draft in drafts {
             let sequence = super::receiver::local_macro_to_sequence(draft)?;
-            if let Some(existing) = existing_macros.iter_mut().find(|item| item.name == sequence.name) {
+            if let Some(existing) = existing_macros
+                .iter_mut()
+                .find(|item| item.name == sequence.name)
+            {
                 *existing = sequence;
             } else {
                 existing_macros.push(sequence);
@@ -709,7 +767,8 @@ impl KeyboardService {
             // Verify macro table readback if firmware answers M HUB's 0x82 getMacro read.
             if let Ok(macro_readback) = read_vendor_block(&device, WIRED_MACRO_READ, 512) {
                 let mut expected_macros = vec![0u8; 512];
-                expected_macros[..encoded.len().min(512)].copy_from_slice(&encoded[..encoded.len().min(512)]);
+                expected_macros[..encoded.len().min(512)]
+                    .copy_from_slice(&encoded[..encoded.len().min(512)]);
                 if macro_readback != expected_macros {
                     let first_diff = macro_readback
                         .iter()
@@ -772,7 +831,10 @@ impl KeyboardService {
                     PERFORMANCE_READ,
                     128,
                     validate_performance_block,
-                    |block| { *block = perf; Ok(()) },
+                    |block| {
+                        *block = perf;
+                        Ok(())
+                    },
                     send_performance_block,
                     "performance rollback",
                 )
@@ -785,7 +847,10 @@ impl KeyboardService {
                     key_header,
                     452,
                     |_| Ok(()),
-                    |block| { *block = original_keys; Ok(()) },
+                    |block| {
+                        *block = original_keys;
+                        Ok(())
+                    },
                     |device, block| send_key_layer_block(device, layer, block),
                     "key map rollback",
                 )
@@ -793,15 +858,15 @@ impl KeyboardService {
                 rollback_errors.push(format!("key map: {error}"));
             }
             if macro_touched
-                && let Err(error) = send_macro_block(&device, &original_macros)
-                    .and_then(|_| read_vendor_block(&device, WIRED_MACRO_READ, 512)
-                        .and_then(|readback| {
-                            if readback == original_macros {
-                                Ok(())
-                            } else {
-                                Err("Macro table restore differed from captured data.".into())
-                            }
-                        }))
+                && let Err(error) = send_macro_block(&device, &original_macros).and_then(|_| {
+                    read_vendor_block(&device, WIRED_MACRO_READ, 512).and_then(|readback| {
+                        if readback == original_macros {
+                            Ok(())
+                        } else {
+                            Err("Macro table restore differed from captured data.".into())
+                        }
+                    })
+                })
             {
                 rollback_errors.push(format!("macro table: {error}"));
             }
@@ -866,7 +931,10 @@ impl KeyboardService {
                     PERFORMANCE_READ,
                     128,
                     validate_performance_block,
-                    |b| { *b = original_perf; Ok(()) },
+                    |b| {
+                        *b = original_perf;
+                        Ok(())
+                    },
                     send_performance_block,
                     "performance rollback",
                 );
@@ -985,10 +1053,8 @@ impl KeyboardService {
     pub(crate) fn macro_drafts_byte_size(
         drafts: &[crate::services::local_library::LocalMacro],
     ) -> usize {
-        let non_empty: Vec<&crate::services::local_library::LocalMacro> = drafts
-            .iter()
-            .filter(|m| !m.steps.is_empty())
-            .collect();
+        let non_empty: Vec<&crate::services::local_library::LocalMacro> =
+            drafts.iter().filter(|m| !m.steps.is_empty()).collect();
         if non_empty.is_empty() {
             return 0;
         }
@@ -1114,7 +1180,7 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
     let _transaction = DEVICE_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, label) = open_wired_device()?;
+    let (_api, device, _label) = open_wired_device()?;
     let battery = read_vendor_block(&device, [0x87, 0, 0, 1, 0, 2, 0], 2)?;
     let perf = read_vendor_block(&device, PERFORMANCE_READ, 128)?;
     validate_performance_block(&perf)?;
@@ -1128,13 +1194,14 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
         )?);
     }
     let rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], 378)?;
-    let device_macro_names = read_vendor_block(&device, [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00], 512)
-        .ok()
-        .and_then(|raw| decode_macro_table(&raw).ok())
-        .map(|macros| macros.into_iter().map(|m| m.name).collect())
-        .unwrap_or_default();
+    let device_macro_names =
+        read_vendor_block(&device, [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00], 512)
+            .ok()
+            .and_then(|raw| decode_macro_table(&raw).ok())
+            .map(|macros| macros.into_iter().map(|m| m.name).collect())
+            .unwrap_or_default();
     build_snapshot(
-        label,
+        false,
         false,
         battery,
         perf,
@@ -1147,8 +1214,8 @@ fn read_control_state() -> Result<KeyboardSnapshot, String> {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_snapshot(
-    device_label: String,
     is_wireless: bool,
+    is_bluetooth: bool,
     battery: Vec<u8>,
     perf: Vec<u8>,
     colors_raw: Vec<u8>,
@@ -1245,8 +1312,8 @@ pub(super) fn build_snapshot(
         })
         .collect();
     Ok(KeyboardSnapshot {
-        device_label,
         is_wireless,
+        is_bluetooth,
         battery_raw: battery[0],
         battery_status_raw: battery[1],
         effect_name: mode_name,

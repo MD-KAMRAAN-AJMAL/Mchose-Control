@@ -141,12 +141,12 @@ impl Page {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Overview => "Connection, battery, and live keyboard status",
-            Self::Keys => "Remap keys across the Default, Fn, and Fn2 layers",
-            Self::Lighting => "Choose lighting effects, brightness, and per-key colors",
+            Self::Overview => "Connection and keyboard status",
+            Self::Keys => "Remap keys across layers",
+            Self::Lighting => "Effects, brightness, and per-key colors",
             Self::Macros => "Build key sequences and assign them to a key",
-            Self::Performance => "Polling rate, latency, keyboard mode, and sleep",
-            Self::Profiles => "Save and restore full keyboard configurations",
+            Self::Performance => "Polling rate, latency, and sleep",
+            Self::Profiles => "Save and restore configurations",
         }
     }
 }
@@ -156,7 +156,6 @@ struct Dashboard {
     devices: Vec<DeviceSummary>,
     brightness: Option<u8>,
     device_state: Option<crate::services::KeyboardSnapshot>,
-    state_message: String,
     state_status: OperationStatus,
     reading_state: bool,
     action_busy: bool,
@@ -180,10 +179,7 @@ impl Dashboard {
     fn new(devices: Vec<DeviceSummary>, cx: &mut Context<Self>) -> Self {
         let (library, library_message) = match crate::services::local_library::LocalLibrary::load()
         {
-            Ok(library) => (
-                library,
-                "Macros and profiles are stored on this Mac.".into(),
-            ),
+            Ok(library) => (library, String::new()),
             Err(error) => (
                 crate::services::local_library::LocalLibrary::default(),
                 format!("Local library could not be loaded: {error}"),
@@ -195,16 +191,10 @@ impl Dashboard {
             devices,
             brightness: None,
             device_state: None,
-            state_message: if has_device {
-                "Syncing with G75 Pro…".into()
-            } else {
-                "Connect the G75 Pro and click Sync Keyboard to begin.".into()
-            },
             state_status: OperationStatus::Idle,
             reading_state: false,
             action_busy: false,
-            control_message: "Ready · changes are verified against the keyboard."
-                .into(),
+            control_message: "Ready".into(),
             control_status: OperationStatus::Idle,
             selected_layer: 0,
             selected_key: 9, // Physical 'A' key by default for quick remaps/macros
@@ -289,19 +279,30 @@ impl Dashboard {
         }
     }
 
-    pub(super) fn battery_link_summary(
-        snapshot: &crate::services::KeyboardSnapshot,
-    ) -> String {
+    pub(super) fn battery_link_summary(snapshot: &crate::services::KeyboardSnapshot) -> String {
         if !snapshot.is_wireless {
             return "USB-C wired".to_string();
         }
+        let link = if snapshot.is_bluetooth {
+            "Bluetooth"
+        } else {
+            "2.4 GHz"
+        };
         let pct = snapshot.battery_raw.min(100);
         if snapshot.battery_full() {
-            format!("2.4 GHz · {pct}% · Full")
+            format!("{link} · {pct}% · Full")
         } else if snapshot.battery_charging() {
-            format!("2.4 GHz · {pct}% · Charging")
+            format!("{link} · {pct}% · Charging")
         } else {
-            format!("2.4 GHz · {pct}%")
+            format!("{link} · {pct}%")
+        }
+    }
+
+    fn os_mode_short(mac_mode: u8) -> &'static str {
+        match mac_mode {
+            2 => "Mac",
+            0 => "Windows",
+            _ => "Custom",
         }
     }
 
@@ -329,29 +330,25 @@ impl Dashboard {
                             .text_color(gpui::rgb(TEXT))
                             .child("MCHOSE G75 Pro"),
                     )
-                    .child(
-                        div()
-                            .w(px(8.))
-                            .h(px(8.))
-                            .rounded_full()
-                            .bg(gpui::rgb(if self.devices.is_empty() {
-                                BORDER_STRONG
-                            } else {
-                                GREEN
-                            })),
-                    ),
+                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(gpui::rgb(
+                        if self.devices.is_empty() {
+                            BORDER_STRONG
+                        } else {
+                            GREEN
+                        },
+                    ))),
             )
             .child({
                 let (link, mode) = match self.device_state.as_ref() {
                     Some(snapshot) => (
                         Self::battery_link_summary(snapshot),
-                        Self::os_mode_label(snapshot.mac_mode).to_string(),
+                        Self::os_mode_short(snapshot.mac_mode).to_string(),
                     ),
                     None => (
                         if self.devices.is_empty() {
                             "Not connected".to_string()
                         } else {
-                            "Connected · not synced".to_string()
+                            "Connected".to_string()
                         },
                         "—".to_string(),
                     ),
@@ -363,23 +360,25 @@ impl Dashboard {
                     .gap_2()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.))
                             .text_xs()
                             .text_color(gpui::rgb(MUTED))
+                            .truncate()
                             .child(link),
                     )
                     .child(
                         div()
+                            .flex_none()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(gpui::rgb(if self
-                                .device_state
-                                .as_ref()
-                                .is_some_and(|s| s.mac_mode == 2)
-                            {
-                                AMBER
-                            } else {
-                                MUTED
-                            }))
+                            .text_color(gpui::rgb(
+                                if self.device_state.as_ref().is_some_and(|s| s.mac_mode == 2) {
+                                    AMBER
+                                } else {
+                                    MUTED
+                                },
+                            ))
                             .child(mode),
                     )
             })
@@ -388,7 +387,6 @@ impl Dashboard {
 
 impl Render for Dashboard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-
         let refresh = cx.listener(|this, _, _, cx| {
             this.devices = scan_devices();
             this.trigger_sync_state(cx);
@@ -407,15 +405,11 @@ impl Render for Dashboard {
         };
 
         let link_chip = if let Some(snapshot) = self.device_state.as_ref() {
-            Self::status_chip(
-                Self::battery_link_summary(snapshot),
-                GREEN,
-                GREEN_SURFACE,
-            )
+            Self::status_chip(Self::battery_link_summary(snapshot), GREEN, GREEN_SURFACE)
         } else if self.devices.is_empty() {
             Self::status_chip("Not connected", MUTED, PANEL_2)
         } else {
-            Self::status_chip("Not synced", ACCENT_BRIGHT, ACCENT_SURFACE)
+            Self::status_chip("Connected", ACCENT_BRIGHT, ACCENT_SURFACE)
         };
 
         let mode_chip = self.device_state.as_ref().map(|snapshot| {
@@ -483,10 +477,7 @@ impl Render for Dashboard {
                             .items_center()
                             .gap_3()
                             .child(if let Some(path) = logo_path() {
-                                gpui::img(path)
-                                    .w(px(34.))
-                                    .h(px(34.))
-                                    .into_any_element()
+                                gpui::img(path).w(px(34.)).h(px(34.)).into_any_element()
                             } else {
                                 div()
                                     .w(px(34.))
@@ -541,30 +532,6 @@ impl Render for Dashboard {
                             .child(Self::nav_item(self.page, Page::Performance, cx))
                             .child(Self::nav_group_label("LIBRARY"))
                             .child(Self::nav_item(self.page, Page::Profiles, cx)),
-                    )
-                    .child(
-                        div()
-                            .px_4()
-                            .py_3()
-                            .border_t_1()
-                            .border_color(gpui::rgb(BORDER))
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(gpui::rgb(MUTED))
-                                    .child("MCHOSE CONTROL · 1.0.0"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(gpui::rgb(MUTED))
-                                    .truncate()
-                                    .child(self.state_message.clone()),
-                            ),
                     ),
             )
             // ── Workspace ────────────────────────────────────────────────────

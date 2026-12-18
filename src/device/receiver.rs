@@ -7,6 +7,11 @@ const KEYBOARD_USAGE_PAGE: u16 = 0x0001;
 const KEYBOARD_USAGE: u16 = 0x0006;
 
 pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
+    // Prefer Bluetooth when the keyboard is paired and connected over BLE:
+    // a receiver dongle can stay plugged in while the keyboard is in BT mode.
+    if crate::device::has_bluetooth_device() {
+        return crate::device::open_bluetooth_device();
+    }
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;
     let candidates: Vec<_> = api
         .device_list()
@@ -18,7 +23,7 @@ pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
         .collect();
     if candidates.is_empty() {
         return Err(format!(
-            "No MCHOSE 2.4 GHz receiver found ({VENDOR_ID:04X}:{PRODUCT_ID:04X}, usage page {USAGE_PAGE:04X})."
+            "No MCHOSE 2.4 GHz receiver or Bluetooth keyboard found ({VENDOR_ID:04X}:{PRODUCT_ID:04X}, usage page {USAGE_PAGE:04X})."
         ));
     }
     if candidates.len() != 1 {
@@ -45,6 +50,9 @@ pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
 }
 
 pub(crate) fn open_receiver_keyboard_inputs() -> Result<(HidApi, Vec<HidDevice>, String), String> {
+    if crate::device::has_bluetooth_device() {
+        return crate::device::open_bluetooth_keyboard_inputs();
+    }
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;
     let candidates: Vec<_> = api
         .device_list()

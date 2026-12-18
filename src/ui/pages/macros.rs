@@ -392,11 +392,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let has_macros = macro_count > 0;
     let library_hint = if has_macros {
         format!(
-            "{macro_count} macro{} · saved on this Mac",
+            "{macro_count} macro{}",
             if macro_count == 1 { "" } else { "s" }
         )
     } else {
-        "Saved on this Mac".to_string()
+        String::new()
     };
 
     let library_card = Dashboard::card()
@@ -428,12 +428,9 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             .text_color(gpui::rgb(TEXT))
                             .child("No macros yet"),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(gpui::rgb(MUTED))
-                            .child("Click + New Macro to get started. Add key taps and waits to build the sequence, then assign it to a key below."),
-                    ),
+                    .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
+                        "Click + New Macro to add key taps and waits, then assign it to a key.",
+                    )),
             )
         })
         .when(has_macros, |col| {
@@ -651,7 +648,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let editor_card = active_macro.map(move |item| {
         let step_count = item.steps.len();
         let editor_hint = format!(
-            "Sequence editor · {step_count} step{} · saved on this Mac",
+            "{step_count} step{}",
             if step_count == 1 { "" } else { "s" }
         );
         Dashboard::card()
@@ -676,7 +673,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                 div()
                                     .text_xs()
                                     .text_color(gpui::rgb(MUTED))
-                                    .child("Default pause between key taps, saved with this macro."),
+                                    .child("Pause between key taps."),
                             ),
                     )
                     .child(
@@ -708,7 +705,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                             div()
                                 .text_xs()
                                 .text_color(gpui::rgb(MUTED))
-                                .child("Pick a key below to add a tap step, or add a wait. Steps play from top to bottom."),
+                                .child("Pick a key or add a wait. Steps play top to bottom."),
                         ),
                 )
             })
@@ -833,7 +830,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     let execution_mode = this.macro_mode;
     let used_bytes = crate::services::KeyboardService::macro_drafts_byte_size(&drafts);
     let capacity_chip = if used_bytes > 512 {
-        Dashboard::status_chip(format!("{used_bytes} / 512 B · Over limit"), RED, RED_SURFACE)
+        Dashboard::status_chip(
+            format!("{used_bytes} / 512 B · Over limit"),
+            RED,
+            RED_SURFACE,
+        )
     } else if used_bytes > 420 {
         Dashboard::status_chip(format!("{used_bytes} / 512 B"), AMBER, AMBER_SURFACE)
     } else {
@@ -901,7 +902,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .w_full()
         .child(Dashboard::card_header(
             "Assign to a key",
-            "Click a key below to choose the trigger, then save the macro to your keyboard.",
+            "Pick the trigger key, then save to the keyboard.",
             Some(capacity_chip.into_any_element()),
         ))
         .child(
@@ -1064,27 +1065,29 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .when_some(editor_card, |row, card| row.child(card)),
         )
         .child(assign_card)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_1()
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(6.))
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(gpui::rgb(BORDER_STRONG)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_xs()
-                        .text_color(gpui::rgb(MUTED))
-                        .child(this.library_message.clone()),
-                ),
-        )
+        .when(!this.library_message.is_empty(), |page| {
+            page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(gpui::rgb(BORDER_STRONG)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_xs()
+                            .text_color(gpui::rgb(MUTED))
+                            .child(this.library_message.clone()),
+                    ),
+            )
+        })
 }
