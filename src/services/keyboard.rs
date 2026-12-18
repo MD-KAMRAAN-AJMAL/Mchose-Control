@@ -232,6 +232,8 @@ impl KeyboardService {
         let (_api, device, _) = open_wired_device()?;
         let offset =
             color_offset(mode).ok_or_else(|| format!("Effect {mode} has no single-color slot."))?;
+        let original_light = read_vendor_block(&device, LIGHTING_READ, 490)?;
+        let light_changed = original_light[offset..offset + 3] != rgb;
         modify_verified_block(
             &device,
             LIGHTING_READ,
@@ -245,8 +247,8 @@ impl KeyboardService {
             "lighting color",
         )?;
         // Effects ignore their custom color while multiColor == 7 is enabled.
-        if let Some(perf_slot) = light_slot(mode) {
-            modify_verified_block(
+        if let Some(perf_slot) = light_slot(mode)
+            && let Err(error) = modify_verified_block(
                 &device,
                 PERFORMANCE_READ,
                 128,
@@ -263,7 +265,26 @@ impl KeyboardService {
                 },
                 send_performance_block,
                 "single-color mode",
-            )?;
+            )
+        {
+            if !light_changed {
+                return Err(error);
+            }
+            return match write_vendor_block_verified(
+                &device,
+                LIGHTING_READ,
+                490,
+                &original_light,
+                send_lighting_block,
+                "lighting color rollback",
+            ) {
+                Ok(()) => Err(format!(
+                    "Single-color mode failed ({error}); original lighting color restored and verified."
+                )),
+                Err(rb_error) => Err(format!(
+                    "Single-color mode failed ({error}); restoring original lighting color failed: {rb_error}"
+                )),
+            };
         }
         Ok(())
     }
@@ -281,6 +302,11 @@ impl KeyboardService {
         // For Layer 0, ensure macSwitch = 0 after successful key write
         // (firmware ignores Layer 0 custom bindings while macSwitch != 0)
         let needs_mode_switch = layer == 0;
+        let original_keys = if needs_mode_switch {
+            Some(read_vendor_block(&device, header, 452)?)
+        } else {
+            None
+        };
 
         modify_verified_block(
             &device,
@@ -295,8 +321,8 @@ impl KeyboardService {
             "key mapping",
         )?;
 
-        if needs_mode_switch {
-            modify_verified_block(
+        if needs_mode_switch
+            && let Err(error) = modify_verified_block(
                 &device,
                 PERFORMANCE_READ,
                 128,
@@ -307,7 +333,28 @@ impl KeyboardService {
                 },
                 send_performance_block,
                 "Windows/Custom mode (for Layer 0 remap)",
-            )?;
+            )
+        {
+            let original_keys = original_keys.expect("captured for Layer 0");
+            let key_changed = original_keys[index * 4..index * 4 + 4] != code;
+            if !key_changed {
+                return Err(error);
+            }
+            return match write_vendor_block_verified(
+                &device,
+                header,
+                452,
+                &original_keys,
+                |device, block| send_key_layer_block(device, layer, block),
+                "original key layer rollback",
+            ) {
+                Ok(()) => Err(format!(
+                    "Windows/Custom mode switch failed ({error}); original key layer restored and verified."
+                )),
+                Err(rb_error) => Err(format!(
+                    "Windows/Custom mode switch failed ({error}); restoring original key layer failed: {rb_error}"
+                )),
+            };
         }
         Ok(())
     }
@@ -1103,6 +1150,29 @@ fn modify_performance(
         send_performance_block,
         "performance",
     )
+}
+
+fn write_vendor_block_verified(
+    device: &hidapi::HidDevice,
+    header: [u8; 7],
+    length: usize,
+    block: &[u8],
+    write: impl Fn(&hidapi::HidDevice, &[u8]) -> Result<(), String>,
+    label: &str,
+) -> Result<(), String> {
+    use std::{thread::sleep, time::Duration};
+    let write_result = write(device, block);
+    if write_result.is_ok() {
+        sleep(Duration::from_millis(350));
+    }
+    let readback = write_result.and_then(|_| read_vendor_block(device, header, length));
+    match readback {
+        Ok(value) if value == block => Ok(()),
+        Ok(_) => Err(format!(
+            "{label} readback differed from the captured original."
+        )),
+        Err(error) => Err(format!("{label} readback failed: {error}")),
+    }
 }
 
 fn modify_verified_block(
