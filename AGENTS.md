@@ -19,16 +19,29 @@ Transports supported:
 | --- | --- | --- |
 | USB-C wired | `258A:010C`, vendor usage page `FF00` | Shared USB ID; model identity is inferred, not proven. All service calls dispatch here whenever `has_wired_device()` is true. |
 | 2.4 GHz dongle | `41E4:2001`, vendor usage page `FF02`, usage `0002` | Product strings in the wild: `Compx / MCHOSE 2.4G Wireless / 41E4:2001`. |
-| Bluetooth LE | `3554:FA07`, vendor usage page `FF02`, usage `0002` | Product string observed/documented as `MCHOSE G75 5.0`. Uses the same 19-byte report `0x13` framing as the 2.4 GHz dongle. |
+| Bluetooth LE | `3554:FA07`, vendor usage page `FF02`, usage `0002` | Product string observed/documented as `MCHOSE G75 5.0`. **Configuration/sync temporarily disabled (2026-12-18)**: BLE vendor reads drop most packets, so the app shows a disabled notice and refuses Bluetooth operations; use 2.4 GHz or USB-C. Detection/list still works. |
 
 Core features implemented: device discovery, snapshot/readout, performance settings,
 lighting effects/brightness/speed/colors, per-key RGB, three key layers and remapping,
 local macros and receiver macro upload/assignment, local profile snapshots, guarded
 diagnostic CLI tests, and a native macOS app bundle.
 
-### Current status: wireless macros and remaps physically verified
+### Current status: Bluetooth disabled; 2.4 GHz and wired active
 
-**Resolved 2026-12-18:** guarded reversible hardware tests on the physical G75 Pro
+**Bluetooth disabled 2026-12-18:** live BLE diagnostics showed the G75 Pro drops most
+notifications in multi-packet vendor read replies (typically ~3–6 of 10–37 packets per
+request, with no protocol selector for missing sequences). Rebuilding replies by
+repeating requests either failed large blocks under throttled retries (20 s windows,
+e.g. 29–31/35 lighting packets) or required rapid request flooding that took ~28 s for a
+full state read and lagged keyboard input. `open_receiver()` /
+`open_receiver_keyboard_inputs()` now return `BLUETOOTH_DISABLED_MESSAGE` whenever a
+Bluetooth G75 Pro is present (or `MCHOSE_TRANSPORT` forces Bluetooth), never opening the
+BLE vendor interface. The UI shows “Bluetooth disabled” and a notice explaining low
+reliability and to use the 2.4 GHz receiver or USB-C. Do not re-enable BLE without a
+reliable, low-interference read strategy verified live. The historical Bluetooth
+verification results below were real before this disable decision.
+
+**Resolved 2026-12-18 (earlier, before Bluetooth was disabled):** guarded reversible hardware tests on the physical G75 Pro
 confirmed that Layer 0 remaps and macro assignment/playback work over **both the 2.4 GHz
 dongle and Bluetooth LE** once performance byte `macSwitch` (`perf[27]`) is `0`
 (Windows/Custom mode). While `macSwitch` is non-zero (for example `2` = Mac mode), the
@@ -38,9 +51,8 @@ field), lighting-effect change, per-key RGB change, and all reads. Verified over
 2.4 GHz dongle: remap A→B (HID usage `0x05` captured) and macro playback (probe macro
 typed `b`). Every write test restored and verified the original blocks. See §8.
 
-**Remaining focus:** finish Bluetooth parity spot checks of the remaining UI-facing
-operations (effect color, per-key single LED, profile apply, Mac layout preset/restore)
-if desired, and keep wired-macro/remap verification boundaries accurate — see §8/§10.
+**Remaining focus:** keep wired-macro/remap verification boundaries accurate; Bluetooth
+mode remains disabled unless its read reliability is solved — see §8/§10.
 
 ## 2. User expectations and working rules
 
@@ -129,10 +141,12 @@ Notes:
   collections deliver bare 8-byte reports (`[modifier, 00, key1..key6]`). The vendor
   20-byte report `0x13` can appear on either keyboard collection and must be ignored.
 - These CLI flags **do write hardware** for the temporary tests; unit tests do not.
-- `MCHOSE_TRANSPORT` is a current test-only override in `src/device/receiver.rs`:
-  `receiver|dongle|24g|wireless` forces dongle; `bluetooth|ble|bt` forces BLE. This is
-  useful when the dongle is plugged into the Mac while the keyboard itself is in
-  Bluetooth mode.
+- Wireless CLI flags return `BLUETOOTH_DISABLED_MESSAGE` when the keyboard is connected
+  over Bluetooth or `MCHOSE_TRANSPORT` forces Bluetooth; pass `MCHOSE_TRANSPORT=receiver`
+  only when the keyboard is actually in 2.4 GHz mode.
+- `MCHOSE_TRANSPORT` is a test-only override in `src/device/receiver.rs`:
+  `receiver|dongle|24g|wireless` forces dongle; `bluetooth|ble|bt` is accepted but now
+  returns the Bluetooth-disabled error because BLE operations are disabled.
 
 ## 4. Repository map
 
@@ -190,9 +204,11 @@ Wired takes precedence at the service layer:
 Wireless selection (`device/receiver.rs`):
 
 1. If `MCHOSE_TRANSPORT` forces Bluetooth, or not forced to receiver and
-   `has_bluetooth_device()` is true, open the BLE vendor interface.
+   `has_bluetooth_device()` is true (any `3554:FA07` interface present), return
+   `BLUETOOTH_DISABLED_MESSAGE`; Bluetooth configuration/sync is temporarily disabled.
 2. Otherwise open the single dongle interface matching `41E4:2001`, usage page `FF02`.
 3. If multiple vendor interfaces match, the app refuses to guess.
+4. `open_receiver_keyboard_inputs()` uses the same Bluetooth-disabled gate.
 
 Keyboard input capture (`open_receiver_keyboard_inputs`) opens all interfaces matching
 the transport’s vendor/product and usage page `0001`, usage `0006` (standard keyboard
@@ -204,9 +220,11 @@ Important live behavior:
 - When the keyboard is switched to dongle mode, the BLE device disappears; the dongle
   interfaces remain.
 - When switched to Bluetooth mode, the dongle can remain plugged in as `41E4:2001`;
-  `has_bluetooth_device()` wins unless `MCHOSE_TRANSPORT=receiver` is set.
+  `has_bluetooth_device()` wins unless `MCHOSE_TRANSPORT=receiver` is set, and the app
+  returns the Bluetooth-disabled message instead of querying the unusable dongle.
 - `open_receiver()` / keyboard inputs return a human-readable label used in result
-  files ("Target: Compx / MCHOSE 2.4G Wireless..." vs "Bluetooth · ...").
+  files ("Target: Compx / MCHOSE 2.4G Wireless..." for the dongle); Bluetooth operations
+  fail immediately with `BLUETOOTH_DISABLED_MESSAGE`.
 
 ## 6. Protocol reference
 
@@ -291,10 +309,12 @@ Typical read request (`protocol/receiver.rs::read_request`):
 - Read assembly retries and merges packets across attempts:
   - Dongle path: retries up to 40 attempts / 20 s total, 150 ms gap, 2 s per retry
     window, 180 ms idle stop, first attempt up to 5 s.
-  - BLE path: notifications can be dropped when the keyboard bursts a multi-packet
-    reply. It polls reads every ~4 ms, re-sends the request every ~15 ms, assembles the
-    union of packets, and uses 20 s total / 8 s stall windows with transient-error
-    tolerances.
+  - BLE path (**currently disabled**): live diagnostics found most notifications in a
+    multi-packet BLE reply are dropped; only repeated requests recover the union, which
+    is slow and can lag input (see §1/§8). The legacy code in
+    `services/receiver.rs::read_receiver_payload_bluetooth` polls ~4 ms / re-sends
+    every ~15 ms, but it is unreachable because `open_receiver()` rejects Bluetooth with
+    `BLUETOOTH_DISABLED_MESSAGE`.
 - Write packets are sent one at a time. After each packet, wait for an ACK reply matching
   `command`, same `sequence`, and expected total `count` (6 attempts, 600 ms window,
   60 ms gap). Do not repeat blindly after uncertain application; failures stop the
@@ -549,12 +569,13 @@ Key facts extracted:
   verified macro table/key/perf readbacks (which forces `macSwitch=0`), and the user
   confirmed physical A typed `b` in a fresh text field. Original macro/key/perf restored
   and verified. Log: `/tmp/dongle-macro-playback.txt`.
-- **Bluetooth LE reads (verified 2026-12-18)**: with the keyboard in Bluetooth mode
+- **Historical Bluetooth LE results (verified 2026-12-18, before Bluetooth was disabled)**:
+  with the keyboard in Bluetooth mode
   (`3554:FA07`, `MCHOSE G75 5.0`, forced with `MCHOSE_TRANSPORT=bluetooth`):
   signature prefix `030000000115`; link battery `[64,01]` + performance 10/10 packets;
   key layers 36/36 each with 83/32/0 populated records; macro table 37/37 with
   `Macro 1`; full `--probe-receiver-state` read passed.
-- **Bluetooth LE reversible writes (verified 2026-12-18)**:
+- **Historical Bluetooth LE reversible writes (verified 2026-12-18, before disabling)**:
   - `--test-receiver-light-visible`: lighting effect switched `21 → 3` (Rainbow) for
     ~10 s, user confirmed visible change; restored and verified (11716 ms).
   - `--test-receiver-rgb-visible`: all 126 per-key LEDs set green for ~10 s, user
@@ -574,11 +595,18 @@ Key facts extracted:
   bare **8-byte** reports (`[00, 00, 05, 00, 00, 00, 00, 00]` for B). Both transports
   can also emit 20-byte vendor report `0x13` frames on the keyboard input collection;
   capture/decode helpers must ignore non-standard lengths/report IDs.
-- **Bluetooth automatic transport selection**: `open_receiver()` and
-  `open_receiver_keyboard_inputs()` prefer a connected BLE device when present (a
-  dongle can stay plugged in while the keyboard is in Bluetooth mode), unless
-  `MCHOSE_TRANSPORT` forces dongle mode. `read_control_state` detects Bluetooth via
-  `is_bluetooth_device()` rather than parsing a label.
+- **Foreground auto-rescan**: while the MCHOSE window is active, a background loop
+  re-enumerates HID devices every 30 s. It updates the device list and only triggers a
+  keyboard snapshot sync when the scanned device set/status changes, keeping the
+  periodic check lightweight. Manual Rescan still scans and syncs; Sync Keyboard
+  re-reads settings for the current device.
+- **Bluetooth disabled transport gate**: when a Bluetooth G75 is present (or
+  `MCHOSE_TRANSPORT` forces Bluetooth), `open_receiver()` /
+  `open_receiver_keyboard_inputs()` return `BLUETOOTH_DISABLED_MESSAGE`; a dongle left
+  plugged in while the keyboard is in Bluetooth mode is not queried. The UI keeps the
+  Bluetooth device visible with a clear disabled notice and short-circuits sync/actions.
+  `read_control_state` still detects Bluetooth via `is_bluetooth_device()` for the
+  legacy snapshot flag.
 
 ### Resolved investigation notes
 
@@ -610,11 +638,9 @@ Key facts extracted:
 2. **Wired macro upload remains unsafe as written:** it overwrites with local drafts only
    (no device macro-table merge/readback/rollback); see `BUG_AUDIT.md` C-1. Do not
    present it as verified.
-3. **Remaining Bluetooth UI operations** (`set_effect_color`, single-LED
-   `set_per_key_color`, `apply_profile_blocks`, `apply_mac_custom_layout` /
-   `restore_win_modifiers`) dispatch to the same verified wireless read/write engine and
-   were audited for parity, but are not each individually physically re-verified over
-   Bluetooth yet.
+3. **Bluetooth LE is temporarily disabled** (see §1/§8): read replies drop most
+   packets, so syncs are slow/unreliable and can lag typing. Do not re-enable without a
+   verified low-interference read strategy.
 4. **Per-key RGB key↔LED mapping** is still unverified (see `BUG_AUDIT.md` M-1); the
    126-LED table is written directly and should not be assumed to align with key-layer
    slots.
@@ -627,23 +653,21 @@ Key facts extracted:
   (`41E4:2001`) and Bluetooth LE (`3554:FA07`, `MCHOSE G75 5.0`). Use
   `MCHOSE_TRANSPORT=receiver` or `MCHOSE_TRANSPORT=bluetooth` to force a transport when
   both are enumerated (dongle stays plugged in while keyboard is in Bluetooth mode).
-- Working tree changes included: `MCHOSE_TRANSPORT` override in `src/device/receiver.rs`;
-  wireless diagnostics/verification harnesses in `src/services/receiver.rs`; new CLI
-  flags in `src/app.rs`; Bluetooth input-report shape handling; atomic rollback parity in
-  `apply_mac_layout_blocks`; Bluetooth detection in `read_control_state`; unit tests for
-  input report shapes and key write payload layout.
+- Bluetooth configuration/sync is disabled at the device-open gate; UI shows the
+  disabled notice on Overview, sidebar, and header chip. `MCHOSE_TRANSPORT` override and
+  wireless diagnostics remain for the 2.4 GHz dongle path (forced Bluetooth returns the
+  disabled message).
 - Base commit at last docs update: `7fcb918` (“Add Bluetooth support and streamline the
   dashboard UI”).
 - Rebuild/sign `dist/MCHOSE Control.app` after code/doc changes; verify codesign.
 
 ### Suggested follow-up checks (optional)
 
-1. Spot-check remaining Bluetooth UI operations above (effect color, single LED, profile
-   apply, Mac layout preset/restore) with guarded reversible diagnostics if deeper
-   hardware confirmation is desired.
-2. Verify wired Layer 0 remap + macro behavior with a guarded cable-connected test and
+1. Verify wired Layer 0 remap + macro behavior with a guarded cable-connected test and
    fix wired macro upload safety (C-1).
-3. Establish key↔LED mapping for per-key RGB (M-1).
+2. Establish key↔LED mapping for per-key RGB (M-1).
+3. If Bluetooth is revisited, investigate why BLE notifications are dropped at the
+   device/OS boundary and design a reliable, low-interference read strategy.
 
 ## 9. Safety invariants and protocol gotchas
 
@@ -674,8 +698,10 @@ Key facts extracted:
   paths.
 - Parser `parse_packet_any` accepts both replies with/without report-ID prefix and
   validates checksums; preserve both formats for dongle/BLE quirks.
-- BLE read merge logic intentionally re-requests every ~15 ms because BLE notifications
-  can drop; do not simplify to single-request/wait without retesting live BLE.
+- **Bluetooth is disabled at the device-open gate.** Do not bypass
+  `open_receiver()`/`open_receiver_keyboard_inputs()` or re-enable BLE opens without
+  solving dropped BLE notifications and verifying live reads plus typing responsiveness.
+  The legacy BLE read loop floods requests (~15 ms) and was the source of input lag.
 - Don’t write to unknown/unsupported commands or send wired `0x4D` commands over the
   wireless interface. Don’t apply wired K99 commands to receiver.
 - Don’t confuse key-layer slot indices (96/113 records) with per-key RGB LED indices
@@ -713,9 +739,8 @@ code before acting on individual items. Current high-level gaps:
   indices.
 - Fn/Fn2 “Restore factory defaults” zeroes layers because no defaults are known (M-4).
 - Wired device selection trusts shared `258A:010C` ID without model verification (M-11).
-- Remaining Bluetooth UI operations (effect color, single LED, profile apply, Mac layout
-  preset/restore) are audited and share the verified wireless engine but lack individual
-  hardware confirmation.
+- Bluetooth LE configuration/sync is temporarily disabled due to unreliable BLE packet
+  delivery and input lag risk.
 - Test coverage is still small (9 unit tests: framing/checksum/macro request, key-write
   payload layout, input report shapes, macro wait-step conversion).
 

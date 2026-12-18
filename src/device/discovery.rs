@@ -1,7 +1,7 @@
 use hidapi::HidApi;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DeviceSummary {
     pub(crate) vendor_id: u16,
     pub(crate) product_id: u16,
@@ -11,6 +11,20 @@ pub(crate) struct DeviceSummary {
     pub(crate) collections: usize,
     pub(crate) usages: String,
     pub(crate) permission: String,
+}
+
+impl DeviceSummary {
+    pub(crate) fn is_bluetooth_g75(&self) -> bool {
+        self.vendor_id == 0x3554 && self.product_id == 0xfa07
+    }
+
+    pub(crate) fn is_receiver_g75(&self) -> bool {
+        self.vendor_id == 0x41e4 && self.product_id == 0x2001
+    }
+
+    pub(crate) fn is_wired_g75(&self) -> bool {
+        self.vendor_id == 0x258a && self.product_id == 0x010c
+    }
 }
 
 type DeviceKey = (u16, u16, String, String, String);
@@ -52,14 +66,8 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
                     .join(" · ");
                 let is_bluetooth = vendor_id == 0x3554 && product_id == 0xfa07;
                 let permission = if is_bluetooth {
-                    let has_vendor = usage_records
-                        .iter()
-                        .any(|(_, page, usage)| *page == 0xff02 && *usage == 0x0002);
-                    if has_vendor {
-                        "Bluetooth open · MCHOSE G75 Pro".to_string()
-                    } else {
-                        "Bluetooth vendor collection not available".to_string()
-                    }
+                    "Bluetooth disabled · low reliability · use 2.4 GHz receiver or USB-C"
+                        .to_string()
                 } else if (vendor_id == 0x258a && product_id == 0x010c)
                     || (vendor_id == 0x41e4 && product_id == 0x2001)
                 {

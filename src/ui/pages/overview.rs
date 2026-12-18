@@ -184,7 +184,7 @@ impl Dashboard {
                                 .text_sm()
                                 .text_color(gpui::rgb(MUTED))
                                 .child(
-                                    "Connect the G75 Pro over Bluetooth, its 2.4 GHz receiver, or USB-C, then choose Rescan.",
+                                    "Connect the G75 Pro over its 2.4 GHz receiver or USB-C, then choose Rescan. Bluetooth mode is temporarily disabled because it is unreliable.",
                                 ),
                         ),
                 ),
@@ -260,12 +260,12 @@ impl Dashboard {
         }
 
         let d = &self.devices[0];
-        let is_bluetooth = d.vendor_id == 0x3554 && d.product_id == 0xfa07;
-        let is_receiver = d.vendor_id == 0x41e4 && d.product_id == 0x2001;
-        let is_wired = d.vendor_id == 0x258a && d.product_id == 0x010c;
+        let is_bluetooth = d.is_bluetooth_g75();
+        let is_receiver = d.is_receiver_g75();
+        let is_wired = d.is_wired_g75();
         let supported = is_bluetooth || is_receiver || is_wired;
         let connection = if is_bluetooth {
-            "Bluetooth"
+            "Bluetooth · temporarily disabled (low reliability)"
         } else if is_receiver {
             "2.4 GHz receiver"
         } else if is_wired {
@@ -281,7 +281,9 @@ impl Dashboard {
         let sync_failed = self.state_status == OperationStatus::Error;
 
         // ── Hero identity card ───────────────────────────────────────────────
-        let status = if supported {
+        let status = if is_bluetooth {
+            Self::overview_pill("Temporarily disabled", AMBER, AMBER_SURFACE)
+        } else if supported {
             Self::overview_pill("Connected", GREEN, GREEN_SURFACE)
         } else {
             Self::overview_pill("Unrecognized", MUTED, PANEL_2)
@@ -360,7 +362,13 @@ impl Dashboard {
         );
 
         // Only surface an access warning when something actually needs attention.
-        let access_notice = if d.permission.contains("denied")
+        let access_notice = if is_bluetooth {
+            Some(Self::notice(
+                crate::device::BLUETOOTH_DISABLED_MESSAGE,
+                AMBER,
+                AMBER_SURFACE,
+            ))
+        } else if d.permission.contains("denied")
             || d.permission.contains("not matched")
             || d.permission.contains("not available")
         {
@@ -410,6 +418,11 @@ impl Dashboard {
                     format!("Sleep timeout · {sleep_label}"),
                     mode_accent,
                 ))
+        } else if is_bluetooth {
+            Self::overview_status_line(
+                "Bluetooth operations are disabled · switch the keyboard to its 2.4 GHz dongle or USB-C to edit settings.",
+                AMBER,
+            )
         } else if self.reading_state {
             Self::overview_status_line("Reading keyboard settings…", ACCENT_BRIGHT)
         } else if sync_failed {

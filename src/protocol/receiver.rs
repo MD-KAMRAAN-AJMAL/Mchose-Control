@@ -1,7 +1,8 @@
 //! Framing for the G75 Pro 2.4 GHz receiver protocol.
 //!
 //! Verified against live MCHOSE G75 Pro 2.4 GHz hardware (`41E4:2001`),
-//! Bluetooth LE (`3554:FA07`), and M HUB's `G75_Pro` wireless driver.
+//! Bluetooth LE (`3554:FA07`, later temporarily disabled in the app because
+//! BLE read replies drop most packets), and M HUB's `G75_Pro` wireless driver.
 //! Firmware ignores Layer 0 custom bindings and macros while `macSwitch`
 //! (`perf[27]`) is non-zero, so the service forces and verifies `0` when
 //! assigning Layer 0 bindings; physical remap (A→B) and macro playback were

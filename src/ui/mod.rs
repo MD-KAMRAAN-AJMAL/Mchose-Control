@@ -276,9 +276,10 @@ impl Dashboard {
             .child(label)
     }
 
-    /// Periodically re-enumerate HID devices and refresh the keyboard snapshot
-    /// while the window is active. Skipped when minimized/hidden or when another
-    /// keyboard action is already running.
+    /// Periodically re-enumerate HID devices while the window is active.
+    /// Refreshing the keyboard snapshot is triggered only when the scanned
+    /// device list changes, so periodic rescans stay lightweight. Skipped when
+    /// minimized/hidden or while another keyboard action is already running.
     fn start_auto_rescan(&mut self, window: &Window, cx: &mut Context<Self>) {
         const AUTO_RESCAN_INTERVAL: Duration = Duration::from_secs(30);
         cx.spawn_in(window, async move |this, cx| {
@@ -298,8 +299,11 @@ impl Dashboard {
                     if this.action_busy || this.reading_state {
                         return;
                     }
+                    let changed = this.devices != devices;
                     this.devices = devices;
-                    this.trigger_sync_state(cx);
+                    if changed {
+                        this.trigger_sync_state(cx);
+                    }
                 });
                 if updated.is_err() {
                     break;
@@ -344,7 +348,14 @@ impl Dashboard {
         }
     }
 
+    pub(super) fn active_bluetooth_disabled(&self) -> bool {
+        self.devices
+            .first()
+            .is_some_and(DeviceSummary::is_bluetooth_g75)
+    }
+
     fn sidebar_identity(&self) -> gpui::Div {
+        let bluetooth_disabled = self.active_bluetooth_disabled();
         div()
             .px_4()
             .py_3()
@@ -371,25 +382,31 @@ impl Dashboard {
                     .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(gpui::rgb(
                         if self.devices.is_empty() {
                             BORDER_STRONG
+                        } else if bluetooth_disabled {
+                            AMBER
                         } else {
                             GREEN
                         },
                     ))),
             )
             .child({
-                let (link, mode) = match self.device_state.as_ref() {
-                    Some(snapshot) => (
-                        Self::battery_link_summary(snapshot),
-                        Self::os_mode_short(snapshot.mac_mode).to_string(),
-                    ),
-                    None => (
-                        if self.devices.is_empty() {
-                            "Not connected".to_string()
-                        } else {
-                            "Connected".to_string()
-                        },
-                        "—".to_string(),
-                    ),
+                let (link, mode) = if bluetooth_disabled {
+                    ("Bluetooth · disabled".to_string(), "—".to_string())
+                } else {
+                    match self.device_state.as_ref() {
+                        Some(snapshot) => (
+                            Self::battery_link_summary(snapshot),
+                            Self::os_mode_short(snapshot.mac_mode).to_string(),
+                        ),
+                        None => (
+                            if self.devices.is_empty() {
+                                "Not connected".to_string()
+                            } else {
+                                "Connected".to_string()
+                            },
+                            "—".to_string(),
+                        ),
+                    }
                 };
                 div()
                     .flex()
@@ -442,7 +459,9 @@ impl Render for Dashboard {
             Page::Profiles => pages::profiles::render(self, cx),
         };
 
-        let link_chip = if let Some(snapshot) = self.device_state.as_ref() {
+        let link_chip = if self.active_bluetooth_disabled() {
+            Self::status_chip("Bluetooth disabled", AMBER, AMBER_SURFACE)
+        } else if let Some(snapshot) = self.device_state.as_ref() {
             Self::status_chip(Self::battery_link_summary(snapshot), GREEN, GREEN_SURFACE)
         } else if self.devices.is_empty() {
             Self::status_chip("Not connected", MUTED, PANEL_2)
@@ -472,6 +491,8 @@ impl Render for Dashboard {
                 OperationStatus::Idle => {
                     if self.devices.is_empty() {
                         BORDER_STRONG
+                    } else if self.active_bluetooth_disabled() {
+                        AMBER
                     } else {
                         GREEN
                     }
@@ -481,6 +502,10 @@ impl Render for Dashboard {
         };
         let (footer_badge, footer_badge_color) = if self.action_busy || self.reading_state {
             ("In progress", ACCENT_BRIGHT)
+        } else if self.active_bluetooth_disabled()
+            && matches!(self.control_status, OperationStatus::Warning)
+        {
+            ("Bluetooth disabled", AMBER)
         } else {
             match self.control_status {
                 OperationStatus::Error => ("Action failed", RED),

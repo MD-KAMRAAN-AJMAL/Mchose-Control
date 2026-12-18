@@ -227,7 +227,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             div()
                 .text_xs()
                 .text_color(gpui::rgb(MUTED))
-                .child("Applies on Bluetooth and 2.4 GHz. USB-C keeps the keyboard awake."),
+                .child("Applies on the 2.4 GHz receiver. USB-C keeps the keyboard awake."),
         );
 
     let maintenance_card = Dashboard::card()

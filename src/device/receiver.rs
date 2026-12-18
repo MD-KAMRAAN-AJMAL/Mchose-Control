@@ -1,3 +1,4 @@
+use crate::device::BLUETOOTH_DISABLED_MESSAGE;
 use hidapi::{HidApi, HidDevice};
 
 const VENDOR_ID: u16 = 0x41e4;
@@ -27,13 +28,14 @@ fn force_bluetooth_transport() -> bool {
 }
 
 pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
-    // Prefer Bluetooth when the keyboard is paired and connected over BLE:
-    // a receiver dongle can stay plugged in while the keyboard is in BT mode.
-    // MCHOSE_TRANSPORT=receiver|bluetooth overrides the choice for testing.
+    // Bluetooth configuration is temporarily disabled because BLE read replies
+    // drop most packets and repeated requests can lag keyboard input. A dongle
+    // can stay plugged in while the keyboard is in Bluetooth mode, so when a
+    // Bluetooth G75 Pro is present refuse to guess and explain how to reconnect.
     if force_bluetooth_transport()
         || (!force_receiver_transport() && crate::device::has_bluetooth_device())
     {
-        return crate::device::open_bluetooth_device();
+        return Err(BLUETOOTH_DISABLED_MESSAGE.to_string());
     }
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;
     let candidates: Vec<_> = api
@@ -46,7 +48,7 @@ pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
         .collect();
     if candidates.is_empty() {
         return Err(format!(
-            "No MCHOSE 2.4 GHz receiver or Bluetooth keyboard found ({VENDOR_ID:04X}:{PRODUCT_ID:04X}, usage page {USAGE_PAGE:04X})."
+            "No MCHOSE 2.4 GHz receiver found ({VENDOR_ID:04X}:{PRODUCT_ID:04X}, usage page {USAGE_PAGE:04X})."
         ));
     }
     if candidates.len() != 1 {
@@ -76,7 +78,7 @@ pub(crate) fn open_receiver_keyboard_inputs() -> Result<(HidApi, Vec<HidDevice>,
     if force_bluetooth_transport()
         || (!force_receiver_transport() && crate::device::has_bluetooth_device())
     {
-        return crate::device::open_bluetooth_keyboard_inputs();
+        return Err(BLUETOOTH_DISABLED_MESSAGE.to_string());
     }
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;
     let candidates: Vec<_> = api

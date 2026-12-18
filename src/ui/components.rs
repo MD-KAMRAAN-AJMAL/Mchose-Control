@@ -24,6 +24,12 @@ impl Dashboard {
         success: &'static str,
         action: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) {
+        if this.active_bluetooth_disabled() {
+            this.control_status = OperationStatus::Warning;
+            this.control_message = crate::device::BLUETOOTH_DISABLED_MESSAGE.into();
+            cx.notify();
+            return;
+        }
         if this.action_busy || this.reading_state {
             this.control_status = OperationStatus::Warning;
             this.control_message = "Another keyboard action is still in progress.".into();
@@ -67,6 +73,16 @@ impl Dashboard {
     }
 
     pub(super) fn trigger_sync_state(&mut self, cx: &mut Context<Dashboard>) {
+        if self.active_bluetooth_disabled() {
+            self.reading_state = false;
+            self.brightness = None;
+            self.device_state = None;
+            self.state_status = OperationStatus::Warning;
+            self.control_status = OperationStatus::Warning;
+            self.control_message = crate::device::BLUETOOTH_DISABLED_MESSAGE.into();
+            cx.notify();
+            return;
+        }
         if self.reading_state || self.action_busy {
             return;
         }
