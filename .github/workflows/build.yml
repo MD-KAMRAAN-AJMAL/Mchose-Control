@@ -1,22 +1,102 @@
-name: Build
+name: Build & Release
+
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04]
+        include:
+          - os: macos-latest
+            artifact: mchose-control-macos-arm64
+            asset: mchose-control-macos-arm64.zip
+          - os: ubuntu-24.04
+            artifact: mchose-control-linux-x86_64
+            asset: mchose-control-linux-x86_64.tar.gz
+          - os: windows-latest
+            artifact: mchose-control-windows-x86_64
+            asset: mchose-control-windows-x86_64.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
+
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-xkb-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-util-dev libx11-dev libudev-dev
-      - run: cargo test --locked
-      - run: cargo build --release --locked
+          sudo apt-get install -y \
+            pkg-config libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev \
+            libxcb-shape0-dev libxcb-xkb-dev libxcb-render0-dev \
+            libxcb-render-util0-dev libxcb-icccm4-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-util-dev libx11-dev libudev-dev
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build & package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./scripts/bundle-macos.sh
+          codesign --verify --deep --strict "dist/MCHOSE Control.app"
+          mkdir -p release
+          ditto -c -k --keepParent "dist/MCHOSE Control.app" "release/${{ matrix.asset }}"
+
+      - name: Build & package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked
+          stage="release/${{ matrix.artifact }}"
+          mkdir -p "$stage"
+          cp target/release/mchose-control "$stage/"
+          cp assets/logo.png "$stage/"
+          cp packaging/linux/99-mchose-control.rules "$stage/"
+          cp README.md LICENSE "$stage/"
+          tar -czf "release/${{ matrix.asset }}" -C release "${{ matrix.artifact }}"
+
+      - name: Build & package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          $stage = "release/${{ matrix.artifact }}"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/mchose-control.exe" "$stage/"
+          Copy-Item "assets/logo.png" "$stage/"
+          Copy-Item "README.md", "LICENSE" "$stage/"
+          Compress-Archive -Path $stage -DestinationPath "release/${{ matrix.asset }}" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: release/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-artifacts/*
+          generate_release_notes: true

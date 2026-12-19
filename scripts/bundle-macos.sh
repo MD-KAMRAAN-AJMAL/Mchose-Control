@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-cargo build --release
+cargo build --release --locked
 app="$root/dist/MCHOSE Control.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/target/release/mchose-control" "$app/Contents/MacOS/mchose-control"
