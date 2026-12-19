@@ -162,5 +162,4 @@ Not verified / gaps:
 
 - `AGENTS.md` — full development handbook, protocol tables, safety invariants.
 - `research/macro-profile-support.md` — G75 Pro experiment chronology.
-- `FEATURE_PARITY.md` — historical G75 Pro parity audit with 2026-12-19 preface.
 - `README.md` — user-facing status and support boundary.

@@ -239,8 +239,6 @@ Notes:
 | `research/macro-profile-support.md` | Running experiment log for G75 Pro wireless macro/key experiments. |
 | `research/multi-model-support.md` | Sources, assumptions, model list, group-B differences and live-verification needs for the 18-model registry. |
 | `research/assessment.md` | Protocol/model assessment and evidence boundary. |
-| `FEATURE_PARITY.md` | Feature-by-feature parity audit vs M HUB evidence (historical G75 Pro snapshot; see its multi-model preface for current status). |
-| `BUG_AUDIT.md` | Source audit with safety/bug findings (some already fixed since it was written; verify against current code). |
 | `DESIGN_GUIDE.md` | UI design system and page rules. |
 
 ## 5. Device selection and transport behavior
@@ -256,8 +254,8 @@ Wired takes precedence at the service layer:
   string names a registered model, that model becomes active (`detected = true`);
   otherwise the app falls back to G75 Pro with `detected = false`. The wired ID is
   shared across keyboards, and the G75 Pro's product string is generic (`Gaming
-  Keyboard`), so wired detection is best-effort and does not prove the exact model
-  (see `FEATURE_PARITY.md`, `BUG_AUDIT.md` M-11). Model-specific wired descriptors that
+  Keyboard`), so wired detection is best-effort and does not prove the exact model.
+  Model-specific wired descriptors that
   do include a model name (for example `MCHOSE K99 V2`) resolve accordingly.
 
 Wireless selection (`device/receiver.rs`):
@@ -345,7 +343,7 @@ readback through the same read, captures the original key layer and performance 
 and rolls back and verifies each touched block on failure. If the `0x82` read is
 unavailable, it refuses to overwrite the table without a restorable backup. Physical
 wired macro playback and wired key remap remain **unverified** on G75 Pro; treat wired
-macros as experimental until a guarded hardware test passes (see `BUG_AUDIT.md` C-1).
+macros as experimental until a guarded hardware test passes.
 
 The separate M HUB Qhw channel uses report ID `0x4D` (31-byte frames, 16-bit commands,
 XOR checksum) via `protocol/mhub.rs`. The attached wired G75 Pro descriptor does not
@@ -474,8 +472,7 @@ unless noted. Non-G75 Pro values are schema-derived and unverified.
 - **Per-key RGB — 378 bytes** (`0x42` read / `0x02` write):
   - Three channel planes of `model.led_count` (126) LEDs each: R[0..126], G[0..126],
     B[0..126]. Treat the 126-LED index space as distinct from the model's key-record
-    slots (96–126 depending on model); no verified key↔LED index mapping exists yet
-    (known gap in `BUG_AUDIT.md` M-1).
+    slots (96–126 depending on model); no verified key↔LED index mapping exists yet.
 - **Key layer read — `model.key_table_len` bytes of key records** (`0x41` read):
   - G75 Pro: 96 records = 384-byte key table (the live reply was 36 packets × 14 =
     504 bytes, with the trailing area zero). Other models use 96/102/103/113/126
@@ -798,12 +795,12 @@ Key facts extracted:
    `0x82` getMacro read before writing, merges drafts, verifies readback through the same
    read, and rolls back/verifies macro/key/performance blocks on failure. If the firmware
    does not answer `0x82`, it refuses to overwrite the macro table because no restorable
-   baseline can be captured (see `BUG_AUDIT.md` C-1). Do not present wired macros as
+   baseline can be captured. Do not present wired macros as
    verified.
 4. **Bluetooth LE is temporarily disabled** (see §1/§8): read replies drop most
    packets, so syncs are slow/unreliable and can lag typing. Do not re-enable without a
    verified low-interference read strategy.
-5. **Per-key RGB key↔LED mapping** is still unverified (see `BUG_AUDIT.md` M-1); the
+5. **Per-key RGB key↔LED mapping** is still unverified; the
    126-LED table is written directly and should not be assumed to align with key-layer
    slots (which vary 96–126 records per model).
 6. **Onboard profiles, profile switch key, factory reset, firmware info/update:** no
@@ -884,10 +881,9 @@ Key facts extracted:
 - Don’t write to unknown/unsupported commands or send wired `0x4D` commands over the
   wireless interface. Don’t apply wired K99 commands to receiver.
 - Don’t confuse key-layer slot indices (96–126 records depending on model) with per-key
-  RGB LED indices (126 LEDs) — see `BUG_AUDIT.md` M-1.
+  RGB LED indices (126 LEDs).
 - UI calls hardware only through `Dashboard::run_control_action` / service functions;
-  keep action refresh/state and queued/running state race-safe (see `BUG_AUDIT.md` H-3,
-  M-10).
+  keep action refresh/state and queued/running state race-safe.
 - **`macSwitch` (`model.perf_mac_switch`: 27 on most models, 4 on group B) gates Layer 0
   custom bindings/macros.** Verified live on G75 Pro: `macSwitch = 2` (Mac mode) ignores
   Layer 0 remaps and macros; `0` (Windows/Custom mode) activates them. Production
@@ -900,10 +896,9 @@ Key facts extracted:
   were updated to reflect the verified 2026-12-18 wireless remap/macro results. Keep
   them consistent with repeated live evidence rather than older failure logs.
 
-## 10. Known gaps / broader audit items
+## 10. Known gaps
 
-`FEATURE_PARITY.md` and `BUG_AUDIT.md` are historical audit snapshots; re-check current
-code before acting on individual items. Current high-level gaps:
+Current high-level gaps:
 
 - Onboard keyboard profiles, profile switch key, whole-device factory reset, firmware
   info/update: no known G75 Pro command path; profiles page is local-only by design.
@@ -961,7 +956,7 @@ code before acting on individual items. Current high-level gaps:
 ## 12. Quick orientation for a new agent
 
 1. Read this file, `research/macro-profile-support.md`,
-   `research/multi-model-support.md`, `FEATURE_PARITY.md`, and `DESIGN_GUIDE.md`.
+   `research/multi-model-support.md`, and `DESIGN_GUIDE.md`.
 2. Check `git status` and `git diff` before editing; `src/device/receiver.rs` and
    `src/services/receiver.rs` contain wireless diagnostics/test harnesses and transport
    fixes.

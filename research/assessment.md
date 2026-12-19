@@ -34,7 +34,6 @@ The project is a cross-platform GPUI/HIDAPI prototype, not yet an all-feature re
 
 ## Evidence files
 
-- `installer-artifact-evidence.json`, `installer-extract-evidence.json`: installer identity and extraction evidence.
 - Full REA JSON reports remain in the local `research/` directory and are excluded from Git because they total hundreds of megabytes; the findings are summarized in this document.
 - `web-driver/keyboardConfig-decoded.json`, `web-model-inventory.json`: current web catalog snapshot.
 - `community-mchosebar/` and `community-mchose-linux/`: local copies of third-party research sources; excluded from Git.

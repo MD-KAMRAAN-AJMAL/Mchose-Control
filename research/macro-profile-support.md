@@ -186,8 +186,8 @@ first key pressed after sleep wakes the keyboard and types/plays normally, but a
 already-open hidapi input handle may not receive that first report. Wake with Space,
 wait 1–2 s, then press the test key for clean HID capture.
 
-Not verified: wired key remap and wired macro behavior (wired macro upload remains
-destructive/unverified, see `BUG_AUDIT.md` C-1); remaining Bluetooth UI operations
+Not verified: wired key remap and wired macro behavior (wired macro upload fails closed
+when `0x82` cannot read the existing table and remains physically unverified); remaining Bluetooth UI operations
 (effect color, single LED, profile apply, Mac layout preset/restore) share the verified
 wireless engine but were not individually hardware-tested; per-key RGB key↔LED mapping
 remains unverified (M-1).
