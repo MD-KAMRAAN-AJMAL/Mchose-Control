@@ -1,4 +1,4 @@
-use super::keyboard_layout::{G75_PRO_KEYS, PhysicalKey, decode_key_code};
+use super::keyboard_layout::{PhysicalKey, decode_key_code};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -260,9 +260,10 @@ impl Dashboard {
         let layer_bytes = snapshot.and_then(|s| s.raw_layers.get(usize::from(layer)));
 
         let mut rows = Vec::new();
+        let layout = crate::model::active().layout;
         for row_idx in 0..=5 {
             let mut row_keys = Vec::new();
-            for &key in G75_PRO_KEYS.iter().filter(|k| k.row == row_idx) {
+            for &key in layout.iter().filter(|k| k.row == row_idx) {
                 let current_code = layer_bytes
                     .and_then(|bytes| bytes.get(key.slot * 4..key.slot * 4 + 4))
                     .and_then(|slice| <[u8; 4]>::try_from(slice).ok());

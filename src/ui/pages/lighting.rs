@@ -40,9 +40,36 @@ fn preview_bar(width: f32, height: f32, alpha: f32) -> gpui::Div {
         .bg(cobalt(alpha))
 }
 
+/// Display label for a lighting effect mode. `custom_mode` is model-specific
+/// (21 for most models, 19 for group B).
+fn effect_label(mode: u8, custom_mode: u8) -> &'static str {
+    if mode == custom_mode {
+        return "Custom (Per-Key)";
+    }
+    match mode {
+        0 => "Off",
+        1 => "Steady",
+        2 => "Breathing",
+        3 => "Rainbow",
+        4 => "Reactive",
+        5 => "Rain",
+        6 => "Rainbow Wheel",
+        7 => "Ripple",
+        8 => "Stars",
+        10 => "Stream",
+        11 => "Wave",
+        12 => "Shadow",
+        13 | 14 => "Sine",
+        15 => "Pinwheel",
+        16 => "Waterfall",
+        17 => "Bloom",
+        _ => "Effect",
+    }
+}
+
 /// Miniature, effect-specific motion graphic shown on each lighting tile.
 /// Every effect gets its own silhouette so the grid reads at a glance.
-fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
+fn effect_preview(mode: u8, custom_mode: u8, selected: bool) -> gpui::Div {
     let stage = div()
         .relative()
         .w_full()
@@ -181,6 +208,42 @@ fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
                     .children(bars),
             )
         }
+        // Rainbow Wheel — colored spokes around a lit hub.
+        6 => {
+            let spokes = [
+                (64., 19., 0usize),
+                (58., 29., 1),
+                (46., 29., 2),
+                (40., 19., 3),
+                (46., 9., 4),
+                (58., 9., 5),
+            ];
+            let mut dots = Vec::new();
+            for (left, top, idx) in spokes {
+                dots.push(
+                    div()
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(gpui::rgb(color_u32(COLOR_SWATCHES[idx].1))),
+                );
+            }
+            stage
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(49.))
+                        .top(px(16.))
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(gpui::rgb(ACCENT)),
+                )
+                .children(dots)
+        }
         // Ripple — concentric rings spreading from a lit center.
         7 => stage.child(
             div()
@@ -294,8 +357,8 @@ fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
                     .rounded_md()
                     .bg(gpui::rgb(ACCENT)),
             ),
-        // Sine — dots tracing a smooth sine curve.
-        13 => {
+        // Sine — dots tracing a smooth sine curve (mode 13 group A, 14 group B).
+        13 | 14 => {
             let points = [
                 (23., 22., 0.35),
                 (32., 16., 0.6),
@@ -433,7 +496,7 @@ fn effect_preview(mode: u8, selected: bool) -> gpui::Div {
                     .bg(gpui::rgb(ACCENT)),
             ),
         // Custom (Per-Key) — a 3×3 grid of individually colored LEDs.
-        21 => {
+        m if m == custom_mode => {
             let cells = [
                 [Some(0usize), Some(3), Some(5)],
                 [Some(5), None, Some(6)],
@@ -464,13 +527,15 @@ impl Dashboard {
             .as_ref()
             .map(|s| s.effect_mode)
             .unwrap_or(1);
+        let model = crate::model::active();
+        let custom_mode = model.custom_light_mode;
         let caps = crate::services::lighting_capabilities(active_mode);
         let active_brightness = self
             .device_state
             .as_ref()
             .map(|s| s.brightness)
             .or(self.brightness)
-            .unwrap_or(5);
+            .unwrap_or(50);
         let active_speed = self
             .device_state
             .as_ref()
@@ -489,27 +554,12 @@ impl Dashboard {
 
         // ── Effect tiles ─────────────────────────────────────────────────────
         let mut effect_buttons = Vec::new();
-        for (idx, (label, mode)) in [
-            ("Off", 0u8),
-            ("Steady", 1),
-            ("Breathing", 2),
-            ("Rainbow", 3),
-            ("Reactive", 4),
-            ("Rain", 5),
-            ("Ripple", 7),
-            ("Stars", 8),
-            ("Stream", 10),
-            ("Wave", 11),
-            ("Shadow", 12),
-            ("Sine", 13),
-            ("Pinwheel", 15),
-            ("Waterfall", 16),
-            ("Bloom", 17),
-            ("Custom (Per-Key)", 21),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let effect_tiles: Vec<(&'static str, u8)> = model
+            .effect_modes()
+            .into_iter()
+            .map(|mode| (effect_label(mode, custom_mode), mode))
+            .collect();
+        for (idx, (label, mode)) in effect_tiles.into_iter().enumerate() {
             let selected = active_mode == mode;
             effect_buttons.push(
                 div()
@@ -544,7 +594,7 @@ impl Dashboard {
                             move || crate::services::KeyboardService::set_lighting_mode(mode),
                         );
                     }))
-                    .child(effect_preview(mode, selected))
+                    .child(effect_preview(mode, custom_mode, selected))
                     .child(
                         div().w_full().flex().justify_center().child(
                             div()
@@ -592,19 +642,19 @@ impl Dashboard {
             .unwrap_or("Not synced");
         let summary_text = if caps.multicolor {
             format!(
-                "{effect_name} · Brightness {active_brightness}/9 · {}",
+                "{effect_name} · Brightness {active_brightness}% · {}",
                 if active_multi {
                     "Multi-color"
                 } else {
                     "Single color"
                 }
             )
-        } else if active_mode == 21 {
-            format!("{effect_name} · Brightness {active_brightness}/9 · Per-key colors")
+        } else if active_mode == custom_mode {
+            format!("{effect_name} · Brightness {active_brightness}% · Per-key colors")
         } else if active_mode == 0 {
             "Off · backlight disabled".to_string()
         } else {
-            format!("{effect_name} · Brightness {active_brightness}/9 · Built-in spectrum")
+            format!("{effect_name} · Brightness {active_brightness}% · Built-in spectrum")
         };
         let summary = div()
             .flex()
@@ -627,10 +677,10 @@ impl Dashboard {
 
         // ── Brightness + Motion & Color controls ─────────────────────────────
         let mut brightness_buttons = Vec::new();
-        for level in 1..=9u8 {
+        for level in [0u8, 20, 40, 60, 80, 100] {
             brightness_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
                 ("light-bri", usize::from(level)),
-                format!("{level}"),
+                format!("{level}%"),
                 active_brightness == level,
                 move |this, cx| {
                     Self::run_control_action(
@@ -880,10 +930,10 @@ impl Dashboard {
                             .min_w(px(300.))
                             .child(Self::card_header(
                                 "Brightness",
-                                "Backlight level",
+                                "Backlight level (0–100%)",
                                 Some(
                                     Self::status_chip(
-                                        format!("{active_brightness} / 9"),
+                                        format!("{active_brightness}%"),
                                         ACCENT,
                                         ACCENT_SURFACE,
                                     )
@@ -948,7 +998,7 @@ impl Dashboard {
                                             .bg(gpui::rgb(PANEL_2))
                                             .text_xs()
                                             .text_color(gpui::rgb(MUTED))
-                                            .child(if active_mode == 21 {
+                                            .child(if active_mode == custom_mode {
                                                 "Set individual key colors in Per-key RGB below."
                                             } else {
                                                 "Fixed color palette."
@@ -990,7 +1040,7 @@ impl Dashboard {
                             .into_any_element(),
                         ),
                     ))
-                    .when(active_mode != 21, |card| {
+                    .when(active_mode != custom_mode, |card| {
                         card.child(
                             div()
                                 .flex()

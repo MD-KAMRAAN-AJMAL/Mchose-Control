@@ -136,9 +136,9 @@ widths wider than ~520 px without a `min_w` fallback.
   (Default / Fn / Fn2) and Mac modifier presets; the dark keyboard canvas; a two-column
   inspector (selected key summary + reset on one side, categorized action chooser on the
   other) using a segmented category row and an option grid of `pill_button`s. Show the
-  Mac-mode caution notice (`Dashboard::notice`) when `mac_mode == 2`.
+  Mac-mode caution notice (`Dashboard::notice`) when `snapshot.mac_mode_active` is true.
 - **Lighting (`lighting.rs`)**: effect chooser grid of uniform preview tiles (selected tile
-  = cobalt border + tint + check dot); a controls card with brightness (1–9 segmented),
+  = cobalt border + tint + check dot); a controls card with brightness (0–100% presets),
   speed (5 steps), color mode and effect color swatches; a per-key card with brush swatches,
   paint-on-click toggle, Paint selected / Fill all / Clear all actions, and the keyboard
   canvas. Only show effect color when the effect supports it.

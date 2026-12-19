@@ -23,6 +23,10 @@ pub(crate) enum MacroStep {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct LocalProfile {
     pub(crate) name: String,
+    /// Registry id of the model this profile was captured from (None for
+    /// profiles saved before model identity was recorded).
+    #[serde(default)]
+    pub(crate) model_id: Option<String>,
     pub(crate) effect_mode: u8,
     pub(crate) brightness: u8,
     pub(crate) polling_rate: String,

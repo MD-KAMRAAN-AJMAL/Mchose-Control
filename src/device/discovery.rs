@@ -85,7 +85,12 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
                         })
                         .map(|d| match api.open_path(d.path()) {
                             Ok(_) if vendor_id == 0x41e4 => {
-                                "2.4 GHz receiver open · MCHOSE G75 Pro".to_string()
+                                let model = if crate::model::active_is_detected() {
+                                    crate::model::active().display_name
+                                } else {
+                                    "MCHOSE keyboard"
+                                };
+                                format!("2.4 GHz receiver open · {model}")
                             }
                             Ok(_) => {
                                 "Vendor HID open · shared USB ID; model protocol checked separately"

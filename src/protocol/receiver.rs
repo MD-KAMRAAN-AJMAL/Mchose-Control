@@ -59,6 +59,7 @@ pub(crate) fn probe_key_layer_read_request(layer: u8) -> [u8; REPORT_LEN + 1] {
 }
 
 pub(crate) fn write_packets(command: u8, layer: u8, payload: &[u8]) -> Vec<[u8; REPORT_LEN + 1]> {
+    let total_chunks = payload.len().div_ceil(CHUNK_LEN);
     payload
         .chunks(CHUNK_LEN)
         .enumerate()
@@ -66,30 +67,30 @@ pub(crate) fn write_packets(command: u8, layer: u8, payload: &[u8]) -> Vec<[u8; 
             let mut packet = [0u8; REPORT_LEN + 1];
             packet[0] = REPORT_ID;
             packet[1] = command;
-            packet[2] = payload.len().div_ceil(CHUNK_LEN) as u8;
+            packet[2] = total_chunks as u8;
             packet[3] = sequence as u8;
-            let mut length = chunk.len() as u8;
-            let total_chunks = payload.len().div_ceil(CHUNK_LEN);
-            if matches!(command, 0x01 | 0x09) {
-                // M HUB keeps full 14-byte chunks through key and lighting-color
-                // tables and trims trailing zeros only on the final packet's YY.
-                if sequence + 1 == total_chunks {
-                    let trailing_zeros = chunk.iter().rev().take_while(|byte| **byte == 0).count();
-                    length = 14u8.saturating_sub(trailing_zeros as u8);
-                } else {
-                    length = CHUNK_LEN as u8;
+            let layer_bits = (layer & 0x0f) << 4;
+            let mut length = 14u8;
+            if command == 0x03 {
+                length = ((sequence * CHUNK_LEN / 512) as u8) << 4 | chunk.len() as u8;
+            } else if sequence + 1 == total_chunks {
+                match command {
+                    // M HUB trims the final packet of key/RGB/lighting tables
+                    // to the last non-zero byte; an all-zero tail records 0.
+                    0x01 | 0x06 | 0x09 => {
+                        length = match chunk.iter().rposition(|byte| *byte != 0) {
+                            Some(last) => {
+                                (CHUNK_LEN - chunk.len() + 1 + last) as u8
+                                    | if command == 0x01 { layer_bits } else { 0 }
+                            }
+                            None => 0,
+                        };
+                    }
+                    0x04 => length = chunk.len() as u8,
+                    _ => {}
                 }
-                if command == 0x01 {
-                    length |= (layer & 0x0f) << 4;
-                }
-            } else if command == 0x03 {
-                length |= (((sequence * CHUNK_LEN) / 512) as u8) << 4;
-            } else if command == 0x04 {
-                length = if sequence + 1 == total_chunks {
-                    chunk.len() as u8
-                } else {
-                    CHUNK_LEN as u8
-                };
+            } else if command == 0x01 {
+                length |= layer_bits;
             }
             packet[4] = length;
             packet[5..5 + chunk.len()].copy_from_slice(chunk);
@@ -233,5 +234,84 @@ mod tests {
         assert_eq!(color_packets.len(), 35);
         assert_eq!(color_packets[0][4], 14);
         assert_eq!(color_packets[34][4], 13);
+        // An all-zero final chunk is encoded with a zero length byte.
+        let group_b_colors = vec![0u8; 483];
+        let group_b_packets = write_packets(0x09, 0, &group_b_colors);
+        assert_eq!(group_b_packets.len(), 35);
+        assert_eq!(group_b_packets[34][4], 0);
+        // A non-zero byte in a short final chunk uses the padded 14-byte end.
+        let mut short_colors = vec![0u8; 483];
+        short_colors[476] = 0x33;
+        let short_packets = write_packets(0x09, 0, &short_colors);
+        assert_eq!(short_packets[34][4], 8);
+    }
+
+    #[test]
+    fn macro_write_packets_cover_page_zero_and_chunk_lengths() {
+        let payload = vec![0u8; MACRO_TABLE_LEN];
+        let packets = write_packets(0x03, 0, &payload);
+        assert_eq!(packets.len(), 37);
+        for packet in &packets[..36] {
+            assert_eq!(packet[4], 14);
+        }
+        assert_eq!(packets[36][4], 8);
+        for packet in packets {
+            assert_eq!(packet[REPORT_LEN], checksum(&packet[..REPORT_LEN]));
+        }
+    }
+
+    #[test]
+    fn key_write_trims_trailing_zero_bytes_on_last_packet_with_layer_bits() {
+        let mut payload = vec![0u8; 512];
+        payload[504] = 1;
+        let packets = write_packets(0x01, 1, &payload);
+        assert_eq!(packets.len(), 37);
+        assert_eq!(packets[0][4], 0x1e);
+        // 8-byte final chunk ending after byte 0: 14 - (8 - 1 - 0) = 7, plus layer 1.
+        assert_eq!(packets[36][4], 0x17);
+        for packet in packets {
+            assert_eq!(packet[REPORT_LEN], checksum(&packet[..REPORT_LEN]));
+        }
+
+        let all_zero_tail = write_packets(0x01, 2, &vec![0u8; 512]);
+        assert_eq!(all_zero_tail[35][4], 0x2e);
+        assert_eq!(all_zero_tail[36][4], 0);
+    }
+
+    #[test]
+    fn rgb_and_diy_write_packets_do_not_trim_other_commands() {
+        let mut rgb = vec![0u8; 378];
+        rgb[377] = 1;
+        let rgb_packets = write_packets(0x06, 2, &rgb);
+        assert_eq!(rgb_packets.len(), 27);
+        assert_eq!(rgb_packets[26][4], 14);
+
+        let mut diy = vec![0u8; 30];
+        diy[29] = 1;
+        let diy_packets = write_packets(0x02, 0, &diy);
+        assert_eq!(diy_packets.len(), 3);
+        assert_eq!(diy_packets[2][4], 14);
+        assert_eq!(diy_packets[2][5], 0);
+        assert_eq!(diy_packets[2][6], 1);
+        assert_eq!(
+            diy_packets[2][REPORT_LEN],
+            checksum(&diy_packets[2][..REPORT_LEN])
+        );
+    }
+
+    #[test]
+    fn group_b_key_layer_packets_carry_layer_bits_on_every_packet() {
+        let mut payload = vec![0u8; 510];
+        payload[504..508].copy_from_slice(&[0, 0, 0, 0]);
+        payload[508..].copy_from_slice(&[0x5a, 0xa5]);
+        let packets = write_packets(0x01, 2, &payload);
+        assert_eq!(packets.len(), 37);
+        for packet in &packets[..36] {
+            assert_eq!(packet[4], 14 | (2 << 4));
+        }
+        assert_eq!(packets[36][4], 14 | (2 << 4));
+        for packet in packets {
+            assert_eq!(packet[REPORT_LEN], checksum(&packet[..REPORT_LEN]));
+        }
     }
 }

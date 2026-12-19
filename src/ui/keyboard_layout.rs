@@ -1,26 +1,10 @@
-//! Exact G75 Pro 75% physical key geometry and M HUB key-action catalogs.
+//! M HUB key-action catalogs plus the legacy G75 Pro physical key snapshot.
+//!
+//! The active model's layout lives in `crate::model` (generated into
+//! `src/model_data.rs`); this module re-exports its `PhysicalKey` type so the
+//! UI keeps one geometry type for every model.
 
-#[derive(Clone, Copy)]
-pub(crate) struct PhysicalKey {
-    pub(crate) slot: usize,
-    pub(crate) row: usize,
-    pub(crate) label: &'static str,
-    pub(crate) width: f32,
-    pub(crate) margin_left: f32,
-    pub(crate) is_modifier: bool,
-    pub(crate) default_code: [u8; 4],
-    pub(crate) default_fn_code: [u8; 4],
-}
-
-impl PhysicalKey {
-    pub(crate) fn default_for_layer(self, layer: u8) -> [u8; 4] {
-        match layer {
-            0 => self.default_code,
-            1 => self.default_fn_code,
-            _ => [0, 0, 0, 0],
-        }
-    }
-}
+pub(crate) use crate::model::PhysicalKey;
 
 #[derive(Clone, Copy)]
 pub(crate) struct KeyAction {
@@ -28,6 +12,10 @@ pub(crate) struct KeyAction {
     pub(crate) code: [u8; 4],
 }
 
+/// Legacy G75 Pro layout snapshot: kept as the input that
+/// `scripts/generate_models.py` reads for hand-tuned labels and modifiers.
+/// Runtime rendering uses `crate::model::active().layout`.
+#[allow(dead_code)]
 pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
     // Row 0: Function row (15 keys)
     PhysicalKey {
@@ -858,7 +846,7 @@ pub(crate) const G75_PRO_KEYS: &[PhysicalKey] = &[
 ];
 
 pub(crate) fn physical_key(slot: usize) -> Option<&'static PhysicalKey> {
-    G75_PRO_KEYS.iter().find(|key| key.slot == slot)
+    crate::model::active().key_for_slot(slot)
 }
 
 pub(crate) const BASIC_KEY_CHOICES: &[KeyAction] = &[

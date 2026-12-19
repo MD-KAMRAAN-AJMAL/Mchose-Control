@@ -1,16 +1,16 @@
 use hidapi::HidApi;
 
-/// MCHOSE G75 Pro over Bluetooth Low Energy HID (macOS exposes `3554:FA07`,
+/// MCHOSE keyboards over Bluetooth Low Energy HID (macOS exposes `3554:FA07`,
 /// `MCHOSE G75 5.0`).
 ///
-/// Bluetooth configuration is temporarily disabled: live probing showed the
-/// G75 Pro drops most BLE notifications in multi-packet vendor read replies
+/// Bluetooth configuration is temporarily disabled: live probing showed this
+/// keyboard drops most BLE notifications in multi-packet vendor read replies
 /// (only a few packets per request arrive, with no protocol-level way to ask
 /// for missing sequences). Rebuilding replies with repeated requests made
 /// syncs slow/unreliable and competed with keyboard input, causing lags and
 /// dropped keystrokes. We still detect the BLE device so the UI can explain
 /// why Bluetooth mode is disabled.
-pub(crate) const BLUETOOTH_DISABLED_MESSAGE: &str = "Bluetooth mode is temporarily disabled because Bluetooth is unreliable on this keyboard (settings reads drop packets and can lag typing). Connect the G75 Pro over its 2.4 GHz receiver or USB-C.";
+pub(crate) const BLUETOOTH_DISABLED_MESSAGE: &str = "Bluetooth mode is temporarily disabled because Bluetooth is unreliable on this keyboard (settings reads drop packets and can lag typing). Connect this keyboard over its 2.4 GHz receiver or USB-C.";
 
 const VENDOR_ID: u16 = 0x3554;
 const PRODUCT_ID: u16 = 0xfa07;

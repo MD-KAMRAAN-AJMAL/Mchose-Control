@@ -1,5 +1,6 @@
 mod app;
 mod device;
+mod model;
 mod protocol;
 mod services;
 mod ui;

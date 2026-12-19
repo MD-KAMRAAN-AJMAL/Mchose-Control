@@ -1,14 +1,19 @@
-use super::super::keyboard_layout::G75_PRO_KEYS;
 use super::super::*;
 
 pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gpui::Div {
     let snapshot = this.device_state.as_ref();
-    let mac_active = snapshot.is_some_and(|state| state.mac_mode == 2);
+    let model = crate::model::active();
+    let mac_active = snapshot.is_some_and(|state| state.mac_mode_active);
 
-    // ── Polling rate ─────────────────────────────────────────────────────
+    // ── Polling rate (models that expose a rate selector) ────────────────
     let mut rate_buttons = Vec::new();
     for (label, index) in [("250 Hz", 1u8), ("500 Hz", 2), ("1000 Hz", 3)] {
-        let active = snapshot.is_some_and(|state| state.raw_performance.get(1) == Some(&index));
+        let active = snapshot.is_some_and(|state| {
+            model
+                .perf_polling
+                .and_then(|offset| state.raw_performance.get(offset))
+                == Some(&index)
+        });
         rate_buttons.push(Dashboard::pill_button(
             ("perf-rate", usize::from(index)),
             label,
@@ -28,11 +33,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
 
     // ── Latency ──────────────────────────────────────────────────────────
     let mut latency_buttons = Vec::new();
-    for (idx, (label, mode)) in [("Speed (Low Latency)", 0u8), ("Standard", 2)]
-        .into_iter()
-        .enumerate()
-    {
-        let active = snapshot.is_some_and(|state| state.raw_performance.get(3) == Some(&mode));
+    let latency_modes: &[(&str, u8)] = if model.supports_latency_one {
+        &[("Speed", 0), ("Low Latency", 1), ("Standard", 2)]
+    } else {
+        &[("Speed", 0), ("Standard", 2)]
+    };
+    for (idx, (label, mode)) in latency_modes.iter().copied().enumerate() {
+        let active = snapshot.is_some_and(|state| state.latency_mode == mode);
         latency_buttons.push(Dashboard::pill_button(
             ("perf-lat", idx),
             label,
@@ -80,7 +87,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .into_iter()
         .enumerate()
     {
-        let active = snapshot.is_some_and(|state| (state.mac_mode == 2) == value);
+        let active = snapshot.is_some_and(|state| state.mac_mode_active == value);
         mac_buttons.push(Dashboard::pill_button(
             ("perf-mac", idx),
             label,
@@ -104,10 +111,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         ("Never", 0u8),
         ("1 min", 1),
         ("2 min", 2),
+        ("3 min", 3),
         ("5 min", 5),
         ("10 min", 10),
         ("15 min", 15),
         ("20 min", 20),
+        ("30 min", 30),
     ]
     .into_iter()
     .enumerate()
@@ -142,23 +151,16 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .unwrap_or_else(|| "—".to_string());
 
     let response_chip = snapshot.map(|state| {
-        let rate = match state.raw_performance.get(1).copied() {
-            Some(1) => "250 Hz",
-            Some(2) => "500 Hz",
-            Some(3) => "1000 Hz",
-            _ => "—",
-        };
-        let latency = match state.raw_performance.get(3).copied() {
-            Some(0) => "Speed",
-            Some(2) => "Standard",
-            Some(3) => "Special",
-            _ => "—",
-        };
-        Dashboard::status_chip(format!("{rate} · {latency}"), MUTED, PANEL_2).into_any_element()
+        Dashboard::status_chip(
+            format!("{} · {}", state.polling_rate, state.latency),
+            MUTED,
+            PANEL_2,
+        )
+        .into_any_element()
     });
 
-    let mode_chip = snapshot.map(|state| {
-        let label = Dashboard::os_mode_label(state.mac_mode);
+    let mode_chip = snapshot.map(|_| {
+        let label = Dashboard::os_mode_label(mac_active);
         if mac_active {
             Dashboard::status_chip(label, AMBER, AMBER_SURFACE).into_any_element()
         } else {
@@ -171,22 +173,36 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
     });
 
     // ── Cards ────────────────────────────────────────────────────────────
+    let mut response_rows = Vec::new();
+    if model.perf_polling.is_some() {
+        response_rows.push(setting_row(
+            "Polling rate",
+            "Report frequency",
+            rate_buttons,
+        ));
+    }
+    response_rows.push(setting_row(
+        "Latency",
+        if model.supports_latency_one {
+            "Speed, low latency, or Standard"
+        } else {
+            "Speed (low latency) or Standard"
+        },
+        latency_buttons,
+    ));
     let response_card = Dashboard::card()
         .flex_1()
         .min_w(px(460.))
         .child(Dashboard::card_header(
             "Device response",
-            "Polling rate and response mode",
+            if model.perf_polling.is_some() {
+                "Polling rate and response mode"
+            } else {
+                "Latency response mode"
+            },
             response_chip,
         ))
-        .child(rows(vec![
-            setting_row("Polling rate", "Report frequency", rate_buttons),
-            setting_row(
-                "Latency",
-                "Speed (low latency) or Standard",
-                latency_buttons,
-            ),
-        ]));
+        .child(rows(response_rows));
 
     let behavior_card = Dashboard::card()
         .flex_1()
@@ -278,7 +294,10 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .w_full()
         .when(snapshot.is_none(), |page| {
             page.child(Dashboard::notice(
-                "Connect and sync the G75 Pro to change settings.",
+                format!(
+                    "Connect and sync the {} to change settings.",
+                    crate::model::active().display_name
+                ),
                 AMBER,
                 AMBER_SURFACE,
             ))
@@ -435,10 +454,12 @@ fn restore_controls(armed: bool, cx: &mut Context<Dashboard>) -> gpui::Div {
                         "Restore default key mapping",
                         |this, cx| {
                             this.confirm_factory_reset = false;
-                            let entries: Vec<(usize, [u8; 4])> = G75_PRO_KEYS
-                                .iter()
-                                .map(|key| (key.slot, key.default_code))
-                                .collect();
+                            let entries: Vec<(usize, [u8; 4])> =
+                                crate::model::active()
+                                    .layout
+                                    .iter()
+                                    .map(|key| (key.slot, key.default_code))
+                                    .collect();
                             Dashboard::run_control_action(
                                 this,
                                 cx,

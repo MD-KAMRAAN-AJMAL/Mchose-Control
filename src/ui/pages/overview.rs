@@ -128,7 +128,7 @@ impl Dashboard {
             )
     }
 
-    /// Calm empty state shown when no G75 Pro is enumerated on USB, receiver, or Bluetooth.
+    /// Calm empty state shown when no supported MCHOSE keyboard is enumerated.
     fn overview_empty_state() -> gpui::Div {
         Self::card().child(
             div()
@@ -151,10 +151,10 @@ impl Dashboard {
                         .justify_center()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(9.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(gpui::rgb(MUTED))
-                                .child("G75"),
+                                .child("MCHOSE"),
                         ),
                 )
                 .child(
@@ -184,7 +184,7 @@ impl Dashboard {
                                 .text_sm()
                                 .text_color(gpui::rgb(MUTED))
                                 .child(
-                                    "Connect the G75 Pro over its 2.4 GHz receiver or USB-C, then choose Rescan. Bluetooth mode is temporarily disabled because it is unreliable.",
+                                    "Connect your MCHOSE keyboard over its 2.4 GHz receiver or USB-C, then choose Rescan. Bluetooth mode is temporarily disabled because it is unreliable.",
                                 ),
                         ),
                 ),
@@ -274,7 +274,7 @@ impl Dashboard {
             "HID device"
         };
         let product_name = if supported {
-            "MCHOSE G75 Pro".to_string()
+            format!("MCHOSE {}", crate::model::active().display_name)
         } else {
             d.product.trim().to_string()
         };
@@ -377,6 +377,18 @@ impl Dashboard {
             None
         };
 
+        // Schema-derived models are usable but not yet exercised on hardware here.
+        let model_notice = (!crate::model::active().verified).then(|| {
+            Self::notice(
+                format!(
+                    "{} is schema-derived and has not been tested on live hardware here. Writes use the guarded transactional path, but model-specific behavior is unverified.",
+                    crate::model::active().display_name
+                ),
+                MUTED,
+                PANEL_2,
+            )
+        });
+
         // ── Live status summary ──────────────────────────────────────────────
         let summary = if let Some(snapshot) = self.device_state.as_ref() {
             let color_mode = if snapshot.lighting_multicolor {
@@ -389,7 +401,11 @@ impl Dashboard {
             } else {
                 format!("{} min", snapshot.sleep_raw / 2)
             };
-            let mode_accent = if snapshot.mac_mode == 2 { AMBER } else { GREEN };
+            let mode_accent = if snapshot.mac_mode_active {
+                AMBER
+            } else {
+                GREEN
+            };
             div()
                 .w_full()
                 .flex()
@@ -399,7 +415,7 @@ impl Dashboard {
                     "Lighting",
                     snapshot.effect_name,
                     format!(
-                        "Brightness {}/9 · {} · Speed {}",
+                        "Brightness {}% · {} · Speed {}",
                         snapshot.brightness,
                         color_mode,
                         snapshot.lighting_speed + 1
@@ -414,7 +430,7 @@ impl Dashboard {
                 ))
                 .child(Self::stat_card(
                     "Keyboard mode",
-                    Self::os_mode_label(snapshot.mac_mode),
+                    Self::os_mode_label(snapshot.mac_mode_active),
                     format!("Sleep timeout · {sleep_label}"),
                     mode_accent,
                 ))
@@ -427,7 +443,7 @@ impl Dashboard {
             Self::overview_status_line("Reading keyboard settings…", ACCENT_BRIGHT)
         } else if sync_failed {
             Self::overview_status_line(
-                "Could not read keyboard settings. Wake the G75 Pro and choose Sync Keyboard.",
+                "Could not read keyboard settings. Wake the keyboard and choose Sync Keyboard.",
                 AMBER,
             )
         } else {
@@ -436,6 +452,7 @@ impl Dashboard {
 
         root.child(hero)
             .when_some(access_notice, |col, notice| col.child(notice))
+            .when_some(model_notice, |col, notice| col.child(notice))
             .child(summary)
     }
 }

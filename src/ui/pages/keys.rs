@@ -1,7 +1,7 @@
 use super::super::components::KeyboardViewMode;
 use super::super::keyboard_layout::{
-    BASIC_KEY_CHOICES, G75_PRO_KEYS, MEDIA_CHOICES, MOUSE_CHOICES, SHORTCUT_CHOICES,
-    SPECIAL_CHOICES, decode_key_code, physical_key,
+    BASIC_KEY_CHOICES, MEDIA_CHOICES, MOUSE_CHOICES, SHORTCUT_CHOICES, SPECIAL_CHOICES,
+    decode_key_code, physical_key,
 };
 use super::super::*;
 
@@ -209,12 +209,13 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     _ => "Clear Fn2 Layer",
                                 },
                                 move |this, cx| {
+                                    let layout = crate::model::active().layout;
                                     let entries: Vec<(usize, [u8; 4])> = match target_layer {
-                                        0 => G75_PRO_KEYS
+                                        0 => layout
                                             .iter()
                                             .map(|key| (key.slot, key.default_code))
                                             .collect(),
-                                        1 => G75_PRO_KEYS
+                                        1 => layout
                                             .iter()
                                             .map(|key| (key.slot, key.default_fn_code))
                                             .collect(),
@@ -264,7 +265,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
 
     let keyboard_card = Dashboard::card()
         .child(Dashboard::card_header(
-            "G75 Pro layout",
+            format!("{} layout", crate::model::active().display_name),
             "Click a key to inspect or remap",
             None,
         ))
@@ -668,7 +669,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         .when(
             this.device_state
                 .as_ref()
-                .is_some_and(|state| state.mac_mode == 2),
+                .is_some_and(|state| state.mac_mode_active),
             |page| {
                 page.child(Dashboard::notice(
                     "Mac mode pauses Default Layer remaps. Changing a Default Layer key switches to Windows / Custom mode.",

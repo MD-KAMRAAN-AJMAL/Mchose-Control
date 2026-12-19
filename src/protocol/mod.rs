@@ -4,8 +4,8 @@ mod mhub;
 mod receiver;
 
 pub(crate) use keyboard::{
-    read_vendor_block, send_key_layer_block, send_lighting_block, send_macro_block,
-    send_performance_block, send_rgb_block,
+    read_vendor_block, read_vendor_macro_table, send_key_layer_block, send_lighting_block,
+    send_macro_block, send_performance_block, send_rgb_block,
 };
 pub(crate) use macro_table::{
     MacroEvent, MacroEventKind, MacroSequence, decode_macro_table, encode_macro_table,

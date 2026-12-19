@@ -2,6 +2,9 @@ use super::super::*;
 use crate::services::local_library::LocalProfile;
 
 fn effect_label(mode: u8) -> &'static str {
+    if mode == crate::model::active().custom_light_mode {
+        return "Custom";
+    }
     match mode {
         0 => "Off",
         1 => "Steady",
@@ -9,16 +12,16 @@ fn effect_label(mode: u8) -> &'static str {
         3 => "Rainbow",
         4 => "Reactive",
         5 => "Rain",
+        6 => "Rainbow Wheel",
         7 => "Ripple",
         8 => "Stars",
         10 => "Stream",
         11 => "Wave",
         12 => "Shadow",
-        13 => "Sine",
+        13 | 14 => "Sine",
         15 => "Pinwheel",
         16 => "Waterfall",
         17 => "Bloom",
-        21 => "Custom",
         _ => "Unknown effect",
     }
 }
@@ -98,6 +101,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 }
                 name
             },
+            model_id: Some(crate::model::active().id.to_string()),
             effect_mode: state.effect_mode,
             brightness: state.brightness,
             polling_rate: state.polling_rate.to_string(),
@@ -127,10 +131,11 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         let name = profile.name.clone();
         let initial = profile_initial(&name);
         let effect = effect_label(profile.effect_mode);
-        let brightness = format!("Brightness {}/9", profile.brightness);
+        let brightness = format!("Brightness {}%", profile.brightness);
         let polling = profile.polling_rate.clone();
         let latency = format!("Latency · {}", profile.latency);
-        let is_mac = profile.mac_mode == 2;
+        // Any non-zero macSwitch is Mac mode (2 on most models, 1 on group B).
+        let is_mac = profile.mac_mode != 0;
         let armed = this.confirm_delete_profile == Some(index);
 
         let apply_profile_data = profile.clone();

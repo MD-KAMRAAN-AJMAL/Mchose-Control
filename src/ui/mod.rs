@@ -313,11 +313,11 @@ impl Dashboard {
         .detach();
     }
 
-    pub(super) fn os_mode_label(mac_mode: u8) -> &'static str {
-        match mac_mode {
-            2 => "Mac mode",
-            0 => "Windows (Standard)",
-            _ => "Windows / Custom",
+    pub(super) fn os_mode_label(mac_active: bool) -> &'static str {
+        if mac_active {
+            "Mac mode"
+        } else {
+            "Windows / Custom"
         }
     }
 
@@ -340,12 +340,8 @@ impl Dashboard {
         }
     }
 
-    fn os_mode_short(mac_mode: u8) -> &'static str {
-        match mac_mode {
-            2 => "Mac",
-            0 => "Windows",
-            _ => "Custom",
-        }
+    fn os_mode_short(mac_active: bool) -> &'static str {
+        if mac_active { "Mac" } else { "Windows" }
     }
 
     pub(super) fn active_bluetooth_disabled(&self) -> bool {
@@ -377,7 +373,7 @@ impl Dashboard {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(gpui::rgb(TEXT))
-                            .child("MCHOSE G75 Pro"),
+                            .child(format!("MCHOSE {}", crate::model::active().display_name)),
                     )
                     .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(gpui::rgb(
                         if self.devices.is_empty() {
@@ -396,7 +392,7 @@ impl Dashboard {
                     match self.device_state.as_ref() {
                         Some(snapshot) => (
                             Self::battery_link_summary(snapshot),
-                            Self::os_mode_short(snapshot.mac_mode).to_string(),
+                            Self::os_mode_short(snapshot.mac_mode_active).to_string(),
                         ),
                         None => (
                             if self.devices.is_empty() {
@@ -428,7 +424,11 @@ impl Dashboard {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(gpui::rgb(
-                                if self.device_state.as_ref().is_some_and(|s| s.mac_mode == 2) {
+                                if self
+                                    .device_state
+                                    .as_ref()
+                                    .is_some_and(|s| s.mac_mode_active)
+                                {
                                     AMBER
                                 } else {
                                     MUTED
@@ -470,8 +470,8 @@ impl Render for Dashboard {
         };
 
         let mode_chip = self.device_state.as_ref().map(|snapshot| {
-            let label = Self::os_mode_label(snapshot.mac_mode);
-            if snapshot.mac_mode == 2 {
+            let label = Self::os_mode_label(snapshot.mac_mode_active);
+            if snapshot.mac_mode_active {
                 Self::status_chip(label, AMBER, AMBER_SURFACE)
             } else {
                 Self::status_chip(label, GREEN, GREEN_SURFACE)
