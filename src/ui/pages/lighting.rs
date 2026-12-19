@@ -587,7 +587,7 @@ impl Dashboard {
                         }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        Self::run_control_action(
+                        Self::run_patched_action(
                             this,
                             cx,
                             "Switching lighting effect…",
@@ -690,7 +690,7 @@ impl Dashboard {
                 label,
                 active_brightness == level,
                 move |this, cx| {
-                    Self::run_control_action(
+                    Self::run_patched_action(
                         this,
                         cx,
                         "Updating brightness level…",
@@ -709,7 +709,7 @@ impl Dashboard {
                 format!("{}", speed + 1),
                 active_speed == speed,
                 move |this, cx| {
-                    Self::run_control_action(
+                    Self::run_patched_action(
                         this,
                         cx,
                         "Updating animation speed…",
@@ -727,7 +727,7 @@ impl Dashboard {
                 "Single Color",
                 !active_multi,
                 |this, cx| {
-                    Self::run_control_action(
+                    Self::run_patched_action(
                         this,
                         cx,
                         "Switching to single color…",
@@ -742,7 +742,7 @@ impl Dashboard {
                 "Multi-Color",
                 active_multi,
                 |this, cx| {
-                    Self::run_control_action(
+                    Self::run_patched_action(
                         this,
                         cx,
                         "Switching to multi-color…",
@@ -778,7 +778,7 @@ impl Dashboard {
                             .bg(gpui::rgb(if active { ACCENT_SURFACE } else { PANEL_HOVER }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        Self::run_control_action(
+                        Self::run_patched_action(
                             this,
                             cx,
                             "Updating effect color…",
@@ -878,7 +878,7 @@ impl Dashboard {
                 this.selected_led = key.slot;
                 if paint_on_click {
                     let slot = key.slot;
-                    Self::run_control_action(
+                    Self::run_patched_action(
                         this,
                         cx,
                         "Painting key LED…",
@@ -1111,7 +1111,7 @@ impl Dashboard {
                                 ("rgb-paint-one", 1),
                                 format!("Paint {}", selected_key_label),
                                 move |this, cx| {
-                                    Self::run_control_action(
+                                    Self::run_patched_action(
                                         this,
                                         cx,
                                         "Painting selected key…",
@@ -1130,7 +1130,7 @@ impl Dashboard {
                                 ("rgb-fill-all", 2),
                                 "Paint All Keys",
                                 move |this, cx| {
-                                    Self::run_control_action(
+                                    Self::run_patched_action(
                                         this,
                                         cx,
                                         "Painting all keys…",
@@ -1148,7 +1148,7 @@ impl Dashboard {
                                 ("rgb-clear-all", 3),
                                 "Clear All",
                                 |this, cx| {
-                                    Self::run_control_action(
+                                    Self::run_patched_action(
                                         this,
                                         cx,
                                         "Clearing per-key colors…",

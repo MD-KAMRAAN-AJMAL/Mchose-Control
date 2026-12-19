@@ -1,7 +1,9 @@
 mod keyboard;
 mod receiver;
 
-pub(crate) use keyboard::{KeyboardService, KeyboardSnapshot, lighting_capabilities};
+pub(crate) use keyboard::{
+    KeyboardService, KeyboardSnapshot, SnapshotPatch, lighting_capabilities,
+};
 pub(crate) use receiver::{
     capture_receiver_key_batch, capture_receiver_key_usage,
     read_key_layers as read_receiver_key_layers, read_link_state as read_receiver_link_state,

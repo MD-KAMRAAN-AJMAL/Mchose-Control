@@ -49,7 +49,7 @@ const LIGHT_COLOR_WRITE: u8 = 0x09;
 const MACRO_WRITE: u8 = 0x03;
 
 use crate::services::{
-    keyboard::{KeyboardSnapshot, build_snapshot, validate_performance_block},
+    keyboard::{KeyboardSnapshot, SnapshotPatch, build_snapshot, validate_performance_block},
     local_library::LocalProfile,
 };
 
@@ -2021,7 +2021,7 @@ pub(super) fn read_control_state() -> Result<KeyboardSnapshot, String> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (_api, device, _) = crate::device::open_receiver()?;
-    let battery = wake_receiver(&device)?;
+    let battery = wake_receiver_with_signature(&device, true)?;
     let model = active_model();
     let perf = read_assembled(&device, PERFORMANCE_READ, model.perf_len, "performance")?;
     let colors_raw = read_assembled(&device, LIGHT_COLOR_READ, model.light_len, "lighting color")?;
@@ -2030,7 +2030,9 @@ pub(super) fn read_control_state() -> Result<KeyboardSnapshot, String> {
         layers.push(read_key_layer_table(&device, layer)?);
     }
     let rgb = read_assembled(&device, DIY_RGB_READ, model.rgb_len, "per-key RGB")?;
-    let device_macro_names = read_complete_macro_table(&device)
+    // Device is already awake and performance has already been read; skip the
+    // redundant wake/signature/perf warm-up here.
+    let device_macro_names = read_complete_macro_table_awake(&device)
         .ok()
         .and_then(|raw| crate::protocol::decode_macro_table(&raw).ok())
         .map(|macros| macros.into_iter().map(|m| m.name).collect())
@@ -2050,7 +2052,7 @@ pub(super) fn read_control_state() -> Result<KeyboardSnapshot, String> {
 
 pub(super) fn modify_performance(
     mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -2067,7 +2069,7 @@ pub(super) fn modify_performance(
     )
 }
 
-pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
+pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<SnapshotPatch, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -2082,11 +2084,12 @@ pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
     let perf_len = model.perf_len;
     let original_light = read_assembled(&device, LIGHT_COLOR_READ, light_len, "lighting color")?;
     let light_changed = original_light[offset..offset + 3] != rgb;
-    modify_receiver_verified(
+    let verified_light = modify_receiver_verified_from(
         &device,
         LIGHT_COLOR_READ,
         light_len,
         LIGHT_COLOR_WRITE,
+        &original_light,
         |_| Ok(()),
         |block| {
             block[offset..offset + 3].copy_from_slice(&rgb);
@@ -2095,8 +2098,9 @@ pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
         "lighting color",
     )?;
     // Effects ignore their custom color while multiColor == 7 is enabled.
-    if let Some(perf_slot) = model.light_slot(mode)
-        && let Err(error) = modify_receiver_verified(
+    let mut verified_perf = None;
+    if let Some(perf_slot) = model.light_slot(mode) {
+        match modify_receiver_verified(
             &device,
             PERFORMANCE_READ,
             perf_len,
@@ -2113,35 +2117,46 @@ pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<(), String> {
                 Ok(())
             },
             "single-color mode",
-        )
-    {
-        if !light_changed {
-            return Err(error);
-        }
-        return match modify_receiver_verified(
-            &device,
-            LIGHT_COLOR_READ,
-            light_len,
-            LIGHT_COLOR_WRITE,
-            |_| Ok(()),
-            |block| {
-                *block = original_light;
-                Ok(())
-            },
-            "lighting color rollback",
         ) {
-            Ok(()) => Err(format!(
-                "Single-color mode failed ({error}); original lighting color restored and verified."
-            )),
-            Err(rb_error) => Err(format!(
-                "Single-color mode failed ({error}); restoring original lighting color failed: {rb_error}"
-            )),
-        };
+            Ok(perf) => verified_perf = Some(perf),
+            Err(error) => {
+                if !light_changed {
+                    return Err(error);
+                }
+                return match modify_receiver_verified(
+                    &device,
+                    LIGHT_COLOR_READ,
+                    light_len,
+                    LIGHT_COLOR_WRITE,
+                    |_| Ok(()),
+                    |block| {
+                        *block = original_light;
+                        Ok(())
+                    },
+                    "lighting color rollback",
+                ) {
+                    Ok(_) => Err(format!(
+                        "Single-color mode failed ({error}); original lighting color restored and verified."
+                    )),
+                    Err(rb_error) => Err(format!(
+                        "Single-color mode failed ({error}); restoring original lighting color failed: {rb_error}"
+                    )),
+                };
+            }
+        }
     }
-    Ok(())
+    Ok(SnapshotPatch {
+        performance: verified_perf,
+        lighting_colors: Some(verified_light),
+        ..SnapshotPatch::default()
+    })
 }
 
-pub(super) fn set_key_mapping(layer: u8, index: usize, code: [u8; 4]) -> Result<(), String> {
+pub(super) fn set_key_mapping(
+    layer: u8,
+    index: usize,
+    code: [u8; 4],
+) -> Result<SnapshotPatch, String> {
     if layer > 2 {
         return Err("Key layer or key index is out of range.".into());
     }
@@ -2168,25 +2183,33 @@ pub(super) fn set_key_mapping(layer: u8, index: usize, code: [u8; 4]) -> Result<
         &updated,
         &format!("Key slot {index}"),
     )?;
-    if layer == 0
-        && let Err(error) = ensure_windows_custom_mode(&device)
-    {
-        if !key_changed {
-            return Err(error);
+    let mut verified_perf = None;
+    if layer == 0 {
+        match ensure_windows_custom_mode(&device) {
+            Ok(perf) => verified_perf = Some(perf),
+            Err(error) => {
+                if !key_changed {
+                    return Err(error);
+                }
+                return match write_and_verify_layer_restore(&device, layer, &original) {
+                    Ok(()) => Err(format!(
+                        "Windows/Custom mode switch failed ({error}); original key layer restored and verified."
+                    )),
+                    Err(rb_error) => Err(format!(
+                        "Windows/Custom mode switch failed ({error}); restoring original key layer failed: {rb_error}"
+                    )),
+                };
+            }
         }
-        return match write_and_verify_layer_restore(&device, layer, &original) {
-            Ok(()) => Err(format!(
-                "Windows/Custom mode switch failed ({error}); original key layer restored and verified."
-            )),
-            Err(rb_error) => Err(format!(
-                "Windows/Custom mode switch failed ({error}); restoring original key layer failed: {rb_error}"
-            )),
-        };
     }
-    Ok(())
+    Ok(SnapshotPatch {
+        performance: verified_perf,
+        layer: Some((layer, updated)),
+        ..SnapshotPatch::default()
+    })
 }
 
-pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String> {
+pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<SnapshotPatch, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -2213,25 +2236,32 @@ pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String
 
     let mut perf_touched = false;
 
-    let operation: Result<(), String> = (|| {
-        // Enable custom lighting mode
-        perf_touched = true;
-        modify_receiver_verified(
-            &device,
-            PERFORMANCE_READ,
-            perf_len,
-            PERFORMANCE_WRITE,
-            validate_performance_block,
-            |block| {
-                block[light_type] = 1;
-                block[light_mode] = custom_mode;
-                Ok(())
-            },
-            "custom lighting mode",
-        )?;
+    let operation: Result<(Vec<u8>, Vec<u8>), String> = (|| {
+        // Enable custom lighting mode only when needed (avoids a redundant
+        // perf write, 1.2s write gap, and readback while already in Custom).
+        let verified_perf =
+            if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
+                perf_touched = true;
+                modify_receiver_verified_from(
+                    &device,
+                    PERFORMANCE_READ,
+                    perf_len,
+                    PERFORMANCE_WRITE,
+                    &original_perf,
+                    validate_performance_block,
+                    |block| {
+                        block[light_type] = 1;
+                        block[light_mode] = custom_mode;
+                        Ok(())
+                    },
+                    "custom lighting mode",
+                )?
+            } else {
+                original_perf.clone()
+            };
 
         // Write per-key RGB
-        modify_receiver_verified(
+        let verified_rgb = modify_receiver_verified(
             &device,
             DIY_RGB_READ,
             rgb_len,
@@ -2245,41 +2275,47 @@ pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<(), String
             },
             "per-key RGB",
         )?;
-        Ok(())
+        Ok((verified_perf, verified_rgb))
     })();
 
-    if let Err(operation_error) = operation {
-        let mut rollback_errors = Vec::new();
-        if perf_touched
-            && let Err(error) = modify_receiver_verified(
-                &device,
-                PERFORMANCE_READ,
-                perf_len,
-                PERFORMANCE_WRITE,
-                validate_performance_block,
-                |block| {
-                    *block = original_perf;
-                    Ok(())
-                },
-                "performance rollback",
-            )
-        {
-            rollback_errors.push(format!("performance: {error}"));
+    match operation {
+        Ok((verified_perf, verified_rgb)) => Ok(SnapshotPatch {
+            performance: Some(verified_perf),
+            rgb: Some(verified_rgb),
+            ..SnapshotPatch::default()
+        }),
+        Err(operation_error) => {
+            let mut rollback_errors = Vec::new();
+            if perf_touched
+                && let Err(error) = modify_receiver_verified(
+                    &device,
+                    PERFORMANCE_READ,
+                    perf_len,
+                    PERFORMANCE_WRITE,
+                    validate_performance_block,
+                    |block| {
+                        *block = original_perf;
+                        Ok(())
+                    },
+                    "performance rollback",
+                )
+            {
+                rollback_errors.push(format!("performance: {error}"));
+            }
+            if rollback_errors.is_empty() {
+                return Err(format!(
+                    "Per-key RGB failed ({operation_error}); original performance block restored and verified."
+                ));
+            }
+            Err(format!(
+                "Per-key RGB failed ({operation_error}); restore needs attention: {}.",
+                rollback_errors.join("; ")
+            ))
         }
-        if rollback_errors.is_empty() {
-            return Err(format!(
-                "Per-key RGB failed ({operation_error}); original performance block restored and verified."
-            ));
-        }
-        return Err(format!(
-            "Per-key RGB failed ({operation_error}); restore needs attention: {}.",
-            rollback_errors.join("; ")
-        ));
     }
-    Ok(())
 }
 
-pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<(), String> {
+pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<SnapshotPatch, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -2299,28 +2335,32 @@ pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<(), String> {
     validate_performance_block(&original_perf)?;
 
     let mut perf_touched = false;
-    let mut rgb_touched = false;
 
-    let operation: Result<(), String> = (|| {
-        // Enable custom lighting mode
-        perf_touched = true;
-        modify_receiver_verified(
-            &device,
-            PERFORMANCE_READ,
-            perf_len,
-            PERFORMANCE_WRITE,
-            validate_performance_block,
-            |block| {
-                block[light_type] = 1;
-                block[light_mode] = custom_mode;
-                Ok(())
-            },
-            "custom lighting mode",
-        )?;
+    let operation: Result<(Vec<u8>, Vec<u8>), String> = (|| {
+        // Enable custom lighting mode only when needed.
+        let verified_perf =
+            if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
+                perf_touched = true;
+                modify_receiver_verified_from(
+                    &device,
+                    PERFORMANCE_READ,
+                    perf_len,
+                    PERFORMANCE_WRITE,
+                    &original_perf,
+                    validate_performance_block,
+                    |block| {
+                        block[light_type] = 1;
+                        block[light_mode] = custom_mode;
+                        Ok(())
+                    },
+                    "custom lighting mode",
+                )?
+            } else {
+                original_perf.clone()
+            };
 
         // Write all per-key RGB
-        rgb_touched = true;
-        modify_receiver_verified(
+        let verified_rgb = modify_receiver_verified(
             &device,
             DIY_RGB_READ,
             rgb_len,
@@ -2334,38 +2374,44 @@ pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<(), String> {
             },
             "all per-key RGB",
         )?;
-        Ok(())
+        Ok((verified_perf, verified_rgb))
     })();
 
-    if let Err(operation_error) = operation {
-        let mut rollback_errors = Vec::new();
-        if perf_touched
-            && let Err(error) = modify_receiver_verified(
-                &device,
-                PERFORMANCE_READ,
-                perf_len,
-                PERFORMANCE_WRITE,
-                validate_performance_block,
-                |block| {
-                    *block = original_perf;
-                    Ok(())
-                },
-                "performance rollback",
-            )
-        {
-            rollback_errors.push(format!("performance: {error}"));
+    match operation {
+        Ok((verified_perf, verified_rgb)) => Ok(SnapshotPatch {
+            performance: Some(verified_perf),
+            rgb: Some(verified_rgb),
+            ..SnapshotPatch::default()
+        }),
+        Err(operation_error) => {
+            let mut rollback_errors = Vec::new();
+            if perf_touched
+                && let Err(error) = modify_receiver_verified(
+                    &device,
+                    PERFORMANCE_READ,
+                    perf_len,
+                    PERFORMANCE_WRITE,
+                    validate_performance_block,
+                    |block| {
+                        *block = original_perf;
+                        Ok(())
+                    },
+                    "performance rollback",
+                )
+            {
+                rollback_errors.push(format!("performance: {error}"));
+            }
+            if rollback_errors.is_empty() {
+                return Err(format!(
+                    "All per-key RGB failed ({operation_error}); original performance block restored and verified."
+                ));
+            }
+            Err(format!(
+                "All per-key RGB failed ({operation_error}); restore needs attention: {}.",
+                rollback_errors.join("; ")
+            ))
         }
-        if rollback_errors.is_empty() {
-            return Err(format!(
-                "All per-key RGB failed ({operation_error}); original performance block restored and verified."
-            ));
-        }
-        return Err(format!(
-            "All per-key RGB failed ({operation_error}); restore needs attention: {}.",
-            rollback_errors.join("; ")
-        ));
     }
-    Ok(())
 }
 
 pub(super) fn restore_layer_defaults(
@@ -2608,6 +2654,7 @@ pub(super) fn apply_profile_blocks(profile: &LocalProfile) -> Result<(), String>
             },
             "profile per-key RGB",
         )
+        .map(|_| ())
     })();
 
     if let Err(err) = op {
@@ -2730,7 +2777,7 @@ fn write_verified_key_layer_full(
     }
 }
 
-fn ensure_windows_custom_mode(device: &hidapi::HidDevice) -> Result<(), String> {
+fn ensure_windows_custom_mode(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
     let model = active_model();
     let mac_switch = model.perf_mac_switch;
     modify_receiver_verified(
@@ -2748,6 +2795,13 @@ fn ensure_windows_custom_mode(device: &hidapi::HidDevice) -> Result<(), String> 
 }
 
 fn wake_receiver(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
+    wake_receiver_with_signature(device, !crate::model::active_is_detected())
+}
+
+fn wake_receiver_with_signature(
+    device: &hidapi::HidDevice,
+    resolve_signature: bool,
+) -> Result<Vec<u8>, String> {
     for attempt in 0..2 {
         let result = read_receiver_payload(device, BATTERY_READ)?;
         if result.count.is_some() && !result.packets.is_empty() {
@@ -2756,7 +2810,9 @@ fn wake_receiver(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
                 .flat_map(|seq| result.packets.get(&seq).into_iter().flatten().copied())
                 .collect();
             if payload.len() >= 2 {
-                resolve_wireless_model(device);
+                if resolve_signature {
+                    resolve_wireless_model(device);
+                }
                 return Ok(payload[..2].to_vec());
             }
         }
@@ -2827,13 +2883,36 @@ fn modify_receiver_verified(
     validate: impl Fn(&[u8]) -> Result<(), String>,
     mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
     label: &str,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let original = read_assembled(device, read_command, expected_len, label)?;
-    validate(&original)?;
-    let mut updated = original.clone();
+    modify_receiver_verified_from(
+        device,
+        read_command,
+        expected_len,
+        write_command,
+        &original,
+        validate,
+        mutate,
+        label,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn modify_receiver_verified_from(
+    device: &hidapi::HidDevice,
+    read_command: u8,
+    expected_len: usize,
+    write_command: u8,
+    original: &[u8],
+    validate: impl Fn(&[u8]) -> Result<(), String>,
+    mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    validate(original)?;
+    let mut updated = original.to_vec();
     mutate(&mut updated)?;
     if updated == original {
-        return Ok(());
+        return Ok(updated);
     }
     let write_result = write_receiver_packets(device, write_command, 0, &updated);
     // Match the reference 250 ms settle before reading back a written block.
@@ -2843,9 +2922,9 @@ fn modify_receiver_verified(
     let readback =
         write_result.and_then(|()| read_assembled(device, read_command, expected_len, label));
     if matches!(&readback, Ok(value) if value == &updated) {
-        return Ok(());
+        return Ok(updated);
     }
-    let restore_write = write_receiver_packets(device, write_command, 0, &original);
+    let restore_write = write_receiver_packets(device, write_command, 0, original);
     if restore_write.is_ok() {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
@@ -2862,37 +2941,45 @@ fn modify_receiver_verified(
     }
 }
 
+fn read_complete_macro_table_once(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
+    let result = read_receiver_payload_with_request(
+        device,
+        crate::protocol::receiver_macro_table_read_request(),
+        crate::protocol::RECEIVER_MACRO_READ_COMMAND,
+        &[crate::protocol::RECEIVER_MACRO_READ_COMMAND],
+        Some(0),
+    )?;
+    let total = result
+        .count
+        .ok_or_else(|| "No response to receiver macro read command 0x43.".to_string())?;
+    if total == 0 || result.packets.len() != total {
+        return Err(format!(
+            "Incomplete macro table response: received {} of {total} packets.",
+            result.packets.len()
+        ));
+    }
+    let payload = (0..total)
+        .flat_map(|sequence| result.packets.get(&sequence).into_iter().flatten().copied())
+        .collect::<Vec<_>>();
+    if payload.len() < crate::protocol::RECEIVER_MACRO_TABLE_LEN {
+        return Err(format!(
+            "Macro read returned {} bytes; expected at least {}.",
+            payload.len(),
+            crate::protocol::RECEIVER_MACRO_TABLE_LEN
+        ));
+    }
+    Ok(payload[..crate::protocol::RECEIVER_MACRO_TABLE_LEN].to_vec())
+}
+
+fn read_complete_macro_table_awake(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
+    with_receiver_read_retry(device, || read_complete_macro_table_once(device))
+}
+
 fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
     with_receiver_read_retry(device, || {
         wake_receiver(device)?;
         let _ = read_receiver_payload(device, PERFORMANCE_READ)?;
-        let result = read_receiver_payload_with_request(
-            device,
-            crate::protocol::receiver_macro_table_read_request(),
-            crate::protocol::RECEIVER_MACRO_READ_COMMAND,
-            &[crate::protocol::RECEIVER_MACRO_READ_COMMAND],
-            Some(0),
-        )?;
-        let total = result
-            .count
-            .ok_or_else(|| "No response to receiver macro read command 0x43.".to_string())?;
-        if total == 0 || result.packets.len() != total {
-            return Err(format!(
-                "Incomplete macro table response: received {} of {total} packets.",
-                result.packets.len()
-            ));
-        }
-        let payload = (0..total)
-            .flat_map(|sequence| result.packets.get(&sequence).into_iter().flatten().copied())
-            .collect::<Vec<_>>();
-        if payload.len() < crate::protocol::RECEIVER_MACRO_TABLE_LEN {
-            return Err(format!(
-                "Macro read returned {} bytes; expected at least {}.",
-                payload.len(),
-                crate::protocol::RECEIVER_MACRO_TABLE_LEN
-            ));
-        }
-        Ok(payload[..crate::protocol::RECEIVER_MACRO_TABLE_LEN].to_vec())
+        read_complete_macro_table_once(device)
     })
 }
 

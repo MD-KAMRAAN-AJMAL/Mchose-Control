@@ -19,7 +19,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_control_action(
+                Dashboard::run_patched_action(
                     this,
                     cx,
                     "Updating polling rate…",
@@ -45,7 +45,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_control_action(
+                Dashboard::run_patched_action(
                     this,
                     cx,
                     "Updating latency mode…",
@@ -69,7 +69,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_control_action(
+                Dashboard::run_patched_action(
                     this,
                     cx,
                     "Updating Windows key lock…",
@@ -93,7 +93,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_control_action(
+                Dashboard::run_patched_action(
                     this,
                     cx,
                     "Switching keyboard mode…",
@@ -127,7 +127,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_control_action(
+                Dashboard::run_patched_action(
                     this,
                     cx,
                     "Updating wireless sleep timeout…",

@@ -72,6 +72,75 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Run a verified write that returns the updated block(s) directly so the
+    /// UI can patch `device_state` without re-reading every untouched table.
+    /// Falls back to a full sync only when no baseline snapshot exists yet.
+    pub(super) fn run_patched_action(
+        this: &mut Dashboard,
+        cx: &mut Context<Dashboard>,
+        pending: &'static str,
+        success: &'static str,
+        action: impl FnOnce() -> Result<crate::services::SnapshotPatch, String> + Send + 'static,
+    ) {
+        if this.active_bluetooth_disabled() {
+            this.control_status = OperationStatus::Warning;
+            this.control_message = crate::device::BLUETOOTH_DISABLED_MESSAGE.into();
+            cx.notify();
+            return;
+        }
+        if this.action_busy || this.reading_state {
+            this.control_status = OperationStatus::Warning;
+            this.control_message = "Another keyboard action is still in progress.".into();
+            cx.notify();
+            return;
+        }
+        let needs_full_sync = this.device_state.is_none();
+        this.action_busy = true;
+        this.control_status = OperationStatus::Busy;
+        this.control_message = pending.into();
+        let task = cx.background_executor().spawn(async move {
+            let patch = action()?;
+            let full = needs_full_sync.then(crate::services::KeyboardService::read_control_state);
+            Ok::<_, String>((patch, full))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.action_busy = false;
+                match result {
+                    Ok((_, Some(Ok(snapshot)))) => {
+                        this.brightness = Some(snapshot.brightness);
+                        this.device_state = Some(snapshot);
+                        this.state_status = OperationStatus::Ok;
+                        this.control_status = OperationStatus::Ok;
+                        this.control_message = success.into();
+                    }
+                    Ok((_, Some(Err(refresh_error)))) => {
+                        this.state_status = OperationStatus::Warning;
+                        this.control_status = OperationStatus::Warning;
+                        this.control_message = format!("{success} Refresh failed: {refresh_error}");
+                    }
+                    Ok((patch, None)) => {
+                        if let Some(snapshot) = this.device_state.as_mut() {
+                            snapshot.apply_patch(patch);
+                            this.brightness = Some(snapshot.brightness);
+                        }
+                        this.state_status = OperationStatus::Ok;
+                        this.control_status = OperationStatus::Ok;
+                        this.control_message = success.into();
+                    }
+                    Err(error) => {
+                        this.control_status = OperationStatus::Error;
+                        this.control_message = error;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn trigger_sync_state(&mut self, cx: &mut Context<Dashboard>) {
         if self.active_bluetooth_disabled() {
             self.reading_state = false;

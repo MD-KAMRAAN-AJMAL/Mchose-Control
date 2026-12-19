@@ -397,7 +397,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 format!("Reset {} to Default", info.label),
                 current_code == Some(reset_code),
                 move |this, cx| {
-                    Dashboard::run_control_action(
+                    Dashboard::run_patched_action(
                         this,
                         cx,
                         "Resetting key binding…",
@@ -423,7 +423,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 action.label,
                 active,
                 move |this, cx| {
-                    Dashboard::run_control_action(
+                    Dashboard::run_patched_action(
                         this,
                         cx,
                         "Saving key mapping…",
@@ -465,7 +465,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             ("key-quick-reset", info.slot),
             "Reset This Key",
             move |this, cx| {
-                Dashboard::run_control_action(
+                Dashboard::run_patched_action(
                     this,
                     cx,
                     "Resetting key…",

@@ -871,7 +871,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         ("macro-reset-key", target_slot),
         "Reset Key to Default",
         move |this, cx| {
-            Dashboard::run_control_action(
+            Dashboard::run_patched_action(
                 this,
                 cx,
                 "Removing macro binding…",
