@@ -212,9 +212,9 @@ fn wait_for_awake_receiver(device: &hidapi::HidDevice, wait: Duration) -> Result
 /// verify. If the LEDs change and return, wireless configuration writes do
 /// reach the keyboard's active configuration.
 pub(crate) fn test_receiver_light_visible() -> Result<String, String> {
-    let marker = "/tmp/mchose-receiver-light-test-ready.txt";
+    let marker = std::env::temp_dir().join("mchose-receiver-light-test-ready.txt");
     std::fs::write(
-        marker,
+        &marker,
         "Wake and watch: press any key on the keyboard to wake it (do not hold Fn).\n\
          The lighting effect will switch to a bright test effect for ~10 seconds and then be restored.\n\
          Watch the keyboard LEDs: the whole keyboard should visibly change, then return to the previous effect.\n",
@@ -227,7 +227,7 @@ pub(crate) fn test_receiver_light_visible() -> Result<String, String> {
             .unwrap_or_else(|error| error.into_inner());
         let (_api, device, label) = crate::device::open_receiver()?;
         wait_for_awake_receiver(&device, Duration::from_secs(90))?;
-        let _ = std::fs::remove_file(marker);
+        let _ = std::fs::remove_file(&marker);
         let model = active_model();
         let perf_len = model.perf_len;
         let light_mode = model.perf_light_mode;
@@ -275,7 +275,7 @@ pub(crate) fn test_receiver_light_visible() -> Result<String, String> {
             "{label}\nEffect mode {original_mode} -> {test_mode} for 10 s, restored after {restore_ms} ms.\nReadback matched after test effect and after restore; original performance block restored and verified.\nExpected visible behavior: keyboard LEDs should visibly switch to the test effect for ~10 s, then return to effect {original_mode}."
         ))
     })();
-    let _ = std::fs::remove_file(marker);
+    let _ = std::fs::remove_file(&marker);
     result
 }
 
@@ -283,9 +283,9 @@ pub(crate) fn test_receiver_light_visible() -> Result<String, String> {
 /// RGB table through the wireless RGB write command, hold ~10 s, then restore
 /// the captured RGB and performance blocks with readback verification.
 pub(crate) fn test_receiver_rgb_visible() -> Result<String, String> {
-    let marker = "/tmp/mchose-receiver-rgb-test-ready.txt";
+    let marker = std::env::temp_dir().join("mchose-receiver-rgb-test-ready.txt");
     std::fs::write(
-        marker,
+        &marker,
         "Wake and watch: press any key on the keyboard to wake it (do not hold Fn).\n\
          All LEDs will turn solid green for ~10 seconds through the wireless per-key RGB write, then be restored.\n\
          Watch the keyboard LEDs: the whole keyboard should visibly turn green, then return to the previous effect.\n",
@@ -298,7 +298,7 @@ pub(crate) fn test_receiver_rgb_visible() -> Result<String, String> {
             .unwrap_or_else(|error| error.into_inner());
         let (_api, device, label) = crate::device::open_receiver()?;
         wait_for_awake_receiver(&device, Duration::from_secs(90))?;
-        let _ = std::fs::remove_file(marker);
+        let _ = std::fs::remove_file(&marker);
         let model = active_model();
         let perf_len = model.perf_len;
         let rgb_len = model.rgb_len;
@@ -1773,8 +1773,8 @@ fn capture_slot_stage(
     keyboards: &[hidapi::HidDevice],
     marker_text: &str,
 ) -> Result<SlotStage, String> {
-    let marker_path = "/tmp/mchose-receiver-slot-test-ready.txt";
-    std::fs::write(marker_path, marker_text)
+    let marker_path = std::env::temp_dir().join("mchose-receiver-slot-test-ready.txt");
+    std::fs::write(&marker_path, marker_text)
         .map_err(|error| format!("Could not create slot-test marker: {error}"))?;
     let deadline = Instant::now() + Duration::from_secs(120);
     // Keep capturing for a few seconds after the first key so a wake-up tap does
@@ -1824,7 +1824,7 @@ fn capture_slot_stage(
             }
         }
     }
-    let _ = std::fs::remove_file(marker_path);
+    let _ = std::fs::remove_file(&marker_path);
     Ok(stage)
 }
 
@@ -1853,8 +1853,9 @@ fn capture_macro_key_output() -> Result<(Vec<u8>, usize), String> {
     for keyboard in &keyboards {
         while keyboard.read_timeout(&mut report, 5).unwrap_or(0) > 0 {}
     }
+    let marker_path = std::env::temp_dir().join("mchose-receiver-macro-playback-ready.txt");
     std::fs::write(
-        "/tmp/mchose-receiver-macro-playback-ready.txt",
+        &marker_path,
         format!(
             "Ready: if the keyboard is asleep, press Space once to wake it (wait 1–2 seconds), then press physical A once; macro output should be B. Capture stays open 8 seconds after the first key. Waiting up to 120s. {collections}"
         ),
@@ -1890,7 +1891,7 @@ fn capture_macro_key_output() -> Result<(Vec<u8>, usize), String> {
         }
         previous = current;
     }
-    let _ = std::fs::remove_file("/tmp/mchose-receiver-macro-playback-ready.txt");
+    let _ = std::fs::remove_file(&marker_path);
     Ok((usages, nonempty_reports))
 }
 

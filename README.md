@@ -18,15 +18,32 @@ List external HID devices from the terminal:
 cargo run -- --list-devices
 ```
 
-## Platform targets
+## Platform support and setup
 
-The source uses GPUI for native UI and HIDAPI for device discovery. Cargo target dependencies enable the macOS, Windows, and Linux HID backends. GPUI is enabled with its macOS, Windows, Wayland, and X11 support features. Build each platform on its native toolchain; the macOS target is verified locally; a CI workflow is configured to build all three on native runners.
+The source uses GPUI for native UI and HIDAPI for device discovery, with target-specific backends for macOS (`macos-shared-device`), Windows (`windows-native`), and Linux (`linux-static-hidraw`). Window shortcuts, config storage (`Application Support` / `%APPDATA%` / `$XDG_CONFIG_HOME`), diagnostic temp paths (`std::env::temp_dir()`), and bundled logo resolution are platform-aware.
+
+**Verification boundary:** macOS is built and live-tested on physical G75 Pro hardware here. Windows and Linux are configured in `.github/workflows/build.yml` (`cargo test --locked` and `cargo build --release --locked` on native runners), but have not yet been exercised on physical Windows/Linux machines in this repository.
 
 ```sh
 cargo build --release
 ```
 
-On macOS, GPUI needs Xcode's Metal tools. On Windows, install the MSVC build tools and Windows SDK. On Linux, install the native build packages for Wayland/X11 and a graphics driver.
+### macOS
+
+Requires Xcode's Metal tools. Build the signed app bundle with `./scripts/bundle-macos.sh`. Grant **Input Monitoring** under **System Settings → Privacy & Security → Input Monitoring** for vendor HID access.
+
+### Linux
+
+Install the Wayland/X11, font, and udev build dependencies (see `.github/workflows/build.yml` for the exact Ubuntu 24.04 package list). For non-root access to `/dev/hidraw*`, install the included udev rules and replug the keyboard/receiver:
+
+```sh
+sudo cp packaging/linux/99-mchose-control.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+### Windows
+
+Install the MSVC build tools and Windows SDK, then run `cargo build --release`. Vendor HID collections (`FF00`/`FF02`) are accessible normally; note that Windows restricts exclusive access to standard boot-keyboard input collections (`0001:0006`), so the optional CLI key-capture diagnostics cannot read physical keypresses there.
 
 ## Current status
 

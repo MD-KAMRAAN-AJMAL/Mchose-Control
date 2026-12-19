@@ -40,9 +40,9 @@
 
 - **Severity:** Critical
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:322-385` (key lines `341-356`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/protocol/keyboard.rs:96-117`
-  - UI claims: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/keys.rs:323-326`, `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/macros.rs:838-848`
+  - `src/services/keyboard.rs:322-385` (key lines `341-356`)
+  - `src/protocol/keyboard.rs:96-117`
+  - UI claims: `src/ui/pages/keys.rs:323-326`, `src/ui/pages/macros.rs:838-848`
 - **What happens:** On the wired transport, `write_macros_and_assign` converts only the local library `drafts` into sequences (`341-344`), encodes them starting at table offset 0 (`351`), and sends them with `send_macro_block` (`356`, command `0x05`, zero-padded to 512 bytes). It never reads the device's existing macro table, never merges existing device macros, never reads the macro table back, and performs no rollback if the subsequent key-layer write or `macSwitch` write fails. `send_macro_block` succeeds as soon as `send_feature_report` returns (`protocol/keyboard.rs:131-145` in `send_config_payload`); there is no ACK or readback.
 - **Why wrong (evidence):**
   - The receiver implementation does the safe version: it reads `read_complete_macro_table` (`src/services/receiver.rs:335`), decodes and merges drafts by name (`339-346`), writes and reads the full table back (`360-379`), and rolls back every touched block — macro table, key layer, performance — and verifies each restoration (`411-466`).
@@ -58,10 +58,10 @@
 
 - **Severity:** High
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:208-230`
-  - Receiver comparison: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:920-934` (`930-933`)
-  - UI notice: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/keys.rs:646-657`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/README.md:32-34`
+  - `src/services/keyboard.rs:208-230`
+  - Receiver comparison: `src/services/receiver.rs:920-934` (`930-933`)
+  - UI notice: `src/ui/pages/keys.rs:646-657`
+  - `README.md:32-34`
 - **What happens:** Wired `set_key_mapping(layer, index, code)` writes and verifies the layer block only. It does not touch performance byte 27 (`macSwitch`). The receiver path calls `ensure_windows_custom_mode(&device)` after a Layer-0 write. The Keys page notice states: "Applying any Layer 0 remap automatically switches macSwitch to 0 (Windows/Custom Mode) so your binding executes physically."
 - **Why wrong (evidence):** The receiver code itself documents the hardware behavior: "G75 Pro firmware ignores Layer 0 custom bindings/macros while macSwitch != 0" (`src/services/receiver.rs:406`). The same rule is stated in `README.md:34`. On wired, when the keyboard is in Mac mode, a Layer-0 remap is written and read back successfully (so the UI reports success) yet does not take effect physically. The promise in the notice is also false.
 - **Minimal fix:** After a verified Layer-0 key write, update the performance block with `block[27] = 0` through `modify_verified_block` (as wired macros do at `keyboard.rs:370-383`). Prefer doing this before or inside the same rollback transaction as the key write, and on the receiver path include the mode write in the same transaction so a failed mode switch does not leave a half-applied remap. If the mode write fails, restore the original key layer.
@@ -70,8 +70,8 @@
 
 - **Severity:** High
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:235-252`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1046-1065`
+  - `src/services/keyboard.rs:235-252`
+  - `src/services/receiver.rs:1046-1065`
 - **What happens:**
   - `apply_mac_custom_layout` first switches to Windows/Custom mode (`set_mac_mode(false)` / `ensure_windows_custom_mode`), then performs two independent verified key writes: slot 11 → Option (`[0,4,0,0]`), slot 17 → Command (`[0,8,0,0]`).
   - `restore_win_modifiers` performs two independent verified key writes (slot 11 → Win, slot 17 → Alt) and does not switch or check the OS mode.
@@ -83,9 +83,9 @@
 
 - **Severity:** High
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/components.rs:25-65`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/mod.rs:67-97` (`trigger_sync_state` guards both flags at line 68)
-  - Sync/refresh buttons: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/mod.rs:493-522`
+  - `src/ui/components.rs:25-65`
+  - `src/ui/mod.rs:67-97` (`trigger_sync_state` guards both flags at line 68)
+  - Sync/refresh buttons: `src/ui/mod.rs:493-522`
 - **What happens:** `run_control_action` rejects a new action only when `action_busy` is set (`components.rs:32-36`); it does not check `reading_state`. `trigger_sync_state` refuses to start when either `reading_state` or `action_busy` is set, but the UI button is still clickable and the action path ignores `reading_state`.
 - **Why wrong (evidence):** Sequence: a sync starts (`reading_state = true`) and is reading blocks on the background executor; the user clicks an action (allowed because `action_busy` is false). Both device operations run concurrently. Because `trigger_sync_state` started first, its older snapshot can complete last and overwrite `device_state`/`brightness` with pre-action values after the action's own refresh stored the new values. Conversely, an action can overwrite a newer sync snapshot. The actual device calls are serialized by the service mutexes, but the UI updates are not versioned, so the displayed state can silently revert, and the user can issue an operation while a sync is in progress. Both completions unconditionally set `state_message` to "Synced with live keyboard state." (`components.rs:52`, `ui/mod.rs:85`).
 - **Minimal fix:** In `run_control_action`, guard on `this.reading_state || this.action_busy` and return the "Wait for the current keyboard operation to finish." message (or disable the buttons while busy). Give each sync/action a monotonically increasing request id and ignore completions whose id is older than the latest completed state; or move both paths into one serialized queue.
@@ -98,11 +98,11 @@
 
 - **Severity:** Medium (protocol mapping unverified; likely wrong LED in UI and on device)
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/components.rs:250-254` (`led_colors.get(key.slot)`, `selected_led == key.slot`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/lighting.rs:849-858` (`let slot = key.slot; set_per_key_color(slot, brush)`), `1049-1053` (`selected_slot`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:956-970`, `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:464-475`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/keyboard_layout.rs:20-766` (82 physical keys with raw key-layer slots 0–95)
-  - Evidence for the two index spaces: `/Users/ajju/Desktop/Projects/mchose-g75-control/research/community-mchose-linux/docs/KEYBOARD.md:171-178` (126 LEDs in a flat arrangement; 3×126 RGB bytes), `/Users/ajju/Desktop/Projects/mchose-g75-control/research/macro-profile-support.md:35-75` (raw key-layer slot order: A=9, B=34, …, arrows up to 95)
+  - `src/ui/components.rs:250-254` (`led_colors.get(key.slot)`, `selected_led == key.slot`)
+  - `src/ui/pages/lighting.rs:849-858` (`let slot = key.slot; set_per_key_color(slot, brush)`), `1049-1053` (`selected_slot`)
+  - `src/services/receiver.rs:956-970`, `src/services/keyboard.rs:464-475`
+  - `src/ui/keyboard_layout.rs:20-766` (82 physical keys with raw key-layer slots 0–95)
+  - Evidence for the two index spaces: `research/community-mchose-linux/docs/KEYBOARD.md:171-178` (126 LEDs in a flat arrangement; 3×126 RGB bytes), `research/macro-profile-support.md:35-75` (raw key-layer slot order: A=9, B=34, …, arrows up to 95)
 - **What happens:** The RGB table is 126 LEDs (`DIY_LEN = 126`). The app treats the key-layer slot number (`key.slot`, max 95) as the LED index everywhere: it reads `led_colors[key.slot]` for the key's LED bar, and when the user paints a key it sends `key.slot` to `set_per_key_color(index, rgb)`, which writes byte `index` in each 126-byte channel. LEDs 96–125 are never reachable from the UI. The status chip calls this "slot XX".
 - **Why wrong (evidence):** There is no code, test, or research note showing that the 126-LED table is indexed by the key-layer slot/record order. The key-layer table has 96 layout positions/113 records, the LED table has 126 "灯珠" in a flat layout (`KEYBOARD.md:173-178`), and the only hardware test touched LED index 1, not a mapped physical key (`README.md:50`). With two different key spaces, clicking the physical A key paints LED index 9, which has no evidenced relation to the LED under A; the LED bars shown next to keys can likewise display another key's LED. Also `selected_led` is initialized to 9 and the "LED" fallback label at `lighting.rs:868-870` suggests LED indices outside the physical key list were anticipated, but no picker exists for them.
 - **Minimal fix:** Establish and add a verified `key.slot` → LED-index mapping (per transport if they differ) and use it consistently for readout and writes, or expose a raw LED 0–125 picker and label the values as raw LED indices instead of key slots. Until verified, do not describe this UI as painting the clicked key's LED.
@@ -110,7 +110,7 @@
 ### M-2. Panic in `read_key_layers` on 452–503-byte payloads
 
 - **Severity:** Medium (panic; CLI-only path)
-- **Location:** `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:291-314` (guard at `291`, slice at `314`)
+- **Location:** `src/services/receiver.rs:291-314` (guard at `291`, slice at `314`)
 - **What happens:** `read_key_layers` only rejects `bytes.len() < KEY_DATA_LEN` (`KEY_DATA_LEN = 452`, `receiver.rs:10`) and then unconditionally slices `&bytes[KEY_DATA_LEN..504]`. A payload of 452–503 bytes triggers an out-of-bounds panic.
 - **Why wrong (evidence):** The length check and the slice end (`504`) do not agree. The function is used by the hidden CLI flag `--probe-receiver-keymap` (`src/app.rs:34-38`), so a malformed, truncated, or changed receiver reply can crash the process instead of printing the diagnostic it is meant to print. The UI path (`read_key_layer_table`, `receiver.rs:1285-1307`) does require exactly 504 bytes, so the UI is not affected directly.
 - **Minimal fix:** Replace the guard with `if bytes.len() < 504 { ... continue; }` (or slice with `bytes.get(KEY_DATA_LEN..504)` and print the actual tail length). Use the same constant for both checks.
@@ -119,8 +119,8 @@
 
 - **Severity:** Medium
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/protocol/receiver.rs:102-147` (comment at `113-114`; `length = data[3] & 0x0f` at `115`; `ReceiverPacket` at `149-157` has no layer/page field)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1423-1449` (acceptance by command only), `1285-1307` (`read_key_layer_table`), `1254-1283` (`read_complete_macro_table`)
+  - `src/protocol/receiver.rs:102-147` (comment at `113-114`; `length = data[3] & 0x0f` at `115`; `ReceiverPacket` at `149-157` has no layer/page field)
+  - `src/services/receiver.rs:1423-1449` (acceptance by command only), `1285-1307` (`read_key_layer_table`), `1254-1283` (`read_complete_macro_table`)
 - **What happens:** Reply byte 3 has a high nibble that the code's own comment says carries the key layer / macro page. `parse_packet_any` masks it off (`data[3] & 0x0f`) and stores no field for it. `read_receiver_payload_with_request` accepts any reply whose command byte is in `accepted_replies` and whose count is consistent; it never checks that the high nibble matches the requested layer (`layer << 4` in `protocol/receiver.rs:55`) or macro page 0.
 - **Why wrong (evidence):** A delayed reply from an earlier layer or page request that arrives during a new request has the same command (`0x41` for every layer, `0x43` for every macro page) and can be counted into the current `packets` map. If it is a complete stale reply, the function returns the other layer's data as the requested layer; if just some packets are stale, the reassembled table mixes data from two layers/pages, then verification or rollback acts on the wrong baseline. The `count` consistency check only catches a valid reply with a different packet count.
 - **Minimal fix:** Store the high nibble in `ReceiverPacket` (e.g., `layer_or_page: u8`), pass the expected nibble into `read_receiver_payload_with_request` from each caller (`layer << 4` for key layers, `0` for macro page 0), and ignore replies whose nibble does not match. Add a unit test for a mismatched-layer reply.
@@ -129,9 +129,9 @@
 
 - **Severity:** Medium
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/keys.rs:194-215` (entries only built for `target_layer == 0` at `196-203`; otherwise empty `Vec`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:422-452` (`block.fill(0)` at `435-436`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1009-1044` (`let mut updated = vec![0u8; KEY_DATA_LEN]` at `1022`)
+  - `src/ui/pages/keys.rs:194-215` (entries only built for `target_layer == 0` at `196-203`; otherwise empty `Vec`)
+  - `src/services/keyboard.rs:422-452` (`block.fill(0)` at `435-436`)
+  - `src/services/receiver.rs:1009-1044` (`let mut updated = vec![0u8; KEY_DATA_LEN]` at `1022`)
 - **What happens:** On Layer 0, Restore Layer fills the table with `G75_PRO_KEYS` default codes. On Fn and Fn2, `entries` is empty, and both service paths write an all-zero 113-record table. The UI progress/success text says "Restoring layer defaults…" / "Layer restored to factory defaults and verified." (`keys.rs:205-209`). `keys.rs:352-356` and `400-405` also define the per-key "Reset to Factory Default" code for non-zero layers as `[0,0,0,0]`.
 - **Why wrong (evidence):** There is no Fn/Fn2 default table anywhere in the app; only Layer-0 defaults exist in `G75_PRO_KEYS` (`keyboard_layout.rs:20-766`). The operation therefore erases every current remap on Fn/Fn2 rather than restoring captured/default data, and there is no confirmation, snapshot, or undo for layers 1/2. If zero means "unset/inherit" that may be the intended reset, but that semantics is not established in the repo (`research/macro-profile-support.md` only observes the default Layer-0 table); if it is not, this destroys all Fn/Fn2 mappings.
 - **Minimal fix:** Do not offer a "Restore Layer" factory action for layers 1/2 until a real default table or per-layer snapshot exists; relabel them "Clear Layer" with a confirmation that makes clear the entire layer will be zeroed, or capture the restored table as a rollback-able backup before clearing.
@@ -139,7 +139,7 @@
 ### M-5. Receiver writes are read back with no settle delay
 
 - **Severity:** Medium
-- **Location:** `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1219-1252` (`modify_receiver_verified`), with `write_receiver_packets` at `1320-1365`; compare `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:554-592` (350 ms sleeps after write and restore)
+- **Location:** `src/services/receiver.rs:1219-1252` (`modify_receiver_verified`), with `write_receiver_packets` at `1320-1365`; compare `src/services/keyboard.rs:554-592` (350 ms sleeps after write and restore)
 - **What happens:** `modify_receiver_verified` writes packets, then immediately calls `read_assembled`/`read_receiver_payload` for the readback; after restoring the original it reads back immediately again. There is no sleep or retry loop. `write_receiver_packets` waits only for an ACK packet per chunk.
 - **Why wrong (evidence):** The wired path deliberately sleeps 350 ms after a write and after a restore (`keyboard.rs:572-574, 580-582`), and `research/community-mchose-linux/docs/KEYBOARD.md` §8.5 says to wait about 350 ms before reading back because the firmware commit takes time. Receiver ACK means the packet was accepted, not that the table has been committed. A readback issued too early can return old bytes, causing a false "readback failed" error; the restore path has the same race, so a rollback may also fail verification or, worse, be reported as unverified while it eventually takes effect.
 - **Minimal fix:** Sleep ~200–350 ms (or a value verified for the receiver) after `write_receiver_packets` before readback, and after the restore write before verifying. Alternatively poll readback with a short timeout/retry rather than a single immediate read.
@@ -148,9 +148,9 @@
 
 - **Severity:** Medium
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:254-320` (performance → lighting → three layers → RGB, each via `modify_verified_block`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1067-1129` (performance → lighting colors → three layers → RGB; per-layer rollback only at `1104-1117`)
-  - UI success claim: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/profiles.rs:139-149`
+  - `src/services/keyboard.rs:254-320` (performance → lighting → three layers → RGB, each via `modify_verified_block`)
+  - `src/services/receiver.rs:1067-1129` (performance → lighting colors → three layers → RGB; per-layer rollback only at `1104-1117`)
+  - UI success claim: `src/ui/pages/profiles.rs:139-149`
 - **What happens:** Applying a saved profile writes six hardware blocks one after another. Each block has its own readback/rollback, but there is no profile-level snapshot/rollback. If, for example, layer 1 fails after performance, lighting, and layer 0 succeeded, those three blocks remain changed; the error returned mentions only the failing layer (and even says that block was restored). The UI success text promises "Profile applied and verified across all blocks." The receiver layer rollback at `1107-1116` also discards the restore write result (`let _ = write_key_layer(...)`) before returning "restored original".
 - **Why wrong (evidence):** The rollback granularity is one block per `modify_verified_block` call (`keyboard.rs:554-592`). Nothing captures the other blocks' originals before the next block starts. On a partial failure the keyboard is in a blend of the old and new profile, which is exactly the state multi-block verification is supposed to avoid; the UI has no way to know which subset was applied because the returned error string only describes the failing block. There is also a race window where a failure in the final RGB write leaves the previous five blocks applied.
 - **Minimal fix:** At the start, read and keep all six original blocks (performance, lighting colors, three key layers, per-key RGB). Apply and verify each; on any failure, restore in reverse order every block that was touched (including the failing block if partially written), verify the restores, and include any restore failures in the error. Only return success after all six verify.
@@ -159,9 +159,9 @@
 
 - **Severity:** Medium
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:936-972` (`set_per_key_color`), `974-1007` (`set_all_per_key_colors`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/keyboard.rs:387-420` (`set_all_per_key_colors`), `454-525` (`set_per_key_color`, manual restore at `499-522`)
-  - UI notice: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/lighting.rs:990-1005`
+  - `src/services/receiver.rs:936-972` (`set_per_key_color`), `974-1007` (`set_all_per_key_colors`)
+  - `src/services/keyboard.rs:387-420` (`set_all_per_key_colors`), `454-525` (`set_per_key_color`, manual restore at `499-522`)
+  - UI notice: `src/ui/pages/lighting.rs:990-1005`
 - **What happens:** All per-key RGB operations first modify the performance block to set `block[9] = 1` and `block[10] = 21` (Custom mode). On receiver (`set_per_key_color` and `set_all_per_key_colors`) and on wired Fill All (`set_all_per_key_colors`), the original performance block is not kept after that first `modify_receiver_verified`/`modify_verified_block` returns; if the following RGB readback/restore fails, the function returns an error but the keyboard remains in custom lighting mode 21 with the previous RGB data. The wired single-key `set_per_key_color` does capture `original_perf` and restores it on failure, but its failure message at `keyboard.rs:516-523` always says "Per-key RGB readback failed" even when the RGB write itself failed, and the restore only happens when `updated_perf != original_perf` (correct, since if already custom mode nothing changed).
 - **Why wrong (evidence):** `modify_receiver_verified` restores only the block it wrote; after it returns `Ok`, its knowledge of the original is gone. When the second call (RGB) fails, nothing restores performance. The user sees an error and reasonably expects the previous lighting effect to remain active; instead the lighting effect has changed to Custom (21), which with old/unpainted RGB data can leave most LEDs dark or show stale colors on the next sync.
 - **Minimal fix:** Before enabling Custom mode, save the original performance block; if any subsequent RGB write/readback/rollback fails, restore and verify the performance block (and report any restore failure). Update the wired single-key error text to distinguish a write failure from a readback failure.
@@ -170,9 +170,9 @@
 
 - **Severity:** Medium
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1036-1043` (`restore_layer_defaults`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1153-1165` (`ensure_windows_custom_mode`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:1106-1117` (`apply_profile_blocks` per-layer rollback)
+  - `src/services/receiver.rs:1036-1043` (`restore_layer_defaults`)
+  - `src/services/receiver.rs:1153-1165` (`ensure_windows_custom_mode`)
+  - `src/services/receiver.rs:1106-1117` (`apply_profile_blocks` per-layer rollback)
 - **What happens:** In the failure branches, the rollback write is issued with `let _ = write_key_layer(...)` and its result and readback are ignored. The function then returns an error whose text asserts the previous layer was restored: "previous layer restored" (`1041-1043`), "Profile key layer {layer} readback differed; restored original." (`1116-1117`). `ensure_windows_custom_mode` likewise discards `write_key_layer` failure during its rollback (`1163`).
 - **Why wrong (evidence):** A rollback write can fail for the same reasons the forward write failed (USB unplug, timeout, rejected block). Without reading back and checking the restore, the app reports the layer as restored when it may be left partially or fully modified. This contradicts the safety invariant used elsewhere in the same file (`write_macros_and_assign` checks each rollback and reports "restore needs attention", `receiver.rs:440-476`).
 - **Minimal fix:** Verify every rollback by calling `read_key_layer_table` and comparing the data; include the rollback error/readback mismatch in the returned message (e.g., "restore could not be confirmed: ..."). Apply the same verified rollback helper used by `write_macros_and_assign`.
@@ -181,8 +181,8 @@
 
 - **Severity:** Medium
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:481-515` (Key at `488-503`, Delay at `504-508`)
-  - UI wait insertion: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/macros.rs:587-612` (and step rendering `174`, `492`)
+  - `src/services/receiver.rs:481-515` (Key at `488-503`, Delay at `504-508`)
+  - UI wait insertion: `src/ui/pages/macros.rs:587-612` (and step rendering `174`, `492`)
 - **What happens:** `local_macro_to_sequence` emits two events per `MacroStep::Key`: a press event with `delay_ms = draft.default_delay_ms` and a release event with `delay_ms = 0` (`491-502`). A `MacroStep::Delay(ms)` overwrites `events.last_mut().delay_ms` (`504-508`). Consequences:
   - A Delay before the first Key is silently discarded (`events` is empty).
   - Two consecutive Delay steps keep only the second (each overwrites the same last event).
@@ -194,7 +194,7 @@
 ### M-10. Post-action state refresh failure is treated as success with stale UI
 
 - **Severity:** Medium
-- **Location:** `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/components.rs:39-57`
+- **Location:** `src/ui/components.rs:39-57`
 - **What happens:** After `action()?` succeeds, the task runs `let refreshed = read_control_state().ok();` (`41`). If the refresh fails, the outer match receives `Ok(None)` (`55-57`), sets `action_busy = false`, and only sets `control_message = success`. It does not update `device_state`/`brightness`, does not set `state_message`, and does not mention the refresh failure.
 - **Why wrong (evidence):** `read_control_state` can fail (device unplugged during operation, timeout, readback of another block fails). The action itself may have succeeded, but the displayed snapshot is now stale: selected lighting mode, brightness, latency, and key labels remain the pre-action values while the message says "saved and verified". Because `Ok(None)` and `Ok(Some(snapshot))` differ only in whether `device_state` was updated, the user has no indication that the UI no longer reflects the device. The message even avoids updating `state_message` to "Synced" in that branch, but the global status/footer only reflects `control_message`.
 - **Minimal fix:** Keep the refresh result as `Result<KeyboardSnapshot, String>` and, on `Ok(Err(error))`, set `control_message` to "Action succeeded, but refreshing device state failed: {error}. Click Sync Keyboard." (or trigger an automatic retry) instead of reporting a clean success. Optionally mark `device_state` as stale.
@@ -203,9 +203,9 @@
 
 - **Severity:** Medium (wrong-target hardware write risk)
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/device/transport.rs:3-16` (`has_wired_device`/`open_wired_device` match only VID/PID and usage page `0xFF00`)
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/device/discovery.rs:51-76` (permission check uses the same ID pair; UI label says "shared USB ID; model protocol checked separately")
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/research/assessment.md` (states `258A:010C` is shared by unrelated keyboards and the G75 Pro identity is not established)
+  - `src/device/transport.rs:3-16` (`has_wired_device`/`open_wired_device` match only VID/PID and usage page `0xFF00`)
+  - `src/device/discovery.rs:51-76` (permission check uses the same ID pair; UI label says "shared USB ID; model protocol checked separately")
+  - `research/assessment.md` (states `258A:010C` is shared by unrelated keyboards and the G75 Pro identity is not established)
 - **What happens:** Every wired read/write selects the first HID collection with `vendor_id == 0x258A && product_id == 0x010C && usage_page == 0xFF00`. There is no product-string check, feature-report signature check, or model probe before issuing configuration writes (`send_performance_block`, key layers, RGB, macros, profiles). If both a G75 Pro and another `258A:010C` keyboard are connected, the first match is used; if only a different compatible-ID device is connected, the app will still treat it as the target and write full configuration blocks using the K99/G75 layout.
 - **Why wrong (evidence):** The repository's own assessment warns that `258A:010C` does not identify the retail model and the current official catalog does not list G75 Pro. The discovery code already knows this ("shared USB ID; model protocol checked separately"), but the transport layer does not perform that separate check. The receiver VID/PID (`41E4:2001`) is also treated as G75 Pro without a model query, although at least the app refuses multiple receiver interfaces (`device/receiver.rs:24-29`).
 - **Minimal fix:** Before enabling writes (or before selecting the device), read the performance block and verify the expected signature/structure (`[126..128] == [0x5A, 0xA5]` is already checked by `validate_performance_block` but only after the block is read, and not before opening each target), plus any other model-specific evidence available. Require the wired device label/product string to match or require explicit user confirmation when only the shared ID is available; if multiple wired candidates exist, refuse rather than taking the first (`open_wired_device` currently uses `.find`, not a uniqueness check like `open_receiver`).
@@ -218,8 +218,8 @@
 
 - **Severity:** Low
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/mod.rs:317-320`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/overview.rs:139-141, 379-381`
+  - `src/ui/mod.rs:317-320`
+  - `src/ui/pages/overview.rs:139-141, 379-381`
 - **What happens:** The global status dot treats `control_message` as an error if it contains `"failed"`, `"Err"`, `"Timeout"`, or `"not "`. The overview `sync_failed` flag uses a different set (`"Timeout"`, `"failed"`, `"denied"`).
 - **Why wrong (evidence):** Concrete failure strings such as `"No 258A:010C vendor HID collection (FF00) found"` (`transport.rs:16`) or `"No MCHOSE 2.4 GHz receiver found ..."` (`device/receiver.rs:20-22`) contain none of the overview's three substrings, so the Overview page renders a found/connected-style state (`overview.rs:740-760`) rather than "not synced/read failed". Other error texts can also avoid all listed tokens. Conversely, any benign message containing `"not "` (e.g., an informational sentence) would flip the global dot to error. Both heuristics diverge and are not tied to actual operation results.
 - **Minimal fix:** Store an explicit status (e.g., `StatusKind::{Idle, Busy, Ok, Error}`) alongside `control_message`/`state_message` and derive colors/labels from it; never inspect human-readable text for control flow.
@@ -228,9 +228,9 @@
 
 - **Severity:** Low
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/mod.rs:106-109` (initial `control_message`: "Ready · every hardware write is verified with full-block readback.")
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/mod.rs:570-579` (footer always renders "Readback verified")
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/keys.rs:323-326`, `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/macros.rs:838-848`
+  - `src/ui/mod.rs:106-109` (initial `control_message`: "Ready · every hardware write is verified with full-block readback.")
+  - `src/ui/mod.rs:570-579` (footer always renders "Readback verified")
+  - `src/ui/pages/keys.rs:323-326`, `src/ui/pages/macros.rs:838-848`
 - **What happens:** The footer permanently claims "Readback verified" regardless of whether the last operation succeeded, is pending, has never run, or was only partially verified. The startup message promises every hardware write is verified, while the wired macro upload (C-1) does not read back the macro table and multi-block operations (M-6) can be partially applied.
 - **Why wrong (evidence):** The footer is a static `.child("Readback verified")` with no condition (`ui/mod.rs:578`). Success strings from actions are passed statically to `run_control_action` (e.g., "Macro assigned to key and verified."), so they appear even when the underlying implementation did not verify that block. This misleads users about the safety guarantee.
 - **Minimal fix:** Drive the footer from the last operation/verification result (e.g., "Verified", "Not verified", "Idle", "Action failed"), and only pass success messages that correspond to a verification actually performed by the service.
@@ -239,10 +239,10 @@
 
 - **Severity:** Low (documentation correctness/safety expectations)
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/README.md:34` vs `README.md:54-56`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/protocol/macro_table.rs:1-7`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/README.md:33` vs `README.md:48` and `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/mod.rs:48`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/README.md:50` vs `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/components.rs:41`
+  - `README.md:34` vs `README.md:54-56`
+  - `src/protocol/macro_table.rs:1-7`
+  - `README.md:33` vs `README.md:48` and `src/ui/mod.rs:48`
+  - `README.md:50` vs `src/ui/components.rs:41`
 - **What happens:**
   - `README.md:34` says "Receiver macros: verified end-to-end on physical G75 Pro hardware", while `README.md:54-56` and `research/macro-profile-support.md` say write support is not confirmed, an upload was acknowledged without changing the table, and a temporary A→B remap still produced A physically.
   - `macro_table.rs:4-7` says "G75 Pro receiver write persistence is still being verified against the physical device", directly contradicting `README.md:34`.
@@ -255,9 +255,9 @@
 
 - **Severity:** Low
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:335-351`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/keys.rs:307-313`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/components.rs:276-281`
+  - `src/services/receiver.rs:335-351`
+  - `src/ui/pages/keys.rs:307-313`
+  - `src/ui/components.rs:276-281`
 - **What happens:** The receiver path reads existing device macros, decodes them, merges the local drafts, then selects `macro_index` as the position of `selected_name` in the merged list (`receiver.rs:335-351`). That merged index is what is written into the key record. The Keys page "Bind Macro" active check compares `usize::from(code[3])` with the local library index (`keys.rs:312`), and the keyboard sub-label displays `M{code[3]}` (`components.rs:280`).
 - **Why wrong (evidence):** If the keyboard already contains macros that are not in the local library (or in a different order), the merged index differs from the local library index. The key's binding can be correct on hardware while the UI highlights the wrong library macro button and shows an `M#` that does not correspond to the local macro list. This is a state/UX bug rather than a write bug, and only occurs when existing device macros and local library indices diverge.
 - **Minimal fix:** Record the device macro table/index mapping after read/merge (or display macro names from the device table). Compare the active binding against the resolved device index for the selected macro, or look up the bound index in the last read macro table and show the macro name.
@@ -266,10 +266,10 @@
 
 - **Severity:** Low (protocol semantics partly unverified; see also Unverified protocol assumptions)
 - **Location:**
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/performance.rs:6, 79-86, 161-164, 227-230, 261`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/mod.rs:305-311`
-  - `/Users/ajju/Desktop/Projects/mchose-g75-control/src/ui/pages/profiles.rs:136`
-  - Contrast: `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/receiver.rs:406` ("while macSwitch != 0"), `keyboard.rs:371-378` (resets any-stored-mode via write), and `/Users/ajju/Desktop/Projects/mchose-g75-control/research/community-mchose-linux/src/keyboard/protocol.rs` (`MAC_SWITCH_ON: u8 = 1`)
+  - `src/ui/pages/performance.rs:6, 79-86, 161-164, 227-230, 261`
+  - `src/ui/mod.rs:305-311`
+  - `src/ui/pages/profiles.rs:136`
+  - Contrast: `src/services/receiver.rs:406` ("while macSwitch != 0"), `keyboard.rs:371-378` (resets any-stored-mode via write), and `research/community-mchose-linux/src/keyboard/protocol.rs` (`MAC_SWITCH_ON: u8 = 1`)
 - **What happens:** The UI considers Mac mode active only when `mac_mode == 2`. Any other stored value, including `1`, renders as "Windows / Custom"/"Win mode" and leaves the Mac mode chip unselected. The receiver macro code treats any `perf[27] != 0` as non-Windows mode and forces it to `0` before binding macros. Community sources disagree on the Mac value (mchosebar uses `2`; the Linux K99 implementation uses `MAC_SWITCH_ON = 1`).
 - **Why wrong (evidence):** The app's own write path uses `2` for Mac (`keyboard.rs:98-105`) and `0` for Windows, but it never verifies that the G75 Pro has no other nonzero "Mac/custom" state. In snapshot/overview code the test is equality with `2`, while the macro activation logic uses `!= 0`. If the device stores `1` or another nonzero value, the UI reports the wrong OS mode while macro/layer logic treats it as Mac. This is a consistency bug at minimum; the exact value must be verified for G75 Pro.
 - **Minimal fix:** Centralize `macSwitch` interpretation in one helper (and verify G75 Pro semantics). Treat `0` as Windows, `2` as Mac, and any other nonzero value as "Custom/Unknown (value N)" in the UI rather than silently labeling it Windows; update the macro comment/logic to match the verified mapping.
@@ -277,7 +277,7 @@
 ### L-6. Local library save is not atomic
 
 - **Severity:** Low
-- **Location:** `/Users/ajju/Desktop/Projects/mchose-g75-control/src/services/local_library.rs:79-92` (especially `fs::write(&path, bytes)` at `90`)
+- **Location:** `src/services/local_library.rs:79-92` (especially `fs::write(&path, bytes)` at `90`)
 - **What happens:** `LocalLibrary::save` emits JSON into memory and writes directly to `library.json`, truncating the existing file in place. A crash, power loss, or full disk during the write can leave a truncated/invalid JSON file.
 - **Why wrong (evidence):** On the next launch `LocalLibrary::load` (`65-77`) returns a parse error rather than data; `Dashboard::new` handles that by substituting `LocalLibrary::default()` (empty macros/profiles) and logging a message (`ui/mod.rs:91-99`), so the user's macros and profiles appear lost. The code comment at `88-89` only concerns Windows rename behavior; no temp-file/rename pattern is used.
 - **Minimal fix:** Serialize to a temporary file in the same directory, flush/`sync_all`, then rename it over `library.json` (with a Windows-compatible replace fallback as needed). Optionally keep a `.bak` of the previous file and fall back to it if parsing fails.

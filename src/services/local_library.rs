@@ -62,6 +62,14 @@ fn library_path() -> Result<PathBuf, String> {
             "No config directory is available for the local profile library.".to_string()
         })?;
 
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let root = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .ok_or_else(|| {
+            "No config directory is available for the local profile library.".to_string()
+        })?;
+
     Ok(root.join("MCHOSE Control").join("library.json"))
 }
 

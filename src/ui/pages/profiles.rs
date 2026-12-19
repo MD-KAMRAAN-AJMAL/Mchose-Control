@@ -347,7 +347,7 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                                     .child("Saved profiles"),
                             )
                             .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
-                                "Saved on this Mac. Apply writes a profile to the keyboard.",
+                                "Saved on this computer. Apply writes a profile to the keyboard.",
                             )),
                     )
                     .child(

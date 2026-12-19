@@ -5,12 +5,13 @@ mod theme;
 
 use crate::device::{DeviceSummary, scan_devices};
 use gpui::{
-    App, Application, Bounds, Context, FontWeight, KeyBinding, Menu, MenuItem, Render,
-    SystemMenuType, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    App, Application, Bounds, Context, FontWeight, KeyBinding, Render, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use std::time::Duration;
 use theme::*;
 
+#[cfg(target_os = "macos")]
 actions!(
     mchose_control,
     [
@@ -22,17 +23,13 @@ actions!(
     ]
 );
 
-/// Install the standard macOS menu bar and window-management shortcuts.
-/// GPUI apps have no menu bar by default, which leaves Cmd+Q, Cmd+W, Cmd+M,
-/// and Cmd+H inert.
+#[cfg(not(target_os = "macos"))]
+actions!(mchose_control, [QuitApp, CloseAppWindow]);
+
+/// Install standard platform window-management shortcuts and (on macOS) the
+/// native menu bar. GPUI apps have no menu bar by default, which leaves
+/// Cmd+Q, Cmd+W, Cmd+M, and Cmd+H inert on macOS.
 fn install_native_chrome(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", QuitApp, None),
-        KeyBinding::new("cmd-w", CloseAppWindow, None),
-        KeyBinding::new("cmd-m", MinimizeAppWindow, None),
-        KeyBinding::new("cmd-h", HideApp, None),
-        KeyBinding::new("cmd-alt-h", HideOtherApps, None),
-    ]);
     cx.on_action(|_: &QuitApp, cx| cx.quit());
     cx.on_action(|_: &CloseAppWindow, cx| {
         let window = cx
@@ -42,34 +39,54 @@ fn install_native_chrome(cx: &mut App) {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
     });
-    cx.on_action(|_: &MinimizeAppWindow, cx| {
-        if let Some(window) = cx.active_window() {
-            let _ = window.update(cx, |_, window, _| window.minimize_window());
-        }
-    });
-    cx.on_action(|_: &HideApp, cx| cx.hide());
-    cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
 
-    cx.set_menus(vec![
-        Menu {
-            name: "MCHOSE Control".into(),
-            items: vec![
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Hide MCHOSE Control", HideApp),
-                MenuItem::action("Hide Others", HideOtherApps),
-                MenuItem::separator(),
-                MenuItem::action("Quit MCHOSE Control", QuitApp),
-            ],
-        },
-        Menu {
-            name: "Window".into(),
-            items: vec![
-                MenuItem::action("Minimize", MinimizeAppWindow),
-                MenuItem::action("Close Window", CloseAppWindow),
-            ],
-        },
-    ]);
+    #[cfg(target_os = "macos")]
+    {
+        use gpui::{Menu, MenuItem, SystemMenuType};
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", QuitApp, None),
+            KeyBinding::new("cmd-w", CloseAppWindow, None),
+            KeyBinding::new("cmd-m", MinimizeAppWindow, None),
+            KeyBinding::new("cmd-h", HideApp, None),
+            KeyBinding::new("cmd-alt-h", HideOtherApps, None),
+        ]);
+        cx.on_action(|_: &MinimizeAppWindow, cx| {
+            if let Some(window) = cx.active_window() {
+                let _ = window.update(cx, |_, window, _| window.minimize_window());
+            }
+        });
+        cx.on_action(|_: &HideApp, cx| cx.hide());
+        cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
+
+        cx.set_menus(vec![
+            Menu {
+                name: "MCHOSE Control".into(),
+                items: vec![
+                    MenuItem::os_submenu("Services", SystemMenuType::Services),
+                    MenuItem::separator(),
+                    MenuItem::action("Hide MCHOSE Control", HideApp),
+                    MenuItem::action("Hide Others", HideOtherApps),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit MCHOSE Control", QuitApp),
+                ],
+            },
+            Menu {
+                name: "Window".into(),
+                items: vec![
+                    MenuItem::action("Minimize", MinimizeAppWindow),
+                    MenuItem::action("Close Window", CloseAppWindow),
+                ],
+            },
+        ]);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-q", QuitApp, None),
+            KeyBinding::new("ctrl-w", CloseAppWindow, None),
+        ]);
+    }
 }
 
 fn open_dashboard(cx: &mut App, devices: Vec<DeviceSummary>) {
@@ -78,6 +95,11 @@ fn open_dashboard(cx: &mut App, devices: Vec<DeviceSummary>) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(1060.), px(680.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("MCHOSE Control".into()),
+                ..Default::default()
+            }),
+            app_id: Some("dev.local.mchose-control".into()),
             ..Default::default()
         },
         move |window, cx| {
@@ -89,14 +111,21 @@ fn open_dashboard(cx: &mut App, devices: Vec<DeviceSummary>) {
     .expect("open MCHOSE Control window");
 }
 
-/// Locate the bundled app logo (macOS `.app` Resources first, then repo asset in dev).
+/// Locate the bundled app logo across macOS `.app` bundles, portable
+/// Windows/Linux builds, Linux FHS installs, and local dev builds.
 fn logo_path() -> Option<std::path::PathBuf> {
     if let Ok(exe) = std::env::current_exe()
-        && let Some(macos_dir) = exe.parent()
+        && let Some(exe_dir) = exe.parent()
     {
-        let bundled = macos_dir.join("../Resources/logo.png");
-        if bundled.exists() {
-            return Some(bundled);
+        for candidate in [
+            exe_dir.join("../Resources/logo.png"),
+            exe_dir.join("logo.png"),
+            exe_dir.join("assets/logo.png"),
+            exe_dir.join("../share/mchose-control/logo.png"),
+        ] {
+            if candidate.exists() {
+                return Some(candidate);
+            }
         }
     }
     let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/logo.png");

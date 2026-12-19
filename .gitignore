@@ -1,5 +1,7 @@
 /target/
 /dist/
+/.agents/
+.DS_Store
 /research/installer-files/
 /research/M_HUB_installer.exe
 /research/web-driver/

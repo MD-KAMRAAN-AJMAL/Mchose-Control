@@ -196,7 +196,7 @@ impl Dashboard {
         Self::card()
             .child(Self::card_header(
                 "Available offline",
-                "Profiles and macros are saved on this Mac.",
+                "Profiles and macros are saved on this computer.",
                 None,
             ))
             .child(
@@ -369,6 +369,7 @@ impl Dashboard {
                 AMBER_SURFACE,
             ))
         } else if d.permission.contains("denied")
+            || d.permission.contains("Could not open")
             || d.permission.contains("not matched")
             || d.permission.contains("not available")
         {

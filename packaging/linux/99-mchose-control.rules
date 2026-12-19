@@ -1,0 +1,14 @@
+# udev rules for MCHOSE Control (non-root HID access on Linux).
+# Install:
+#   sudo cp packaging/linux/99-mchose-control.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+# Replug the keyboard or 2.4 GHz receiver after installing.
+
+# USB-C wired (shared BY/wired protocol ID: 258A:010C)
+KERNEL=="hidraw*", ATTRS{idVendor}=="258a", ATTRS{idProduct}=="010c", MODE="0660", TAG+="uaccess"
+
+# 2.4 GHz wireless receiver (41E4:2001)
+KERNEL=="hidraw*", ATTRS{idVendor}=="41e4", ATTRS{idProduct}=="2001", MODE="0660", TAG+="uaccess"
+
+# Bluetooth LE (3554:FA07) - currently disabled in the app due to packet loss
+# SUBSYSTEM=="hidraw", KERNELS=="*3554:FA07*", MODE="0660", TAG+="uaccess"

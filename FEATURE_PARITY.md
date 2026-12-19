@@ -41,7 +41,7 @@
 >   up to 30 min), wider than the historical 1–20 note.
 
 Audited: 2026-12-17  
-Target app: `/Users/ajju/Desktop/Projects/mchose-g75-control` (Rust/GPUI)  
+Target app: `.` (Rust/GPUI)  
 Scope: every M HUB feature evidenced for the MCHOSE G75 Pro, compared with this app's wired USB-C (`258A:010C`, `FF00`) and 2.4 GHz receiver (`41E4:2001`, `FF02`) implementations.
 
 ## How to read this document
