@@ -19,12 +19,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_patched_action(
+                Dashboard::enqueue_perf_op(
                     this,
                     cx,
+                    crate::services::PerfOp::PollingRate(index),
                     "Updating polling rate…",
                     "Polling rate updated.",
-                    move || crate::services::KeyboardService::set_polling_rate(index),
                 );
             },
             cx,
@@ -45,12 +45,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_patched_action(
+                Dashboard::enqueue_perf_op(
                     this,
                     cx,
+                    crate::services::PerfOp::LatencyMode(mode),
                     "Updating latency mode…",
                     "Latency mode updated.",
-                    move || crate::services::KeyboardService::set_latency_mode(mode),
                 );
             },
             cx,
@@ -69,12 +69,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_patched_action(
+                Dashboard::enqueue_perf_op(
                     this,
                     cx,
+                    crate::services::PerfOp::WinKeyLock(value),
                     "Updating Windows key lock…",
                     "Windows key lock updated.",
-                    move || crate::services::KeyboardService::set_win_key_lock(value),
                 );
             },
             cx,
@@ -93,12 +93,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_patched_action(
+                Dashboard::enqueue_perf_op(
                     this,
                     cx,
+                    crate::services::PerfOp::MacMode(value),
                     "Switching keyboard mode…",
                     "Keyboard mode updated.",
-                    move || crate::services::KeyboardService::set_mac_mode(value),
                 );
             },
             cx,
@@ -127,12 +127,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             label,
             active,
             move |this, cx| {
-                Dashboard::run_patched_action(
+                Dashboard::enqueue_perf_op(
                     this,
                     cx,
+                    crate::services::PerfOp::SleepMinutes(minutes),
                     "Updating wireless sleep timeout…",
                     "Sleep timeout updated.",
-                    move || crate::services::KeyboardService::set_sleep_minutes(minutes),
                 );
             },
             cx,

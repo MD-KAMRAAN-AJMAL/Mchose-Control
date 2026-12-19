@@ -2,7 +2,8 @@ mod keyboard;
 mod receiver;
 
 pub(crate) use keyboard::{
-    KeyboardService, KeyboardSnapshot, SnapshotPatch, lighting_capabilities,
+    KeyboardService, KeyboardSnapshot, PerfOp, SecondarySnapshot, SnapshotPatch, coalesce_perf_ops,
+    lighting_capabilities,
 };
 pub(crate) use receiver::{
     capture_receiver_key_batch, capture_receiver_key_usage,

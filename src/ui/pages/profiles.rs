@@ -91,6 +91,12 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
             cx.notify();
             return;
         };
+        if !state.secondary_loaded {
+            this.library_message =
+                "Wait for key layers & RGB sync to finish before saving a profile.".into();
+            cx.notify();
+            return;
+        }
         let snapshot = LocalProfile {
             name: {
                 let mut n = this.library.profiles.len() + 1;

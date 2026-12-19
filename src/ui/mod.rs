@@ -163,7 +163,12 @@ struct Dashboard {
     device_state: Option<crate::services::KeyboardSnapshot>,
     state_status: OperationStatus,
     reading_state: bool,
+    reading_secondary: bool,
+    secondary_epoch: u64,
     action_busy: bool,
+    pending_perf_ops: Vec<crate::services::PerfOp>,
+    perf_worker_running: bool,
+    perf_last_success: &'static str,
     control_message: String,
     control_status: OperationStatus,
     selected_layer: u8,
@@ -198,7 +203,12 @@ impl Dashboard {
             device_state: None,
             state_status: OperationStatus::Idle,
             reading_state: false,
+            reading_secondary: false,
+            secondary_epoch: 0,
             action_busy: false,
+            pending_perf_ops: Vec::new(),
+            perf_worker_running: false,
+            perf_last_success: "Settings updated.",
             control_message: "Ready".into(),
             control_status: OperationStatus::Idle,
             selected_layer: 0,
@@ -296,7 +306,11 @@ impl Dashboard {
                     .spawn(async { scan_devices() })
                     .await;
                 let updated = this.update(cx, |this, cx| {
-                    if this.action_busy || this.reading_state {
+                    if this.action_busy
+                        || this.reading_state
+                        || this.reading_secondary
+                        || !this.pending_perf_ops.is_empty()
+                    {
                         return;
                     }
                     let changed = this.devices != devices;
@@ -480,6 +494,7 @@ impl Render for Dashboard {
 
         let status_dot = if self.action_busy
             || self.reading_state
+            || self.reading_secondary
             || self.control_status == OperationStatus::Busy
         {
             ACCENT_BRIGHT
@@ -502,6 +517,8 @@ impl Render for Dashboard {
         };
         let (footer_badge, footer_badge_color) = if self.action_busy || self.reading_state {
             ("In progress", ACCENT_BRIGHT)
+        } else if self.reading_secondary {
+            ("Syncing keys", ACCENT_BRIGHT)
         } else if self.active_bluetooth_disabled()
             && matches!(self.control_status, OperationStatus::Warning)
         {

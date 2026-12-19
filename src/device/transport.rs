@@ -1,14 +1,70 @@
-use hidapi::HidApi;
+use hidapi::{HidApi, HidDevice};
+use std::sync::Mutex;
+
+struct CachedWired {
+    _api: HidApi,
+    device: HidDevice,
+    label: String,
+}
+
+static WIRED_CACHE: Mutex<Option<CachedWired>> = Mutex::new(None);
+static WIRED_PRESENT: Mutex<Option<bool>> = Mutex::new(None);
+
+pub(crate) fn set_wired_present(present: bool) {
+    let mut cached_present = WIRED_PRESENT.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = *cached_present != Some(present);
+    *cached_present = Some(present);
+    if changed || !present {
+        invalidate_wired_cache();
+    }
+}
+
+pub(crate) fn invalidate_wired_cache() {
+    *WIRED_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
 pub(crate) fn has_wired_device() -> bool {
+    if let Some(present) = *WIRED_PRESENT.lock().unwrap_or_else(|e| e.into_inner()) {
+        return present;
+    }
     let Ok(api) = HidApi::new() else {
         return false;
     };
-    api.device_list()
-        .any(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00)
+    let present = api
+        .device_list()
+        .any(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00);
+    *WIRED_PRESENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(present);
+    present
 }
 
-pub(crate) fn open_wired_device() -> Result<(HidApi, hidapi::HidDevice, String), String> {
+/// Reuse the open wired `HidDevice` across serialized transactions to avoid
+/// repeated `HidApi::new()` enumeration and `open_path()` calls. Any error
+/// invalidates both handle and presence caches so disconnects recover cleanly.
+pub(crate) fn with_wired_device<T>(
+    f: impl FnOnce(&HidDevice, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut cache = WIRED_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.is_none() {
+        let (api, device, label) = open_wired_device().inspect_err(|_| {
+            *WIRED_PRESENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        })?;
+        *WIRED_PRESENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(true);
+        *cache = Some(CachedWired {
+            _api: api,
+            device,
+            label,
+        });
+    }
+    let entry = cache.as_ref().expect("just populated");
+    let result = f(&entry.device, &entry.label);
+    if result.is_err() {
+        *cache = None;
+        *WIRED_PRESENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    result
+}
+
+pub(crate) fn open_wired_device() -> Result<(HidApi, HidDevice, String), String> {
     let api = HidApi::new().map_err(|e| e.to_string())?;
     let candidates: Vec<_> = api
         .device_list()

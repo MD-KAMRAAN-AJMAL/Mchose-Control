@@ -1,5 +1,5 @@
 use crate::{
-    device::{has_wired_device, open_wired_device},
+    device::{has_wired_device, open_wired_device, with_wired_device},
     model::{self, ModelSpec},
     protocol::{
         LIGHTING_READ, PERFORMANCE_READ, decode_macro_table, encode_macro_table, read_vendor_block,
@@ -44,6 +44,229 @@ pub(crate) struct KeyboardSnapshot {
     pub(crate) raw_lighting: Vec<u8>,
     pub(crate) raw_layers: Vec<Vec<u8>>,
     pub(crate) raw_rgb: Vec<u8>,
+    /// True once key layers, per-key RGB, and macro names have finished syncing.
+    pub(crate) secondary_loaded: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct SecondarySnapshot {
+    pub(crate) raw_layers: Vec<Vec<u8>>,
+    pub(crate) raw_rgb: Vec<u8>,
+    pub(crate) device_macro_names: Vec<String>,
+}
+
+/// Coalesceable single-field mutations targeting the 128-byte performance block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PerfOp {
+    PollingRate(u8),
+    LatencyMode(u8),
+    WinKeyLock(bool),
+    MacMode(bool),
+    SleepMinutes(u8),
+    LightingMode(u8),
+    LightingBrightness(u8),
+    LightingSpeed(u8),
+    LightingMulticolor(bool),
+}
+
+impl PerfOp {
+    fn is_mode_dependent(self) -> bool {
+        matches!(
+            self,
+            Self::LightingBrightness(_) | Self::LightingSpeed(_) | Self::LightingMulticolor(_)
+        )
+    }
+
+    fn same_variant(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+}
+
+/// Append `op` to `queue`, collapsing redundant updates while preserving
+/// ordering between `LightingMode` switches and mode-dependent settings
+/// (`LightingBrightness`, `LightingSpeed`, `LightingMulticolor`).
+pub(crate) fn coalesce_perf_ops(queue: &mut Vec<PerfOp>, op: PerfOp) {
+    if matches!(op, PerfOp::LightingMode(_)) {
+        if let Some(last_mode_related) = queue.iter().rposition(|existing| {
+            matches!(existing, PerfOp::LightingMode(_)) || existing.is_mode_dependent()
+        }) && matches!(queue[last_mode_related], PerfOp::LightingMode(_))
+        {
+            queue[last_mode_related] = op;
+            return;
+        }
+        queue.push(op);
+        return;
+    }
+    if op.is_mode_dependent() {
+        let search_start = queue
+            .iter()
+            .rposition(|existing| matches!(existing, PerfOp::LightingMode(_)))
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        if let Some(pos) = queue[search_start..]
+            .iter()
+            .position(|existing| existing.same_variant(op))
+        {
+            queue[search_start + pos] = op;
+            return;
+        }
+        queue.push(op);
+        return;
+    }
+    if let Some(pos) = queue.iter().position(|existing| existing.same_variant(op)) {
+        queue[pos] = op;
+    } else {
+        queue.push(op);
+    }
+}
+
+pub(crate) fn validate_perf_op(op: PerfOp) -> Result<(), String> {
+    let model = active_model();
+    match op {
+        PerfOp::PollingRate(index) => {
+            if model.perf_polling.is_none() {
+                return Err(format!(
+                    "{} has no polling-rate selector.",
+                    model.display_name
+                ));
+            }
+            if !(1..=3).contains(&index) {
+                return Err("Polling rate must be 250, 500, or 1000 Hz.".into());
+            }
+        }
+        PerfOp::LatencyMode(mode) => {
+            if model.supports_latency_one {
+                if !(0..=2).contains(&mode) {
+                    return Err("Latency mode must be 0 (speed), 1 (low), or 2 (standard).".into());
+                }
+            } else if !matches!(mode, 0 | 2) {
+                return Err("Latency mode must be speed (0) or standard (2).".into());
+            }
+        }
+        PerfOp::WinKeyLock(_) | PerfOp::MacMode(_) => {}
+        PerfOp::SleepMinutes(minutes) => {
+            if minutes > 30 {
+                return Err("Sleep timeout must be between 0 (Never) and 30 minutes.".into());
+            }
+        }
+        PerfOp::LightingMode(mode) => {
+            if !model.supports_mode(mode) {
+                return Err(format!(
+                    "Lighting mode {mode} is not supported by {}.",
+                    model.display_name
+                ));
+            }
+        }
+        PerfOp::LightingBrightness(value) => {
+            let valid = if model.uses_discrete_brightness() {
+                (1..=9).contains(&value)
+            } else {
+                value <= 100
+            };
+            if !valid {
+                return Err(if model.uses_discrete_brightness() {
+                    format!(
+                        "Lighting brightness must be between 1 and 9 on {}.",
+                        model.display_name
+                    )
+                } else {
+                    "Lighting brightness must be between 0 and 100 percent.".into()
+                });
+            }
+        }
+        PerfOp::LightingSpeed(value) => {
+            if value > 4 {
+                return Err("Lighting speed must be between 0 and 4.".into());
+            }
+        }
+        PerfOp::LightingMulticolor(_) => {}
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_perf_op_to_block(block: &mut [u8], op: PerfOp) -> Result<(), String> {
+    validate_perf_op(op)?;
+    let model = active_model();
+    match op {
+        PerfOp::PollingRate(index) => {
+            let offset = model
+                .perf_polling
+                .ok_or_else(|| format!("{} has no polling-rate selector.", model.display_name))?;
+            block[offset] = index;
+        }
+        PerfOp::LatencyMode(mode) => {
+            if model.supports_latency_one {
+                block[model.perf_latency] = [0u8, 1, 3][usize::from(mode)];
+                if let Some(offset) = model.perf_mode {
+                    block[offset] = [0u8, 3, 10][usize::from(mode)];
+                }
+            } else {
+                block[model.perf_latency] = if mode == 0 {
+                    0
+                } else if block[model.perf_latency] == 3 {
+                    3
+                } else {
+                    2
+                };
+            }
+        }
+        PerfOp::WinKeyLock(locked) => {
+            block[model.perf_win_lock] = u8::from(locked);
+        }
+        PerfOp::MacMode(enabled) => {
+            block[model.perf_mac_switch] = if enabled { model.mac_switch_on } else { 0 };
+            if enabled {
+                block[model.perf_win_lock] = 0;
+            }
+        }
+        PerfOp::SleepMinutes(minutes) => {
+            block[model.perf_sleep] = minutes * 2;
+        }
+        PerfOp::LightingMode(mode) => {
+            block[model.perf_light_type] = u8::from(mode == model.custom_light_mode);
+            block[model.perf_light_mode] = mode;
+        }
+        PerfOp::LightingBrightness(value) => {
+            let mode = block[model.perf_light_mode];
+            if !lighting_capabilities(mode).brightness {
+                return Err("Current lighting mode does not support brightness adjustment.".into());
+            }
+            let offset = model
+                .light_slot(mode)
+                .ok_or_else(|| "Current lighting mode has no brightness slot.".to_string())?;
+            block[offset] = value;
+        }
+        PerfOp::LightingSpeed(value) => {
+            let mode = block[model.perf_light_mode];
+            if !lighting_capabilities(mode).speed {
+                return Err("Current lighting mode does not support animation speed.".into());
+            }
+            let offset = model
+                .light_slot(mode)
+                .ok_or_else(|| "Current lighting mode has no speed slot.".to_string())?;
+            let packed = block[offset + 1];
+            let hi = packed >> 4;
+            let lo = packed & 0x0f;
+            let multi = if hi <= 4 { lo } else { hi };
+            block[offset + 1] = (value << 4) | multi;
+        }
+        PerfOp::LightingMulticolor(multi) => {
+            let mode = block[model.perf_light_mode];
+            if !lighting_capabilities(mode).multicolor {
+                return Err(
+                    "Current lighting mode does not support single/multi-color switching.".into(),
+                );
+            }
+            let offset = model
+                .light_slot(mode)
+                .ok_or_else(|| "Current lighting mode has no multi-color setting.".to_string())?;
+            let packed = block[offset + 1];
+            let hi = packed >> 4;
+            let speed = if hi <= 4 { hi } else { packed & 0x0f };
+            block[offset + 1] = (speed << 4) | if multi { 7 } else { 0 };
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Default)]
@@ -204,6 +427,36 @@ impl KeyboardSnapshot {
             self.raw_layers[usize::from(layer)] = table;
         }
     }
+
+    /// Merge Stage-2 key layers, per-key RGB, and macro names without
+    /// overwriting newer performance or lighting-color state.
+    pub(crate) fn apply_secondary(&mut self, secondary: SecondarySnapshot) {
+        let model = active_model();
+        if secondary.raw_layers.len() == 3
+            && secondary
+                .raw_layers
+                .iter()
+                .all(|layer| layer.len() >= model.key_table_len)
+        {
+            self.raw_layers = secondary.raw_layers;
+        }
+        if secondary.raw_rgb.len() >= model.rgb_len {
+            self.led_colors = decode_led_colors(&secondary.raw_rgb, model);
+            self.raw_rgb = secondary.raw_rgb;
+        }
+        self.device_macro_names = secondary.device_macro_names;
+        self.secondary_loaded = true;
+    }
+
+    /// Preview a performance-block change immediately in memory before the
+    /// coalesced background write completes.
+    pub(crate) fn apply_optimistic_perf_op(&mut self, op: PerfOp) -> Result<(), String> {
+        let mut next = self.raw_performance.clone();
+        apply_perf_op_to_block(&mut next, op)?;
+        validate_performance_block(&next)?;
+        self.apply_patch(SnapshotPatch::performance(next));
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -290,154 +543,32 @@ impl KeyboardService {
             super::receiver::read_control_state()
         }
     }
-    pub(crate) fn set_polling_rate(index: u8) -> Result<SnapshotPatch, String> {
-        modify_performance_active(|block| {
-            let model = active_model();
-            let offset = model
-                .perf_polling
-                .ok_or_else(|| format!("{} has no polling-rate selector.", model.display_name))?;
-            if !(1..=3).contains(&index) {
-                return Err("Polling rate must be 250, 500, or 1000 Hz.".into());
-            }
-            block[offset] = index;
-            Ok(())
-        })
-    }
-    pub(crate) fn set_latency_mode(mode: u8) -> Result<SnapshotPatch, String> {
-        modify_performance_active(|block| {
-            let model = active_model();
-            if model.supports_latency_one {
-                if !(0..=2).contains(&mode) {
-                    return Err("Latency mode must be 0 (speed), 1 (low), or 2 (standard).".into());
-                }
-                block[model.perf_latency] = [0u8, 1, 3][usize::from(mode)];
-                if let Some(offset) = model.perf_mode {
-                    block[offset] = [0u8, 3, 10][usize::from(mode)];
-                }
-                return Ok(());
-            }
-            if !matches!(mode, 0 | 2) {
-                return Err("Latency mode must be speed (0) or standard (2).".into());
-            }
-            block[model.perf_latency] = if mode == 0 {
-                0
-            } else if block[model.perf_latency] == 3 {
-                3
-            } else {
-                2
-            };
-            Ok(())
-        })
-    }
-    pub(crate) fn set_win_key_lock(locked: bool) -> Result<SnapshotPatch, String> {
-        modify_performance_active(|block| {
-            let model = active_model();
-            block[model.perf_win_lock] = u8::from(locked);
-            Ok(())
-        })
-    }
-    pub(crate) fn set_mac_mode(enabled: bool) -> Result<SnapshotPatch, String> {
-        modify_performance_active(|block| {
-            let model = active_model();
-            block[model.perf_mac_switch] = if enabled { model.mac_switch_on } else { 0 };
-            if enabled {
-                block[model.perf_win_lock] = 0;
-            }
-            Ok(())
-        })
-    }
-    pub(crate) fn set_sleep_minutes(minutes: u8) -> Result<SnapshotPatch, String> {
-        if minutes > 30 {
-            return Err("Sleep timeout must be between 0 (Never) and 30 minutes.".into());
-        }
-        modify_performance_active(|block| {
-            let model = active_model();
-            block[model.perf_sleep] = minutes * 2;
-            Ok(())
-        })
-    }
-    pub(crate) fn set_lighting_mode(mode: u8) -> Result<SnapshotPatch, String> {
-        modify_performance_active(|block| {
-            let model = active_model();
-            if !model.supports_mode(mode) {
-                return Err(format!(
-                    "Lighting mode {mode} is not supported by {}.",
-                    model.display_name
-                ));
-            }
-            block[model.perf_light_type] = u8::from(mode == model.custom_light_mode);
-            block[model.perf_light_mode] = mode;
-            Ok(())
-        })
-    }
-    pub(crate) fn set_lighting_brightness(value: u8) -> Result<SnapshotPatch, String> {
-        let model = active_model();
-        let valid = if model.uses_discrete_brightness() {
-            (1..=9).contains(&value)
+    /// Fast Stage-1 sync: battery, signature, performance, and lighting colors.
+    pub(crate) fn read_core_state() -> Result<KeyboardSnapshot, String> {
+        if has_wired_device() {
+            read_core_state()
         } else {
-            value <= 100
-        };
-        if !valid {
-            return Err(if model.uses_discrete_brightness() {
-                format!(
-                    "Lighting brightness must be between 1 and 9 on {}.",
-                    model.display_name
-                )
-            } else {
-                "Lighting brightness must be between 0 and 100 percent.".into()
-            });
+            super::receiver::read_core_state()
+        }
+    }
+    /// Background Stage-2 sync: 3 key layers, per-key RGB, and macro names.
+    pub(crate) fn read_secondary_state() -> Result<SecondarySnapshot, String> {
+        if has_wired_device() {
+            read_secondary_state()
+        } else {
+            super::receiver::read_secondary_state()
+        }
+    }
+    /// Apply a batch of coalesced performance-block mutations in a single
+    /// read → modify → write → settle → readback transaction.
+    pub(crate) fn apply_perf_ops(ops: &[PerfOp]) -> Result<SnapshotPatch, String> {
+        for &op in ops {
+            validate_perf_op(op)?;
         }
         modify_performance_active(|block| {
-            let model = active_model();
-            let mode = block[model.perf_light_mode];
-            let caps = lighting_capabilities(mode);
-            if !caps.brightness {
-                return Err("Current lighting mode does not support brightness adjustment.".into());
+            for &op in ops {
+                apply_perf_op_to_block(block, op)?;
             }
-            let offset = model
-                .light_slot(mode)
-                .ok_or_else(|| "Current lighting mode has no brightness slot.".to_string())?;
-            block[offset] = value;
-            Ok(())
-        })
-    }
-    pub(crate) fn set_lighting_speed(value: u8) -> Result<SnapshotPatch, String> {
-        if value > 4 {
-            return Err("Lighting speed must be between 0 and 4.".into());
-        }
-        modify_performance_active(|block| {
-            let model = active_model();
-            let mode = block[model.perf_light_mode];
-            if !lighting_capabilities(mode).speed {
-                return Err("Current lighting mode does not support animation speed.".into());
-            }
-            let offset = model
-                .light_slot(mode)
-                .ok_or_else(|| "Current lighting mode has no speed slot.".to_string())?;
-            let packed = block[offset + 1];
-            let hi = packed >> 4;
-            let lo = packed & 0x0f;
-            let multi = if hi <= 4 { lo } else { hi };
-            block[offset + 1] = (value << 4) | multi;
-            Ok(())
-        })
-    }
-    pub(crate) fn set_lighting_multicolor(multi: bool) -> Result<SnapshotPatch, String> {
-        modify_performance_active(|block| {
-            let model = active_model();
-            let mode = block[model.perf_light_mode];
-            if !lighting_capabilities(mode).multicolor {
-                return Err(
-                    "Current lighting mode does not support single/multi-color switching.".into(),
-                );
-            }
-            let offset = model
-                .light_slot(mode)
-                .ok_or_else(|| "Current lighting mode has no multi-color setting.".to_string())?;
-            let packed = block[offset + 1];
-            let hi = packed >> 4;
-            let speed = if hi <= 4 { hi } else { packed & 0x0f };
-            block[offset + 1] = (speed << 4) | if multi { 7 } else { 0 };
             Ok(())
         })
     }
@@ -446,74 +577,75 @@ impl KeyboardService {
             return super::receiver::set_effect_color(mode, rgb);
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-        let (_api, device, _) = open_wired_device()?;
-        let model = active_model();
-        let offset = model
-            .color_offset(mode)
-            .ok_or_else(|| format!("Effect {mode} has no single-color slot."))?;
-        let original_light = read_vendor_block(&device, LIGHTING_READ, model.light_len)?;
-        let light_changed = original_light[offset..offset + 3] != rgb;
-        let verified_light = modify_verified_block_from(
-            &device,
-            LIGHTING_READ,
-            model.light_len,
-            &original_light,
-            |_| Ok(()),
-            |block| {
-                block[offset..offset + 3].copy_from_slice(&rgb);
-                Ok(())
-            },
-            send_lighting_block,
-            "lighting color",
-        )?;
-        // Effects ignore their custom color while multiColor == 7 is enabled.
-        let mut verified_perf = None;
-        if let Some(perf_slot) = model.light_slot(mode) {
-            match modify_verified_block(
-                &device,
-                PERFORMANCE_READ,
-                model.perf_len,
-                validate_performance_block,
+        with_wired_device(|device, _| {
+            let model = active_model();
+            let offset = model
+                .color_offset(mode)
+                .ok_or_else(|| format!("Effect {mode} has no single-color slot."))?;
+            let original_light = read_vendor_block(device, LIGHTING_READ, model.light_len)?;
+            let light_changed = original_light[offset..offset + 3] != rgb;
+            let verified_light = modify_verified_block_from(
+                device,
+                LIGHTING_READ,
+                model.light_len,
+                &original_light,
+                |_| Ok(()),
                 |block| {
-                    let packed = block[perf_slot + 1];
-                    let speed = if (packed >> 4) <= 4 {
-                        packed >> 4
-                    } else {
-                        packed & 0x0f
-                    };
-                    block[perf_slot + 1] = speed << 4;
+                    block[offset..offset + 3].copy_from_slice(&rgb);
                     Ok(())
                 },
-                send_performance_block,
-                "single-color mode",
-            ) {
-                Ok(perf) => verified_perf = Some(perf),
-                Err(error) => {
-                    if !light_changed {
-                        return Err(error);
+                send_lighting_block,
+                "lighting color",
+            )?;
+            // Effects ignore their custom color while multiColor == 7 is enabled.
+            let mut verified_perf = None;
+            if let Some(perf_slot) = model.light_slot(mode) {
+                match modify_verified_block(
+                    device,
+                    PERFORMANCE_READ,
+                    model.perf_len,
+                    validate_performance_block,
+                    |block| {
+                        let packed = block[perf_slot + 1];
+                        let speed = if (packed >> 4) <= 4 {
+                            packed >> 4
+                        } else {
+                            packed & 0x0f
+                        };
+                        block[perf_slot + 1] = speed << 4;
+                        Ok(())
+                    },
+                    send_performance_block,
+                    "single-color mode",
+                ) {
+                    Ok(perf) => verified_perf = Some(perf),
+                    Err(error) => {
+                        if !light_changed {
+                            return Err(error);
+                        }
+                        return match write_vendor_block_verified(
+                            device,
+                            LIGHTING_READ,
+                            model.light_len,
+                            &original_light,
+                            send_lighting_block,
+                            "lighting color rollback",
+                        ) {
+                            Ok(()) => Err(format!(
+                                "Single-color mode failed ({error}); original lighting color restored and verified."
+                            )),
+                            Err(rb_error) => Err(format!(
+                                "Single-color mode failed ({error}); restoring original lighting color failed: {rb_error}"
+                            )),
+                        };
                     }
-                    return match write_vendor_block_verified(
-                        &device,
-                        LIGHTING_READ,
-                        model.light_len,
-                        &original_light,
-                        send_lighting_block,
-                        "lighting color rollback",
-                    ) {
-                        Ok(()) => Err(format!(
-                            "Single-color mode failed ({error}); original lighting color restored and verified."
-                        )),
-                        Err(rb_error) => Err(format!(
-                            "Single-color mode failed ({error}); restoring original lighting color failed: {rb_error}"
-                        )),
-                    };
                 }
             }
-        }
-        Ok(SnapshotPatch {
-            performance: verified_perf,
-            lighting_colors: Some(verified_light),
-            ..SnapshotPatch::default()
+            Ok(SnapshotPatch {
+                performance: verified_perf,
+                lighting_colors: Some(verified_light),
+                ..SnapshotPatch::default()
+            })
         })
     }
     pub(crate) fn set_key_mapping(
@@ -528,75 +660,76 @@ impl KeyboardService {
             return Err("Key layer or key index is out of range.".into());
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-        let (_api, device, _) = open_wired_device()?;
-        let model = active_model();
-        if index >= model.key_records {
-            return Err("Key layer or key index is out of range.".into());
-        }
-        let key_len = model.key_table_len;
-        let perf_len = model.perf_len;
-        let mac_switch = model.perf_mac_switch;
-        let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+        with_wired_device(|device, _| {
+            let model = active_model();
+            if index >= model.key_records {
+                return Err("Key layer or key index is out of range.".into());
+            }
+            let key_len = model.key_table_len;
+            let perf_len = model.perf_len;
+            let mac_switch = model.perf_mac_switch;
+            let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
 
-        // For Layer 0, ensure macSwitch = 0 after successful key write
-        // (firmware ignores Layer 0 custom bindings while macSwitch != 0)
-        let original_keys = read_vendor_block(&device, header, key_len)?;
-        let key_changed = original_keys[index * 4..index * 4 + 4] != code;
-        let verified_keys = modify_verified_block_from(
-            &device,
-            header,
-            key_len,
-            &original_keys,
-            |_| Ok(()),
-            |block| {
-                block[index * 4..index * 4 + 4].copy_from_slice(&code);
-                Ok(())
-            },
-            |device, block| send_key_layer_block(device, layer, block),
-            "key mapping",
-        )?;
-
-        let mut verified_perf = None;
-        if layer == 0 {
-            match modify_verified_block(
-                &device,
-                PERFORMANCE_READ,
-                perf_len,
-                validate_performance_block,
+            // For Layer 0, ensure macSwitch = 0 after successful key write
+            // (firmware ignores Layer 0 custom bindings while macSwitch != 0)
+            let original_keys = read_vendor_block(device, header, key_len)?;
+            let key_changed = original_keys[index * 4..index * 4 + 4] != code;
+            let verified_keys = modify_verified_block_from(
+                device,
+                header,
+                key_len,
+                &original_keys,
+                |_| Ok(()),
                 |block| {
-                    block[mac_switch] = 0;
+                    block[index * 4..index * 4 + 4].copy_from_slice(&code);
                     Ok(())
                 },
-                send_performance_block,
-                "Windows/Custom mode (for Layer 0 remap)",
-            ) {
-                Ok(perf) => verified_perf = Some(perf),
-                Err(error) => {
-                    if !key_changed {
-                        return Err(error);
+                |device, block| send_key_layer_block(device, layer, block),
+                "key mapping",
+            )?;
+
+            let mut verified_perf = None;
+            if layer == 0 {
+                match modify_verified_block(
+                    device,
+                    PERFORMANCE_READ,
+                    perf_len,
+                    validate_performance_block,
+                    |block| {
+                        block[mac_switch] = 0;
+                        Ok(())
+                    },
+                    send_performance_block,
+                    "Windows/Custom mode (for Layer 0 remap)",
+                ) {
+                    Ok(perf) => verified_perf = Some(perf),
+                    Err(error) => {
+                        if !key_changed {
+                            return Err(error);
+                        }
+                        return match write_vendor_block_verified(
+                            device,
+                            header,
+                            key_len,
+                            &original_keys,
+                            |device, block| send_key_layer_block(device, layer, block),
+                            "original key layer rollback",
+                        ) {
+                            Ok(()) => Err(format!(
+                                "Windows/Custom mode switch failed ({error}); original key layer restored and verified."
+                            )),
+                            Err(rb_error) => Err(format!(
+                                "Windows/Custom mode switch failed ({error}); restoring original key layer failed: {rb_error}"
+                            )),
+                        };
                     }
-                    return match write_vendor_block_verified(
-                        &device,
-                        header,
-                        key_len,
-                        &original_keys,
-                        |device, block| send_key_layer_block(device, layer, block),
-                        "original key layer rollback",
-                    ) {
-                        Ok(()) => Err(format!(
-                            "Windows/Custom mode switch failed ({error}); original key layer restored and verified."
-                        )),
-                        Err(rb_error) => Err(format!(
-                            "Windows/Custom mode switch failed ({error}); restoring original key layer failed: {rb_error}"
-                        )),
-                    };
                 }
             }
-        }
-        Ok(SnapshotPatch {
-            performance: verified_perf,
-            layer: Some((layer, verified_keys)),
-            ..SnapshotPatch::default()
+            Ok(SnapshotPatch {
+                performance: verified_perf,
+                layer: Some((layer, verified_keys)),
+                ..SnapshotPatch::default()
+            })
         })
     }
 
@@ -1198,86 +1331,87 @@ impl KeyboardService {
             return super::receiver::set_all_per_key_colors(rgb);
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-        let (_api, device, _) = open_wired_device()?;
-        let model = active_model();
-        let perf_len = model.perf_len;
-        let rgb_len = model.rgb_len;
-        let led_count = model.led_count;
-        let light_type = model.perf_light_type;
-        let light_mode = model.perf_light_mode;
-        let custom_mode = model.custom_light_mode;
-        let original_perf = read_vendor_block(&device, PERFORMANCE_READ, perf_len)?;
-        validate_performance_block(&original_perf)?;
-        let mut perf_touched = false;
-        let mut verified_perf = original_perf.clone();
-        let op: Result<Vec<u8>, String> = (|| {
-            if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
-                perf_touched = true;
-                verified_perf = modify_verified_block_from(
-                    &device,
-                    PERFORMANCE_READ,
-                    perf_len,
-                    &original_perf,
-                    validate_performance_block,
-                    |block| {
-                        block[light_type] = 1;
-                        block[light_mode] = custom_mode;
-                        Ok(())
-                    },
-                    send_performance_block,
-                    "custom lighting mode",
-                )?;
-            }
-            modify_verified_block(
-                &device,
-                [0x86, 0, 0, 1, 0, 0x7a, 1],
-                rgb_len,
-                |_| Ok(()),
-                |block| {
-                    for (channel, value) in rgb.into_iter().enumerate() {
-                        block[channel * led_count..(channel + 1) * led_count].fill(value);
-                    }
-                    Ok(())
-                },
-                send_rgb_block,
-                "all per-key RGB",
-            )
-        })();
-        match op {
-            Ok(verified_rgb) => Ok(SnapshotPatch {
-                performance: Some(verified_perf),
-                rgb: Some(verified_rgb),
-                ..SnapshotPatch::default()
-            }),
-            Err(err) => {
-                let mut rollback_errors = Vec::new();
-                if perf_touched
-                    && let Err(error) = modify_verified_block(
-                        &device,
+        with_wired_device(|device, _| {
+            let model = active_model();
+            let perf_len = model.perf_len;
+            let rgb_len = model.rgb_len;
+            let led_count = model.led_count;
+            let light_type = model.perf_light_type;
+            let light_mode = model.perf_light_mode;
+            let custom_mode = model.custom_light_mode;
+            let original_perf = read_vendor_block(device, PERFORMANCE_READ, perf_len)?;
+            validate_performance_block(&original_perf)?;
+            let mut perf_touched = false;
+            let mut verified_perf = original_perf.clone();
+            let op: Result<Vec<u8>, String> = (|| {
+                if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
+                    perf_touched = true;
+                    verified_perf = modify_verified_block_from(
+                        device,
                         PERFORMANCE_READ,
                         perf_len,
+                        &original_perf,
                         validate_performance_block,
-                        |b| {
-                            *b = original_perf;
+                        |block| {
+                            block[light_type] = 1;
+                            block[light_mode] = custom_mode;
                             Ok(())
                         },
                         send_performance_block,
-                        "performance rollback",
-                    )
-                {
-                    rollback_errors.push(format!("performance: {error}"));
+                        "custom lighting mode",
+                    )?;
                 }
-                if rollback_errors.is_empty() {
-                    return Err(format!(
-                        "All per-key RGB failed ({err}); original performance block restored and verified."
-                    ));
+                modify_verified_block(
+                    device,
+                    [0x86, 0, 0, 1, 0, 0x7a, 1],
+                    rgb_len,
+                    |_| Ok(()),
+                    |block| {
+                        for (channel, value) in rgb.into_iter().enumerate() {
+                            block[channel * led_count..(channel + 1) * led_count].fill(value);
+                        }
+                        Ok(())
+                    },
+                    send_rgb_block,
+                    "all per-key RGB",
+                )
+            })();
+            match op {
+                Ok(verified_rgb) => Ok(SnapshotPatch {
+                    performance: Some(verified_perf),
+                    rgb: Some(verified_rgb),
+                    ..SnapshotPatch::default()
+                }),
+                Err(err) => {
+                    let mut rollback_errors = Vec::new();
+                    if perf_touched
+                        && let Err(error) = modify_verified_block(
+                            device,
+                            PERFORMANCE_READ,
+                            perf_len,
+                            validate_performance_block,
+                            |b| {
+                                *b = original_perf;
+                                Ok(())
+                            },
+                            send_performance_block,
+                            "performance rollback",
+                        )
+                    {
+                        rollback_errors.push(format!("performance: {error}"));
+                    }
+                    if rollback_errors.is_empty() {
+                        return Err(format!(
+                            "All per-key RGB failed ({err}); original performance block restored and verified."
+                        ));
+                    }
+                    Err(format!(
+                        "All per-key RGB failed ({err}); rollback needs attention: {}",
+                        rollback_errors.join("; ")
+                    ))
                 }
-                Err(format!(
-                    "All per-key RGB failed ({err}); rollback needs attention: {}",
-                    rollback_errors.join("; ")
-                ))
             }
-        }
+        })
     }
 
     pub(crate) fn restore_layer_defaults(
@@ -1291,29 +1425,30 @@ impl KeyboardService {
             return Err("Key layer must be 0, 1, or 2.".into());
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-        let (_api, device, _) = open_wired_device()?;
-        let model = active_model();
-        let key_len = model.key_table_len;
-        let key_records = model.key_records;
-        let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
-        modify_verified_block(
-            &device,
-            header,
-            key_len,
-            |_| Ok(()),
-            |block| {
-                block.fill(0);
-                for (slot, code) in entries {
-                    if *slot < key_records {
-                        block[*slot * 4..*slot * 4 + 4].copy_from_slice(code);
+        with_wired_device(|device, _| {
+            let model = active_model();
+            let key_len = model.key_table_len;
+            let key_records = model.key_records;
+            let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+            modify_verified_block(
+                device,
+                header,
+                key_len,
+                |_| Ok(()),
+                |block| {
+                    block.fill(0);
+                    for (slot, code) in entries {
+                        if *slot < key_records {
+                            block[*slot * 4..*slot * 4 + 4].copy_from_slice(code);
+                        }
                     }
-                }
-                Ok(())
-            },
-            |device, block| send_key_layer_block(device, layer, block),
-            "layer factory defaults",
-        )?;
-        Ok(())
+                    Ok(())
+                },
+                |device, block| send_key_layer_block(device, layer, block),
+                "layer factory defaults",
+            )?;
+            Ok(())
+        })
     }
 
     pub(crate) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<SnapshotPatch, String> {
@@ -1321,90 +1456,91 @@ impl KeyboardService {
             return super::receiver::set_per_key_color(index, rgb);
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-        let (_api, device, _) = open_wired_device()?;
-        // Product-string model resolution happens on open.
-        let model = active_model();
-        let led_count = model.led_count;
-        if index >= led_count {
-            return Err(format!(
-                "LED index must be from 0 through {}.",
-                led_count - 1
-            ));
-        }
-        let perf_len = model.perf_len;
-        let rgb_len = model.rgb_len;
-        let light_type = model.perf_light_type;
-        let light_mode = model.perf_light_mode;
-        let custom_mode = model.custom_light_mode;
-        let original_perf = read_vendor_block(&device, PERFORMANCE_READ, perf_len)?;
-        validate_performance_block(&original_perf)?;
-        let rgb_header = [0x86, 0, 0, 1, 0, 0x7a, 1];
-        let original_rgb = read_vendor_block(&device, rgb_header, rgb_len)?;
-        let mut updated_perf = original_perf.clone();
-        updated_perf[light_type] = 1;
-        updated_perf[light_mode] = custom_mode;
-        let mut updated_rgb = original_rgb.clone();
-        for (channel, value) in rgb.into_iter().enumerate() {
-            updated_rgb[channel * led_count + index] = value;
-        }
+        with_wired_device(|device, _| {
+            // Product-string model resolution happens on open.
+            let model = active_model();
+            let led_count = model.led_count;
+            if index >= led_count {
+                return Err(format!(
+                    "LED index must be from 0 through {}.",
+                    led_count - 1
+                ));
+            }
+            let perf_len = model.perf_len;
+            let rgb_len = model.rgb_len;
+            let light_type = model.perf_light_type;
+            let light_mode = model.perf_light_mode;
+            let custom_mode = model.custom_light_mode;
+            let original_perf = read_vendor_block(device, PERFORMANCE_READ, perf_len)?;
+            validate_performance_block(&original_perf)?;
+            let rgb_header = [0x86, 0, 0, 1, 0, 0x7a, 1];
+            let original_rgb = read_vendor_block(device, rgb_header, rgb_len)?;
+            let mut updated_perf = original_perf.clone();
+            updated_perf[light_type] = 1;
+            updated_perf[light_mode] = custom_mode;
+            let mut updated_rgb = original_rgb.clone();
+            for (channel, value) in rgb.into_iter().enumerate() {
+                updated_rgb[channel * led_count + index] = value;
+            }
 
-        let verified_perf = if updated_perf != original_perf {
-            modify_verified_block_from(
-                &device,
-                PERFORMANCE_READ,
-                perf_len,
-                &original_perf,
-                validate_performance_block,
-                |block| {
-                    block[light_type] = 1;
-                    block[light_mode] = custom_mode;
-                    Ok(())
-                },
-                send_performance_block,
-                "custom lighting mode",
-            )?
-        } else {
-            original_perf.clone()
-        };
-        let write = send_rgb_block(&device, &updated_rgb);
-        if write.is_ok() {
-            std::thread::sleep(std::time::Duration::from_millis(350));
-        }
-        let verify = write.and_then(|_| read_vendor_block(&device, rgb_header, rgb_len));
-        if matches!(verify, Ok(ref value) if value == &updated_rgb) {
-            return Ok(SnapshotPatch {
-                performance: Some(verified_perf),
-                rgb: Some(updated_rgb),
-                ..SnapshotPatch::default()
-            });
-        }
-
-        let restore_rgb = send_rgb_block(&device, &original_rgb);
-        if restore_rgb.is_ok() {
-            std::thread::sleep(std::time::Duration::from_millis(350));
-        }
-        let rgb_restored =
-            restore_rgb.and_then(|_| read_vendor_block(&device, rgb_header, rgb_len));
-        let perf_restored = if updated_perf != original_perf {
-            let restore = send_performance_block(&device, &original_perf);
-            if restore.is_ok() {
+            let verified_perf = if updated_perf != original_perf {
+                modify_verified_block_from(
+                    device,
+                    PERFORMANCE_READ,
+                    perf_len,
+                    &original_perf,
+                    validate_performance_block,
+                    |block| {
+                        block[light_type] = 1;
+                        block[light_mode] = custom_mode;
+                        Ok(())
+                    },
+                    send_performance_block,
+                    "custom lighting mode",
+                )?
+            } else {
+                original_perf.clone()
+            };
+            let write = send_rgb_block(device, &updated_rgb);
+            if write.is_ok() {
                 std::thread::sleep(std::time::Duration::from_millis(350));
             }
-            restore.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, perf_len))
-        } else {
-            Ok(original_perf.clone())
-        };
-        if matches!(rgb_restored, Ok(ref value) if value == &original_rgb)
-            && matches!(perf_restored, Ok(ref value) if value == &original_perf)
-        {
-            Err(format!(
-                "Per-key RGB readback failed ({verify:?}); original RGB and performance blocks restored and verified."
-            ))
-        } else {
-            Err(format!(
-                "Per-key RGB readback failed ({verify:?}); restore needs verification (RGB: {rgb_restored:?}, performance: {perf_restored:?})."
-            ))
-        }
+            let verify = write.and_then(|_| read_vendor_block(device, rgb_header, rgb_len));
+            if matches!(verify, Ok(ref value) if value == &updated_rgb) {
+                return Ok(SnapshotPatch {
+                    performance: Some(verified_perf),
+                    rgb: Some(updated_rgb),
+                    ..SnapshotPatch::default()
+                });
+            }
+
+            let restore_rgb = send_rgb_block(device, &original_rgb);
+            if restore_rgb.is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+            }
+            let rgb_restored =
+                restore_rgb.and_then(|_| read_vendor_block(device, rgb_header, rgb_len));
+            let perf_restored = if updated_perf != original_perf {
+                let restore = send_performance_block(device, &original_perf);
+                if restore.is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                }
+                restore.and_then(|_| read_vendor_block(device, PERFORMANCE_READ, perf_len))
+            } else {
+                Ok(original_perf.clone())
+            };
+            if matches!(rgb_restored, Ok(ref value) if value == &original_rgb)
+                && matches!(perf_restored, Ok(ref value) if value == &original_perf)
+            {
+                Err(format!(
+                    "Per-key RGB readback failed ({verify:?}); original RGB and performance blocks restored and verified."
+                ))
+            } else {
+                Err(format!(
+                    "Per-key RGB readback failed ({verify:?}); restore needs verification (RGB: {rgb_restored:?}, performance: {perf_restored:?})."
+                ))
+            }
+        })
     }
 
     /// Estimates the encoded keyboard macro table size in bytes (512-byte hardware limit).
@@ -1451,17 +1587,18 @@ fn modify_performance(
     mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
 ) -> Result<Vec<u8>, String> {
     let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-    let (_api, device, _) = open_wired_device()?;
-    let perf_len = active_model().perf_len;
-    modify_verified_block(
-        &device,
-        PERFORMANCE_READ,
-        perf_len,
-        validate_performance_block,
-        mutate,
-        send_performance_block,
-        "performance",
-    )
+    with_wired_device(|device, _| {
+        let perf_len = active_model().perf_len;
+        modify_verified_block(
+            device,
+            PERFORMANCE_READ,
+            perf_len,
+            validate_performance_block,
+            mutate,
+            send_performance_block,
+            "performance",
+        )
+    })
 }
 
 fn write_vendor_block_verified(
@@ -1571,41 +1708,130 @@ fn effect_name(mode: u8, model: &ModelSpec) -> &'static str {
     }
 }
 
+fn read_core_state() -> Result<KeyboardSnapshot, String> {
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    with_wired_device(|device, _| {
+        let model = active_model();
+        let battery = read_vendor_block(device, [0x87, 0, 0, 1, 0, 2, 0], 2)?;
+        let perf = read_vendor_block(device, PERFORMANCE_READ, model.perf_len)?;
+        validate_performance_block(&perf)?;
+        let colors_raw = read_vendor_block(device, LIGHTING_READ, model.light_len)?;
+        build_core_snapshot(false, false, battery, perf, colors_raw)
+    })
+}
+
+fn read_secondary_state() -> Result<SecondarySnapshot, String> {
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    with_wired_device(|device, _| {
+        let model = active_model();
+        let mut layers = Vec::with_capacity(3);
+        for layer in 0..3 {
+            layers.push(read_vendor_block(
+                device,
+                [0x83, layer, 0, 1, 0, 0xf8, 1],
+                model.key_table_len,
+            )?);
+        }
+        let rgb = read_vendor_block(device, [0x86, 0, 0, 1, 0, 0x7a, 1], model.rgb_len)?;
+        let device_macro_names =
+            read_vendor_block(device, [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00], 512)
+                .ok()
+                .and_then(|raw| decode_macro_table(&raw).ok())
+                .map(|macros| macros.into_iter().map(|m| m.name).collect())
+                .unwrap_or_default();
+        Ok(SecondarySnapshot {
+            raw_layers: layers,
+            raw_rgb: rgb,
+            device_macro_names,
+        })
+    })
+}
+
 fn read_control_state() -> Result<KeyboardSnapshot, String> {
     let _transaction = DEVICE_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _label) = open_wired_device()?;
+    with_wired_device(|device, _| {
+        let model = active_model();
+        let battery = read_vendor_block(device, [0x87, 0, 0, 1, 0, 2, 0], 2)?;
+        let perf = read_vendor_block(device, PERFORMANCE_READ, model.perf_len)?;
+        validate_performance_block(&perf)?;
+        let colors_raw = read_vendor_block(device, LIGHTING_READ, model.light_len)?;
+        let mut layers = Vec::new();
+        for layer in 0..3 {
+            layers.push(read_vendor_block(
+                device,
+                [0x83, layer, 0, 1, 0, 0xf8, 1],
+                model.key_table_len,
+            )?);
+        }
+        let rgb = read_vendor_block(device, [0x86, 0, 0, 1, 0, 0x7a, 1], model.rgb_len)?;
+        let device_macro_names =
+            read_vendor_block(device, [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00], 512)
+                .ok()
+                .and_then(|raw| decode_macro_table(&raw).ok())
+                .map(|macros| macros.into_iter().map(|m| m.name).collect())
+                .unwrap_or_default();
+        build_snapshot(
+            false,
+            false,
+            battery,
+            perf,
+            colors_raw,
+            layers,
+            rgb,
+            device_macro_names,
+        )
+    })
+}
+
+pub(super) fn build_core_snapshot(
+    is_wireless: bool,
+    is_bluetooth: bool,
+    battery: Vec<u8>,
+    perf: Vec<u8>,
+    colors_raw: Vec<u8>,
+) -> Result<KeyboardSnapshot, String> {
     let model = active_model();
-    let battery = read_vendor_block(&device, [0x87, 0, 0, 1, 0, 2, 0], 2)?;
-    let perf = read_vendor_block(&device, PERFORMANCE_READ, model.perf_len)?;
-    validate_performance_block(&perf)?;
-    let colors_raw = read_vendor_block(&device, LIGHTING_READ, model.light_len)?;
-    let mut layers = Vec::new();
-    for layer in 0..3 {
-        layers.push(read_vendor_block(
-            &device,
-            [0x83, layer, 0, 1, 0, 0xf8, 1],
-            model.key_table_len,
-        )?);
+    if battery.len() < 2 {
+        return Err("Battery response was shorter than expected.".into());
     }
-    let rgb = read_vendor_block(&device, [0x86, 0, 0, 1, 0, 0x7a, 1], model.rgb_len)?;
-    let device_macro_names =
-        read_vendor_block(&device, [0x82, 0x00, 0x00, 0x01, 0x00, 0x04, 0x00], 512)
-            .ok()
-            .and_then(|raw| decode_macro_table(&raw).ok())
-            .map(|macros| macros.into_iter().map(|m| m.name).collect())
-            .unwrap_or_default();
-    build_snapshot(
-        false,
-        false,
-        battery,
-        perf,
-        colors_raw,
-        layers,
-        rgb,
-        device_macro_names,
-    )
+    validate_performance_block(&perf)?;
+    if colors_raw.len() < model.light_len {
+        return Err("Lighting color table was shorter than expected.".into());
+    }
+    let fields = decode_perf_fields(&perf, model);
+    let colors = decode_effect_colors(&colors_raw, model);
+    Ok(KeyboardSnapshot {
+        is_wireless,
+        is_bluetooth,
+        battery_raw: battery[0],
+        battery_status_raw: battery[1],
+        effect_name: fields.effect_name,
+        effect_mode: fields.effect_mode,
+        brightness: fields.brightness,
+        lighting_speed: fields.lighting_speed,
+        lighting_multicolor: fields.lighting_multicolor,
+        polling_rate: fields.polling_rate,
+        latency: fields.latency,
+        latency_mode: fields.latency_mode,
+        win_key_locked: fields.win_key_locked,
+        sleep_raw: fields.sleep_raw,
+        mac_mode: fields.mac_mode,
+        mac_mode_active: fields.mac_mode_active,
+        colors,
+        led_colors: Vec::new(),
+        device_macro_names: Vec::new(),
+        raw_performance: perf,
+        raw_lighting: colors_raw,
+        raw_layers: Vec::new(),
+        raw_rgb: Vec::new(),
+        secondary_loaded: false,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1661,6 +1887,7 @@ pub(super) fn build_snapshot(
         raw_lighting: colors_raw,
         raw_layers: layers,
         raw_rgb: rgb,
+        secondary_loaded: true,
     })
 }
 
@@ -2043,13 +2270,13 @@ mod tests {
             .unwrap_or_else(|error| error.into_inner());
         crate::model::reset_active();
 
-        assert!(KeyboardService::set_lighting_brightness(0).is_err());
-        assert!(KeyboardService::set_lighting_brightness(10).is_err());
-        assert!(KeyboardService::set_lighting_brightness(101).is_err());
-        assert!(KeyboardService::set_sleep_minutes(31).is_err());
+        assert!(KeyboardService::apply_perf_ops(&[PerfOp::LightingBrightness(0)]).is_err());
+        assert!(KeyboardService::apply_perf_ops(&[PerfOp::LightingBrightness(10)]).is_err());
+        assert!(KeyboardService::apply_perf_ops(&[PerfOp::LightingBrightness(101)]).is_err());
+        assert!(KeyboardService::apply_perf_ops(&[PerfOp::SleepMinutes(31)]).is_err());
 
         assert!(crate::model::apply_product_string("MCHOSE G87 V2").is_some());
-        assert!(KeyboardService::set_lighting_brightness(101).is_err());
+        assert!(KeyboardService::apply_perf_ops(&[PerfOp::LightingBrightness(101)]).is_err());
         crate::model::reset_active();
     }
 
@@ -2103,6 +2330,78 @@ mod tests {
         assert_eq!(&snapshot.raw_layers[1][0..4], &[0, 0, 0, 5]);
         assert_eq!(snapshot.device_macro_names, vec!["Macro 1".to_string()]);
         assert_eq!(snapshot.battery_raw, 80);
+        assert!(snapshot.secondary_loaded);
+        crate::model::reset_active();
+    }
+
+    #[test]
+    fn coalesce_perf_ops_preserves_mode_barriers_and_collapses_duplicates() {
+        let mut queue = Vec::new();
+        coalesce_perf_ops(&mut queue, PerfOp::LightingMode(2));
+        coalesce_perf_ops(&mut queue, PerfOp::LightingMode(3));
+        coalesce_perf_ops(&mut queue, PerfOp::LightingBrightness(4));
+        coalesce_perf_ops(&mut queue, PerfOp::LightingBrightness(8));
+        coalesce_perf_ops(&mut queue, PerfOp::WinKeyLock(true));
+        coalesce_perf_ops(&mut queue, PerfOp::WinKeyLock(false));
+        assert_eq!(
+            queue,
+            vec![
+                PerfOp::LightingMode(3),
+                PerfOp::LightingBrightness(8),
+                PerfOp::WinKeyLock(false),
+            ]
+        );
+
+        // Mode-dependent ops before a second mode switch stay attached to the first mode.
+        coalesce_perf_ops(&mut queue, PerfOp::LightingMode(1));
+        coalesce_perf_ops(&mut queue, PerfOp::LightingBrightness(5));
+        assert_eq!(
+            queue,
+            vec![
+                PerfOp::LightingMode(3),
+                PerfOp::LightingBrightness(8),
+                PerfOp::WinKeyLock(false),
+                PerfOp::LightingMode(1),
+                PerfOp::LightingBrightness(5),
+            ]
+        );
+    }
+
+    #[test]
+    fn apply_secondary_keeps_newer_optimistic_performance_state() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::model::reset_active();
+        let model = crate::model::active();
+        let mut perf = vec![0u8; model.perf_len];
+        perf[model.perf_len - 2..].copy_from_slice(&model.perf_fix);
+        perf[model.perf_light_mode] = 1;
+        perf[model.light_slot(1).unwrap()] = 3;
+
+        let mut snapshot =
+            build_core_snapshot(true, false, vec![75, 0], perf, vec![0u8; model.light_len])
+                .unwrap();
+        assert!(!snapshot.secondary_loaded);
+        assert!(snapshot.raw_layers.is_empty());
+
+        snapshot
+            .apply_optimistic_perf_op(PerfOp::LightingBrightness(9))
+            .unwrap();
+        assert_eq!(snapshot.brightness, 9);
+
+        let mut rgb = vec![0u8; model.rgb_len];
+        rgb[0] = 0x44;
+        snapshot.apply_secondary(SecondarySnapshot {
+            raw_layers: vec![vec![0u8; model.key_table_len]; 3],
+            raw_rgb: rgb,
+            device_macro_names: vec!["M1".into()],
+        });
+
+        assert!(snapshot.secondary_loaded);
+        assert_eq!(snapshot.brightness, 9);
+        assert_eq!(snapshot.led_colors[0], 0x440000);
+        assert_eq!(snapshot.device_macro_names, vec!["M1".to_string()]);
         crate::model::reset_active();
     }
 }

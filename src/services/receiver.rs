@@ -49,7 +49,10 @@ const LIGHT_COLOR_WRITE: u8 = 0x09;
 const MACRO_WRITE: u8 = 0x03;
 
 use crate::services::{
-    keyboard::{KeyboardSnapshot, SnapshotPatch, build_snapshot, validate_performance_block},
+    keyboard::{
+        KeyboardSnapshot, SecondarySnapshot, SnapshotPatch, build_core_snapshot, build_snapshot,
+        validate_performance_block,
+    },
     local_library::LocalProfile,
 };
 
@@ -2016,38 +2019,81 @@ pub(crate) fn read_state_summary() -> Result<String, String> {
     ))
 }
 
+pub(super) fn read_core_state() -> Result<KeyboardSnapshot, String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    crate::device::with_receiver(|device, _| {
+        let battery = wake_receiver_with_signature(device, true)?;
+        let model = active_model();
+        let perf = read_assembled(device, PERFORMANCE_READ, model.perf_len, "performance")?;
+        let colors_raw =
+            read_assembled(device, LIGHT_COLOR_READ, model.light_len, "lighting color")?;
+        let is_bluetooth = is_bluetooth_device(device);
+        build_core_snapshot(true, is_bluetooth, battery, perf, colors_raw)
+    })
+}
+
+pub(super) fn read_secondary_state() -> Result<SecondarySnapshot, String> {
+    let _transaction = RECEIVER_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    crate::device::with_receiver(|device, _| {
+        // Keep the receiver awake (signature already resolved during Stage 1).
+        let _ = wake_receiver(device)?;
+        let model = active_model();
+        let mut layers = Vec::with_capacity(3);
+        for layer in 0..3 {
+            layers.push(read_key_layer_table(device, layer)?);
+        }
+        let rgb = read_assembled(device, DIY_RGB_READ, model.rgb_len, "per-key RGB")?;
+        let device_macro_names = read_complete_macro_table_awake(device)
+            .ok()
+            .and_then(|raw| crate::protocol::decode_macro_table(&raw).ok())
+            .map(|macros| macros.into_iter().map(|m| m.name).collect())
+            .unwrap_or_default();
+        Ok(SecondarySnapshot {
+            raw_layers: layers,
+            raw_rgb: rgb,
+            device_macro_names,
+        })
+    })
+}
+
 pub(super) fn read_control_state() -> Result<KeyboardSnapshot, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    let battery = wake_receiver_with_signature(&device, true)?;
-    let model = active_model();
-    let perf = read_assembled(&device, PERFORMANCE_READ, model.perf_len, "performance")?;
-    let colors_raw = read_assembled(&device, LIGHT_COLOR_READ, model.light_len, "lighting color")?;
-    let mut layers = Vec::with_capacity(3);
-    for layer in 0..3 {
-        layers.push(read_key_layer_table(&device, layer)?);
-    }
-    let rgb = read_assembled(&device, DIY_RGB_READ, model.rgb_len, "per-key RGB")?;
-    // Device is already awake and performance has already been read; skip the
-    // redundant wake/signature/perf warm-up here.
-    let device_macro_names = read_complete_macro_table_awake(&device)
-        .ok()
-        .and_then(|raw| crate::protocol::decode_macro_table(&raw).ok())
-        .map(|macros| macros.into_iter().map(|m| m.name).collect())
-        .unwrap_or_default();
-    let is_bluetooth = is_bluetooth_device(&device);
-    build_snapshot(
-        true,
-        is_bluetooth,
-        battery,
-        perf,
-        colors_raw,
-        layers,
-        rgb,
-        device_macro_names,
-    )
+    crate::device::with_receiver(|device, _| {
+        let battery = wake_receiver_with_signature(device, true)?;
+        let model = active_model();
+        let perf = read_assembled(device, PERFORMANCE_READ, model.perf_len, "performance")?;
+        let colors_raw =
+            read_assembled(device, LIGHT_COLOR_READ, model.light_len, "lighting color")?;
+        let mut layers = Vec::with_capacity(3);
+        for layer in 0..3 {
+            layers.push(read_key_layer_table(device, layer)?);
+        }
+        let rgb = read_assembled(device, DIY_RGB_READ, model.rgb_len, "per-key RGB")?;
+        // Device is already awake and performance has already been read; skip the
+        // redundant wake/signature/perf warm-up here.
+        let device_macro_names = read_complete_macro_table_awake(device)
+            .ok()
+            .and_then(|raw| crate::protocol::decode_macro_table(&raw).ok())
+            .map(|macros| macros.into_iter().map(|m| m.name).collect())
+            .unwrap_or_default();
+        let is_bluetooth = is_bluetooth_device(device);
+        build_snapshot(
+            true,
+            is_bluetooth,
+            battery,
+            perf,
+            colors_raw,
+            layers,
+            rgb,
+            device_macro_names,
+        )
+    })
 }
 
 pub(super) fn modify_performance(
@@ -2056,99 +2102,101 @@ pub(super) fn modify_performance(
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    modify_receiver_verified(
-        &device,
-        PERFORMANCE_READ,
-        active_model().perf_len,
-        PERFORMANCE_WRITE,
-        validate_performance_block,
-        mutate,
-        "performance",
-    )
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        modify_receiver_verified(
+            device,
+            PERFORMANCE_READ,
+            active_model().perf_len,
+            PERFORMANCE_WRITE,
+            validate_performance_block,
+            mutate,
+            "performance",
+        )
+    })
 }
 
 pub(super) fn set_effect_color(mode: u8, rgb: [u8; 3]) -> Result<SnapshotPatch, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    // Wake resolves the model signature, so read the active model afterwards.
-    let model = active_model();
-    let offset = model
-        .color_offset(mode)
-        .ok_or_else(|| format!("Effect {mode} has no single-color slot."))?;
-    let light_len = model.light_len;
-    let perf_len = model.perf_len;
-    let original_light = read_assembled(&device, LIGHT_COLOR_READ, light_len, "lighting color")?;
-    let light_changed = original_light[offset..offset + 3] != rgb;
-    let verified_light = modify_receiver_verified_from(
-        &device,
-        LIGHT_COLOR_READ,
-        light_len,
-        LIGHT_COLOR_WRITE,
-        &original_light,
-        |_| Ok(()),
-        |block| {
-            block[offset..offset + 3].copy_from_slice(&rgb);
-            Ok(())
-        },
-        "lighting color",
-    )?;
-    // Effects ignore their custom color while multiColor == 7 is enabled.
-    let mut verified_perf = None;
-    if let Some(perf_slot) = model.light_slot(mode) {
-        match modify_receiver_verified(
-            &device,
-            PERFORMANCE_READ,
-            perf_len,
-            PERFORMANCE_WRITE,
-            validate_performance_block,
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        // Wake resolves the model signature, so read the active model afterwards.
+        let model = active_model();
+        let offset = model
+            .color_offset(mode)
+            .ok_or_else(|| format!("Effect {mode} has no single-color slot."))?;
+        let light_len = model.light_len;
+        let perf_len = model.perf_len;
+        let original_light = read_assembled(device, LIGHT_COLOR_READ, light_len, "lighting color")?;
+        let light_changed = original_light[offset..offset + 3] != rgb;
+        let verified_light = modify_receiver_verified_from(
+            device,
+            LIGHT_COLOR_READ,
+            light_len,
+            LIGHT_COLOR_WRITE,
+            &original_light,
+            |_| Ok(()),
             |block| {
-                let packed = block[perf_slot + 1];
-                let speed = if (packed >> 4) <= 4 {
-                    packed >> 4
-                } else {
-                    packed & 0x0f
-                };
-                block[perf_slot + 1] = speed << 4;
+                block[offset..offset + 3].copy_from_slice(&rgb);
                 Ok(())
             },
-            "single-color mode",
-        ) {
-            Ok(perf) => verified_perf = Some(perf),
-            Err(error) => {
-                if !light_changed {
-                    return Err(error);
+            "lighting color",
+        )?;
+        // Effects ignore their custom color while multiColor == 7 is enabled.
+        let mut verified_perf = None;
+        if let Some(perf_slot) = model.light_slot(mode) {
+            match modify_receiver_verified(
+                device,
+                PERFORMANCE_READ,
+                perf_len,
+                PERFORMANCE_WRITE,
+                validate_performance_block,
+                |block| {
+                    let packed = block[perf_slot + 1];
+                    let speed = if (packed >> 4) <= 4 {
+                        packed >> 4
+                    } else {
+                        packed & 0x0f
+                    };
+                    block[perf_slot + 1] = speed << 4;
+                    Ok(())
+                },
+                "single-color mode",
+            ) {
+                Ok(perf) => verified_perf = Some(perf),
+                Err(error) => {
+                    if !light_changed {
+                        return Err(error);
+                    }
+                    return match modify_receiver_verified(
+                        device,
+                        LIGHT_COLOR_READ,
+                        light_len,
+                        LIGHT_COLOR_WRITE,
+                        |_| Ok(()),
+                        |block| {
+                            *block = original_light;
+                            Ok(())
+                        },
+                        "lighting color rollback",
+                    ) {
+                        Ok(_) => Err(format!(
+                            "Single-color mode failed ({error}); original lighting color restored and verified."
+                        )),
+                        Err(rb_error) => Err(format!(
+                            "Single-color mode failed ({error}); restoring original lighting color failed: {rb_error}"
+                        )),
+                    };
                 }
-                return match modify_receiver_verified(
-                    &device,
-                    LIGHT_COLOR_READ,
-                    light_len,
-                    LIGHT_COLOR_WRITE,
-                    |_| Ok(()),
-                    |block| {
-                        *block = original_light;
-                        Ok(())
-                    },
-                    "lighting color rollback",
-                ) {
-                    Ok(_) => Err(format!(
-                        "Single-color mode failed ({error}); original lighting color restored and verified."
-                    )),
-                    Err(rb_error) => Err(format!(
-                        "Single-color mode failed ({error}); restoring original lighting color failed: {rb_error}"
-                    )),
-                };
             }
         }
-    }
-    Ok(SnapshotPatch {
-        performance: verified_perf,
-        lighting_colors: Some(verified_light),
-        ..SnapshotPatch::default()
+        Ok(SnapshotPatch {
+            performance: verified_perf,
+            lighting_colors: Some(verified_light),
+            ..SnapshotPatch::default()
+        })
     })
 }
 
@@ -2163,49 +2211,50 @@ pub(super) fn set_key_mapping(
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    // Wake resolves the model signature, so read the active model afterwards.
-    let model = active_model();
-    let key_records = model.key_records;
-    let key_len = model.key_table_len;
-    if index >= key_records {
-        return Err("Key layer or key index is out of range.".into());
-    }
-    let original = read_key_layer_table(&device, layer)?;
-    let mut updated = original[..key_len].to_vec();
-    updated[index * 4..index * 4 + 4].copy_from_slice(&code);
-    let key_changed = original[..key_len] != updated[..key_len];
-    write_verified_key_layer_full(
-        &device,
-        layer,
-        &original,
-        &updated,
-        &format!("Key slot {index}"),
-    )?;
-    let mut verified_perf = None;
-    if layer == 0 {
-        match ensure_windows_custom_mode(&device) {
-            Ok(perf) => verified_perf = Some(perf),
-            Err(error) => {
-                if !key_changed {
-                    return Err(error);
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        // Wake resolves the model signature, so read the active model afterwards.
+        let model = active_model();
+        let key_records = model.key_records;
+        let key_len = model.key_table_len;
+        if index >= key_records {
+            return Err("Key layer or key index is out of range.".into());
+        }
+        let original = read_key_layer_table(device, layer)?;
+        let mut updated = original[..key_len].to_vec();
+        updated[index * 4..index * 4 + 4].copy_from_slice(&code);
+        let key_changed = original[..key_len] != updated[..key_len];
+        write_verified_key_layer_full(
+            device,
+            layer,
+            &original,
+            &updated,
+            &format!("Key slot {index}"),
+        )?;
+        let mut verified_perf = None;
+        if layer == 0 {
+            match ensure_windows_custom_mode(device) {
+                Ok(perf) => verified_perf = Some(perf),
+                Err(error) => {
+                    if !key_changed {
+                        return Err(error);
+                    }
+                    return match write_and_verify_layer_restore(device, layer, &original) {
+                        Ok(()) => Err(format!(
+                            "Windows/Custom mode switch failed ({error}); original key layer restored and verified."
+                        )),
+                        Err(rb_error) => Err(format!(
+                            "Windows/Custom mode switch failed ({error}); restoring original key layer failed: {rb_error}"
+                        )),
+                    };
                 }
-                return match write_and_verify_layer_restore(&device, layer, &original) {
-                    Ok(()) => Err(format!(
-                        "Windows/Custom mode switch failed ({error}); original key layer restored and verified."
-                    )),
-                    Err(rb_error) => Err(format!(
-                        "Windows/Custom mode switch failed ({error}); restoring original key layer failed: {rb_error}"
-                    )),
-                };
             }
         }
-    }
-    Ok(SnapshotPatch {
-        performance: verified_perf,
-        layer: Some((layer, updated)),
-        ..SnapshotPatch::default()
+        Ok(SnapshotPatch {
+            performance: verified_perf,
+            layer: Some((layer, updated)),
+            ..SnapshotPatch::default()
+        })
     })
 }
 
@@ -2213,205 +2262,207 @@ pub(super) fn set_per_key_color(index: usize, rgb: [u8; 3]) -> Result<SnapshotPa
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    // Wake resolves the model signature, so read the active model afterwards.
-    let model = active_model();
-    let led_count = model.led_count;
-    let perf_len = model.perf_len;
-    let rgb_len = model.rgb_len;
-    let light_type = model.perf_light_type;
-    let light_mode = model.perf_light_mode;
-    let custom_mode = model.custom_light_mode;
-    if index >= led_count {
-        return Err(format!(
-            "LED index must be from 0 through {}.",
-            led_count - 1
-        ));
-    }
-
-    // Capture original performance block for potential rollback
-    let original_perf = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-    validate_performance_block(&original_perf)?;
-
-    let mut perf_touched = false;
-
-    let operation: Result<(Vec<u8>, Vec<u8>), String> = (|| {
-        // Enable custom lighting mode only when needed (avoids a redundant
-        // perf write, 1.2s write gap, and readback while already in Custom).
-        let verified_perf =
-            if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
-                perf_touched = true;
-                modify_receiver_verified_from(
-                    &device,
-                    PERFORMANCE_READ,
-                    perf_len,
-                    PERFORMANCE_WRITE,
-                    &original_perf,
-                    validate_performance_block,
-                    |block| {
-                        block[light_type] = 1;
-                        block[light_mode] = custom_mode;
-                        Ok(())
-                    },
-                    "custom lighting mode",
-                )?
-            } else {
-                original_perf.clone()
-            };
-
-        // Write per-key RGB
-        let verified_rgb = modify_receiver_verified(
-            &device,
-            DIY_RGB_READ,
-            rgb_len,
-            DIY_RGB_WRITE,
-            |_| Ok(()),
-            |block| {
-                for (channel, value) in rgb.into_iter().enumerate() {
-                    block[channel * led_count + index] = value;
-                }
-                Ok(())
-            },
-            "per-key RGB",
-        )?;
-        Ok((verified_perf, verified_rgb))
-    })();
-
-    match operation {
-        Ok((verified_perf, verified_rgb)) => Ok(SnapshotPatch {
-            performance: Some(verified_perf),
-            rgb: Some(verified_rgb),
-            ..SnapshotPatch::default()
-        }),
-        Err(operation_error) => {
-            let mut rollback_errors = Vec::new();
-            if perf_touched
-                && let Err(error) = modify_receiver_verified(
-                    &device,
-                    PERFORMANCE_READ,
-                    perf_len,
-                    PERFORMANCE_WRITE,
-                    validate_performance_block,
-                    |block| {
-                        *block = original_perf;
-                        Ok(())
-                    },
-                    "performance rollback",
-                )
-            {
-                rollback_errors.push(format!("performance: {error}"));
-            }
-            if rollback_errors.is_empty() {
-                return Err(format!(
-                    "Per-key RGB failed ({operation_error}); original performance block restored and verified."
-                ));
-            }
-            Err(format!(
-                "Per-key RGB failed ({operation_error}); restore needs attention: {}.",
-                rollback_errors.join("; ")
-            ))
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        // Wake resolves the model signature, so read the active model afterwards.
+        let model = active_model();
+        let led_count = model.led_count;
+        let perf_len = model.perf_len;
+        let rgb_len = model.rgb_len;
+        let light_type = model.perf_light_type;
+        let light_mode = model.perf_light_mode;
+        let custom_mode = model.custom_light_mode;
+        if index >= led_count {
+            return Err(format!(
+                "LED index must be from 0 through {}.",
+                led_count - 1
+            ));
         }
-    }
+
+        // Capture original performance block for potential rollback
+        let original_perf = read_assembled(device, PERFORMANCE_READ, perf_len, "performance")?;
+        validate_performance_block(&original_perf)?;
+
+        let mut perf_touched = false;
+
+        let operation: Result<(Vec<u8>, Vec<u8>), String> = (|| {
+            // Enable custom lighting mode only when needed (avoids a redundant
+            // perf write, 1.2s write gap, and readback while already in Custom).
+            let verified_perf =
+                if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
+                    perf_touched = true;
+                    modify_receiver_verified_from(
+                        device,
+                        PERFORMANCE_READ,
+                        perf_len,
+                        PERFORMANCE_WRITE,
+                        &original_perf,
+                        validate_performance_block,
+                        |block| {
+                            block[light_type] = 1;
+                            block[light_mode] = custom_mode;
+                            Ok(())
+                        },
+                        "custom lighting mode",
+                    )?
+                } else {
+                    original_perf.clone()
+                };
+
+            // Write per-key RGB
+            let verified_rgb = modify_receiver_verified(
+                device,
+                DIY_RGB_READ,
+                rgb_len,
+                DIY_RGB_WRITE,
+                |_| Ok(()),
+                |block| {
+                    for (channel, value) in rgb.into_iter().enumerate() {
+                        block[channel * led_count + index] = value;
+                    }
+                    Ok(())
+                },
+                "per-key RGB",
+            )?;
+            Ok((verified_perf, verified_rgb))
+        })();
+
+        match operation {
+            Ok((verified_perf, verified_rgb)) => Ok(SnapshotPatch {
+                performance: Some(verified_perf),
+                rgb: Some(verified_rgb),
+                ..SnapshotPatch::default()
+            }),
+            Err(operation_error) => {
+                let mut rollback_errors = Vec::new();
+                if perf_touched
+                    && let Err(error) = modify_receiver_verified(
+                        device,
+                        PERFORMANCE_READ,
+                        perf_len,
+                        PERFORMANCE_WRITE,
+                        validate_performance_block,
+                        |block| {
+                            *block = original_perf;
+                            Ok(())
+                        },
+                        "performance rollback",
+                    )
+                {
+                    rollback_errors.push(format!("performance: {error}"));
+                }
+                if rollback_errors.is_empty() {
+                    return Err(format!(
+                        "Per-key RGB failed ({operation_error}); original performance block restored and verified."
+                    ));
+                }
+                Err(format!(
+                    "Per-key RGB failed ({operation_error}); restore needs attention: {}.",
+                    rollback_errors.join("; ")
+                ))
+            }
+        }
+    })
 }
 
 pub(super) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<SnapshotPatch, String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    // Wake resolves the model signature, so read the active model afterwards.
-    let model = active_model();
-    let led_count = model.led_count;
-    let perf_len = model.perf_len;
-    let rgb_len = model.rgb_len;
-    let light_type = model.perf_light_type;
-    let light_mode = model.perf_light_mode;
-    let custom_mode = model.custom_light_mode;
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        // Wake resolves the model signature, so read the active model afterwards.
+        let model = active_model();
+        let led_count = model.led_count;
+        let perf_len = model.perf_len;
+        let rgb_len = model.rgb_len;
+        let light_type = model.perf_light_type;
+        let light_mode = model.perf_light_mode;
+        let custom_mode = model.custom_light_mode;
 
-    // Capture original performance block for potential rollback
-    let original_perf = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-    validate_performance_block(&original_perf)?;
+        // Capture original performance block for potential rollback
+        let original_perf = read_assembled(device, PERFORMANCE_READ, perf_len, "performance")?;
+        validate_performance_block(&original_perf)?;
 
-    let mut perf_touched = false;
+        let mut perf_touched = false;
 
-    let operation: Result<(Vec<u8>, Vec<u8>), String> = (|| {
-        // Enable custom lighting mode only when needed.
-        let verified_perf =
-            if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
-                perf_touched = true;
-                modify_receiver_verified_from(
-                    &device,
-                    PERFORMANCE_READ,
-                    perf_len,
-                    PERFORMANCE_WRITE,
-                    &original_perf,
-                    validate_performance_block,
-                    |block| {
-                        block[light_type] = 1;
-                        block[light_mode] = custom_mode;
-                        Ok(())
-                    },
-                    "custom lighting mode",
-                )?
-            } else {
-                original_perf.clone()
-            };
+        let operation: Result<(Vec<u8>, Vec<u8>), String> = (|| {
+            // Enable custom lighting mode only when needed.
+            let verified_perf =
+                if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
+                    perf_touched = true;
+                    modify_receiver_verified_from(
+                        device,
+                        PERFORMANCE_READ,
+                        perf_len,
+                        PERFORMANCE_WRITE,
+                        &original_perf,
+                        validate_performance_block,
+                        |block| {
+                            block[light_type] = 1;
+                            block[light_mode] = custom_mode;
+                            Ok(())
+                        },
+                        "custom lighting mode",
+                    )?
+                } else {
+                    original_perf.clone()
+                };
 
-        // Write all per-key RGB
-        let verified_rgb = modify_receiver_verified(
-            &device,
-            DIY_RGB_READ,
-            rgb_len,
-            DIY_RGB_WRITE,
-            |_| Ok(()),
-            |block| {
-                for (channel, value) in rgb.into_iter().enumerate() {
-                    block[channel * led_count..(channel + 1) * led_count].fill(value);
+            // Write all per-key RGB
+            let verified_rgb = modify_receiver_verified(
+                device,
+                DIY_RGB_READ,
+                rgb_len,
+                DIY_RGB_WRITE,
+                |_| Ok(()),
+                |block| {
+                    for (channel, value) in rgb.into_iter().enumerate() {
+                        block[channel * led_count..(channel + 1) * led_count].fill(value);
+                    }
+                    Ok(())
+                },
+                "all per-key RGB",
+            )?;
+            Ok((verified_perf, verified_rgb))
+        })();
+
+        match operation {
+            Ok((verified_perf, verified_rgb)) => Ok(SnapshotPatch {
+                performance: Some(verified_perf),
+                rgb: Some(verified_rgb),
+                ..SnapshotPatch::default()
+            }),
+            Err(operation_error) => {
+                let mut rollback_errors = Vec::new();
+                if perf_touched
+                    && let Err(error) = modify_receiver_verified(
+                        device,
+                        PERFORMANCE_READ,
+                        perf_len,
+                        PERFORMANCE_WRITE,
+                        validate_performance_block,
+                        |block| {
+                            *block = original_perf;
+                            Ok(())
+                        },
+                        "performance rollback",
+                    )
+                {
+                    rollback_errors.push(format!("performance: {error}"));
                 }
-                Ok(())
-            },
-            "all per-key RGB",
-        )?;
-        Ok((verified_perf, verified_rgb))
-    })();
-
-    match operation {
-        Ok((verified_perf, verified_rgb)) => Ok(SnapshotPatch {
-            performance: Some(verified_perf),
-            rgb: Some(verified_rgb),
-            ..SnapshotPatch::default()
-        }),
-        Err(operation_error) => {
-            let mut rollback_errors = Vec::new();
-            if perf_touched
-                && let Err(error) = modify_receiver_verified(
-                    &device,
-                    PERFORMANCE_READ,
-                    perf_len,
-                    PERFORMANCE_WRITE,
-                    validate_performance_block,
-                    |block| {
-                        *block = original_perf;
-                        Ok(())
-                    },
-                    "performance rollback",
-                )
-            {
-                rollback_errors.push(format!("performance: {error}"));
+                if rollback_errors.is_empty() {
+                    return Err(format!(
+                        "All per-key RGB failed ({operation_error}); original performance block restored and verified."
+                    ));
+                }
+                Err(format!(
+                    "All per-key RGB failed ({operation_error}); restore needs attention: {}.",
+                    rollback_errors.join("; ")
+                ))
             }
-            if rollback_errors.is_empty() {
-                return Err(format!(
-                    "All per-key RGB failed ({operation_error}); original performance block restored and verified."
-                ));
-            }
-            Err(format!(
-                "All per-key RGB failed ({operation_error}); restore needs attention: {}.",
-                rollback_errors.join("; ")
-            ))
         }
-    }
+    })
 }
 
 pub(super) fn restore_layer_defaults(

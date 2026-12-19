@@ -587,12 +587,12 @@ impl Dashboard {
                         }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        Self::run_patched_action(
+                        Self::enqueue_perf_op(
                             this,
                             cx,
+                            crate::services::PerfOp::LightingMode(mode),
                             "Switching lighting effect…",
                             "Lighting effect updated.",
-                            move || crate::services::KeyboardService::set_lighting_mode(mode),
                         );
                     }))
                     .child(effect_preview(mode, custom_mode, selected))
@@ -690,12 +690,12 @@ impl Dashboard {
                 label,
                 active_brightness == level,
                 move |this, cx| {
-                    Self::run_patched_action(
+                    Self::enqueue_perf_op(
                         this,
                         cx,
+                        crate::services::PerfOp::LightingBrightness(level),
                         "Updating brightness level…",
                         "Brightness updated.",
-                        move || crate::services::KeyboardService::set_lighting_brightness(level),
                     );
                 },
                 cx,
@@ -709,12 +709,12 @@ impl Dashboard {
                 format!("{}", speed + 1),
                 active_speed == speed,
                 move |this, cx| {
-                    Self::run_patched_action(
+                    Self::enqueue_perf_op(
                         this,
                         cx,
+                        crate::services::PerfOp::LightingSpeed(speed),
                         "Updating animation speed…",
                         "Animation speed updated.",
-                        move || crate::services::KeyboardService::set_lighting_speed(speed),
                     );
                 },
                 cx,
@@ -727,12 +727,12 @@ impl Dashboard {
                 "Single Color",
                 !active_multi,
                 |this, cx| {
-                    Self::run_patched_action(
+                    Self::enqueue_perf_op(
                         this,
                         cx,
+                        crate::services::PerfOp::LightingMulticolor(false),
                         "Switching to single color…",
                         "Single color mode enabled.",
-                        || crate::services::KeyboardService::set_lighting_multicolor(false),
                     );
                 },
                 cx,
@@ -742,12 +742,12 @@ impl Dashboard {
                 "Multi-Color",
                 active_multi,
                 |this, cx| {
-                    Self::run_patched_action(
+                    Self::enqueue_perf_op(
                         this,
                         cx,
+                        crate::services::PerfOp::LightingMulticolor(true),
                         "Switching to multi-color…",
                         "Multi-color mode enabled.",
-                        || crate::services::KeyboardService::set_lighting_multicolor(true),
                     );
                 },
                 cx,

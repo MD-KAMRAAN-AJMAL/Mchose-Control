@@ -53,7 +53,7 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
             .or_default()
             .insert((d.interface_number(), d.usage_page(), d.usage()));
     }
-    grouped
+    let devices: Vec<DeviceSummary> = grouped
         .into_iter()
         .map(
             |((vendor_id, product_id, manufacturer, product, serial), usage_records)| {
@@ -114,7 +114,21 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
                 }
             },
         )
-        .collect()
+        .collect();
+    let wired_present = api
+        .device_list()
+        .any(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00);
+    let receiver_present = api
+        .device_list()
+        .any(|d| d.vendor_id() == 0x41e4 && d.product_id() == 0x2001 && d.usage_page() == 0xff02);
+    let bt_present = api
+        .device_list()
+        .any(|d| d.vendor_id() == 0x3554 && d.product_id() == 0xfa07);
+    crate::device::set_wired_present(wired_present);
+    if !receiver_present || bt_present {
+        crate::device::invalidate_receiver_cache();
+    }
+    devices
 }
 
 #[cfg(target_os = "macos")]

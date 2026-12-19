@@ -1,11 +1,52 @@
 use crate::device::BLUETOOTH_DISABLED_MESSAGE;
 use hidapi::{HidApi, HidDevice};
+use std::sync::Mutex;
 
 const VENDOR_ID: u16 = 0x41e4;
 const PRODUCT_ID: u16 = 0x2001;
 const USAGE_PAGE: u16 = 0xff02;
 const KEYBOARD_USAGE_PAGE: u16 = 0x0001;
 const KEYBOARD_USAGE: u16 = 0x0006;
+
+struct CachedReceiver {
+    _api: HidApi,
+    device: HidDevice,
+    label: String,
+}
+
+static RECEIVER_CACHE: Mutex<Option<CachedReceiver>> = Mutex::new(None);
+
+pub(crate) fn invalidate_receiver_cache() {
+    *RECEIVER_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Reuse the open 2.4 GHz receiver `HidDevice` across serialized transactions
+/// to avoid repeated `HidApi::new()` enumeration and `open_path()` calls. Any
+/// forced Bluetooth override still fails closed immediately, and any error
+/// drops the cached handle so disconnects or transport switches recover cleanly.
+pub(crate) fn with_receiver<T>(
+    f: impl FnOnce(&HidDevice, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    if force_bluetooth_transport() {
+        invalidate_receiver_cache();
+        return Err(BLUETOOTH_DISABLED_MESSAGE.to_string());
+    }
+    let mut cache = RECEIVER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.is_none() {
+        let (api, device, label) = open_receiver()?;
+        *cache = Some(CachedReceiver {
+            _api: api,
+            device,
+            label,
+        });
+    }
+    let entry = cache.as_ref().expect("just populated");
+    let result = f(&entry.device, &entry.label);
+    if result.is_err() {
+        *cache = None;
+    }
+    result
+}
 
 fn forced_transport() -> Option<String> {
     std::env::var("MCHOSE_TRANSPORT")

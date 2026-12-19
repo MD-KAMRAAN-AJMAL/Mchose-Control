@@ -49,6 +49,7 @@ impl Dashboard {
                 this.action_busy = false;
                 match result {
                     Ok(Ok(snapshot)) => {
+                        this.secondary_epoch = this.secondary_epoch.wrapping_add(1);
                         this.brightness = Some(snapshot.brightness);
                         this.device_state = Some(snapshot);
                         this.state_status = OperationStatus::Ok;
@@ -109,6 +110,7 @@ impl Dashboard {
                 this.action_busy = false;
                 match result {
                     Ok((_, Some(Ok(snapshot)))) => {
+                        this.secondary_epoch = this.secondary_epoch.wrapping_add(1);
                         this.brightness = Some(snapshot.brightness);
                         this.device_state = Some(snapshot);
                         this.state_status = OperationStatus::Ok;
@@ -121,6 +123,9 @@ impl Dashboard {
                         this.control_message = format!("{success} Refresh failed: {refresh_error}");
                     }
                     Ok((patch, None)) => {
+                        if patch.layer.is_some() || patch.rgb.is_some() {
+                            this.secondary_epoch = this.secondary_epoch.wrapping_add(1);
+                        }
                         if let Some(snapshot) = this.device_state.as_mut() {
                             snapshot.apply_patch(patch);
                             this.brightness = Some(snapshot.brightness);
@@ -141,9 +146,215 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Optimistically apply a performance-block change to the UI and queue it
+    /// for coalesced execution on a single background worker. Rapid clicks on
+    /// lighting or performance controls collapse into one hardware write while
+    /// preserving ordering across lighting-mode switches.
+    pub(super) fn enqueue_perf_op(
+        this: &mut Dashboard,
+        cx: &mut Context<Dashboard>,
+        op: crate::services::PerfOp,
+        pending: &'static str,
+        success: &'static str,
+    ) {
+        if this.active_bluetooth_disabled() {
+            this.control_status = OperationStatus::Warning;
+            this.control_message = crate::device::BLUETOOTH_DISABLED_MESSAGE.into();
+            cx.notify();
+            return;
+        }
+        if this.reading_state || (this.action_busy && !this.perf_worker_running) {
+            this.control_status = OperationStatus::Warning;
+            this.control_message = "Another keyboard action is still in progress.".into();
+            cx.notify();
+            return;
+        }
+        if let Some(snapshot) = this.device_state.as_mut() {
+            if let Err(error) = snapshot.apply_optimistic_perf_op(op) {
+                this.control_status = OperationStatus::Warning;
+                this.control_message = error;
+                cx.notify();
+                return;
+            }
+            this.brightness = Some(snapshot.brightness);
+        }
+        crate::services::coalesce_perf_ops(&mut this.pending_perf_ops, op);
+        this.perf_last_success = success;
+        this.control_status = OperationStatus::Busy;
+        this.control_message = pending.into();
+        if !this.perf_worker_running {
+            Self::drain_perf_ops(this, cx);
+        }
+        cx.notify();
+    }
+
+    fn drain_perf_ops(this: &mut Dashboard, cx: &mut Context<Dashboard>) {
+        if this.pending_perf_ops.is_empty() {
+            this.perf_worker_running = false;
+            this.action_busy = false;
+            return;
+        }
+        let batch = std::mem::take(&mut this.pending_perf_ops);
+        let needs_full_sync = this.device_state.is_none();
+        this.perf_worker_running = true;
+        this.action_busy = true;
+        let task = cx.background_executor().spawn(async move {
+            let patch = crate::services::KeyboardService::apply_perf_ops(&batch)?;
+            let core = needs_full_sync.then(crate::services::KeyboardService::read_core_state);
+            Ok::<_, String>((patch, core))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok((patch, core)) => {
+                    if !this.pending_perf_ops.is_empty() {
+                        // Newer clicks arrived while this batch was in flight;
+                        // keep their optimistic preview and immediately drain.
+                        Self::drain_perf_ops(this, cx);
+                        cx.notify();
+                        return;
+                    }
+                    this.perf_worker_running = false;
+                    this.action_busy = false;
+                    match core {
+                        Some(Ok(snapshot)) => {
+                            this.brightness = Some(snapshot.brightness);
+                            this.device_state = Some(snapshot);
+                            this.state_status = OperationStatus::Ok;
+                            this.control_status = OperationStatus::Ok;
+                            this.control_message = this.perf_last_success.into();
+                            this.trigger_secondary_sync(cx);
+                        }
+                        Some(Err(refresh_error)) => {
+                            this.state_status = OperationStatus::Warning;
+                            this.control_status = OperationStatus::Warning;
+                            this.control_message = format!(
+                                "{} Refresh failed: {refresh_error}",
+                                this.perf_last_success
+                            );
+                        }
+                        None => {
+                            if let Some(snapshot) = this.device_state.as_mut() {
+                                snapshot.apply_patch(patch);
+                                this.brightness = Some(snapshot.brightness);
+                            }
+                            this.state_status = OperationStatus::Ok;
+                            this.control_status = OperationStatus::Ok;
+                            this.control_message = this.perf_last_success.into();
+                        }
+                    }
+                    cx.notify();
+                }
+                Err(error) => {
+                    this.pending_perf_ops.clear();
+                    this.perf_worker_running = false;
+                    this.action_busy = false;
+                    this.control_status = OperationStatus::Error;
+                    this.control_message = error.clone();
+                    // Re-read real hardware state so optimistic preview never sticks after failure.
+                    this.trigger_core_resync_preserving_error(error, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn trigger_core_resync_preserving_error(&mut self, error: String, cx: &mut Context<Dashboard>) {
+        if self.reading_state || self.reading_secondary || self.action_busy {
+            return;
+        }
+        self.reading_state = true;
+        let task = cx
+            .background_executor()
+            .spawn(async { crate::services::KeyboardService::read_core_state() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading_state = false;
+                if let Ok(core) = result {
+                    this.brightness = Some(core.brightness);
+                    if let Some(existing) = this.device_state.as_mut() {
+                        existing.battery_raw = core.battery_raw;
+                        existing.battery_status_raw = core.battery_status_raw;
+                        existing.apply_patch(crate::services::SnapshotPatch {
+                            performance: Some(core.raw_performance),
+                            lighting_colors: Some(core.raw_lighting),
+                            ..Default::default()
+                        });
+                    } else {
+                        this.device_state = Some(core);
+                    }
+                }
+                this.control_status = OperationStatus::Error;
+                this.control_message = error;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn trigger_secondary_sync(&mut self, cx: &mut Context<Dashboard>) {
+        if self.reading_secondary || self.active_bluetooth_disabled() {
+            return;
+        }
+        let started_epoch = self.secondary_epoch;
+        self.reading_secondary = true;
+        let task = cx
+            .background_executor()
+            .spawn(async { crate::services::KeyboardService::read_secondary_state() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading_secondary = false;
+                if this.secondary_epoch != started_epoch {
+                    // A newer key/RGB write or full sync finished while Stage 2
+                    // was in flight; never overwrite it with stale bytes.
+                    if !this
+                        .device_state
+                        .as_ref()
+                        .is_some_and(|s| s.secondary_loaded)
+                    {
+                        this.trigger_secondary_sync(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(secondary) => {
+                        if let Some(snapshot) = this.device_state.as_mut() {
+                            snapshot.apply_secondary(secondary);
+                        }
+                        if !this.perf_worker_running && this.control_status == OperationStatus::Busy
+                        {
+                            this.state_status = OperationStatus::Ok;
+                            this.control_status = OperationStatus::Ok;
+                            this.control_message = "Keyboard synced.".into();
+                        } else if !this.perf_worker_running
+                            && this.control_message == "Core settings synced. Loading keys & RGB…"
+                        {
+                            this.control_message = "Keyboard synced.".into();
+                        }
+                    }
+                    Err(error) => {
+                        if !this.perf_worker_running {
+                            this.control_status = OperationStatus::Warning;
+                            this.control_message =
+                                format!("Core settings synced; keys & RGB failed: {error}");
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn trigger_sync_state(&mut self, cx: &mut Context<Dashboard>) {
         if self.active_bluetooth_disabled() {
             self.reading_state = false;
+            self.reading_secondary = false;
+            self.secondary_epoch = self.secondary_epoch.wrapping_add(1);
             self.brightness = None;
             self.device_state = None;
             self.state_status = OperationStatus::Warning;
@@ -152,7 +363,11 @@ impl Dashboard {
             cx.notify();
             return;
         }
-        if self.reading_state || self.action_busy {
+        if self.reading_state
+            || self.reading_secondary
+            || self.action_busy
+            || !self.pending_perf_ops.is_empty()
+        {
             return;
         }
         self.reading_state = true;
@@ -161,18 +376,29 @@ impl Dashboard {
         self.control_message = "Reading keyboard settings…".into();
         let task = cx
             .background_executor()
-            .spawn(async { crate::services::KeyboardService::read_control_state() });
+            .spawn(async { crate::services::KeyboardService::read_core_state() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.reading_state = false;
                 match result {
-                    Ok(state) => {
+                    Ok(mut state) => {
+                        // Preserve any previously loaded secondary data until Stage 2 refreshes it.
+                        if let Some(prev) = this.device_state.as_ref()
+                            && prev.secondary_loaded
+                        {
+                            state.apply_secondary(crate::services::SecondarySnapshot {
+                                raw_layers: prev.raw_layers.clone(),
+                                raw_rgb: prev.raw_rgb.clone(),
+                                device_macro_names: prev.device_macro_names.clone(),
+                            });
+                        }
                         this.brightness = Some(state.brightness);
                         this.device_state = Some(state);
                         this.state_status = OperationStatus::Ok;
                         this.control_status = OperationStatus::Ok;
-                        this.control_message = "Keyboard synced.".into();
+                        this.control_message = "Core settings synced. Loading keys & RGB…".into();
+                        this.trigger_secondary_sync(cx);
                     }
                     Err(error) => {
                         this.state_status = OperationStatus::Error;
