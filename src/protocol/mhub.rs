@@ -38,9 +38,7 @@ pub(crate) fn read_command(
     std::thread::sleep(std::time::Duration::from_millis(80));
     let mut response = vec![0u8; MAX_PACKET_LENGTH + 1];
     response[0] = REPORT_ID;
-    let received = device
-        .get_input_report(&mut response)
-        .map_err(|error| format!("M HUB read command 0x{command:04X} receive failed: {error}"))?;
+    let received = read_input_report(device, &mut response, command)?;
     if received < 9 || response[0] != REPORT_ID {
         return Err(format!(
             "M HUB read command 0x{command:04X} returned only {received} bytes."
@@ -66,4 +64,26 @@ pub(crate) fn read_command(
         ));
     }
     Ok(response[8..8 + length].to_vec())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn read_input_report(
+    device: &HidDevice,
+    response: &mut [u8],
+    command: u16,
+) -> Result<usize, String> {
+    device
+        .get_input_report(response)
+        .map_err(|error| format!("M HUB read command 0x{command:04X} receive failed: {error}"))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn read_input_report(
+    _device: &HidDevice,
+    _response: &mut [u8],
+    command: u16,
+) -> Result<usize, String> {
+    Err(format!(
+        "M HUB input report reads (0x{command:04X}) are not supported by the native HID backend on this platform."
+    ))
 }
