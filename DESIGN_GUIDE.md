@@ -138,7 +138,8 @@ widths wider than ~520 px without a `min_w` fallback.
   other) using a segmented category row and an option grid of `pill_button`s. Show the
   Mac-mode caution notice (`Dashboard::notice`) when `snapshot.mac_mode_active` is true.
 - **Lighting (`lighting.rs`)**: effect chooser grid of uniform preview tiles (selected tile
-  = cobalt border + tint + check dot); a controls card with brightness (0–100% presets),
+  = cobalt border + tint + check dot); a controls card with brightness (`1–9` levels on G75
+  Pro; `0–100%` presets on unverified schema-derived models),
   speed (5 steps), color mode and effect color swatches; a per-key card with brush swatches,
   paint-on-click toggle, Paint selected / Fill all / Clear all actions, and the keyboard
   canvas. Only show effect color when the effect supports it.

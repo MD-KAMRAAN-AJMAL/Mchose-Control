@@ -131,7 +131,15 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
         let name = profile.name.clone();
         let initial = profile_initial(&name);
         let effect = effect_label(profile.effect_mode);
-        let brightness = format!("Brightness {}%", profile.brightness);
+        let profile_model = profile
+            .model_id
+            .as_deref()
+            .and_then(crate::model::ModelSpec::by_id)
+            .unwrap_or_else(crate::model::active);
+        let brightness = format!(
+            "Brightness {}",
+            profile_model.format_brightness_compact(profile.brightness)
+        );
         let polling = profile.polling_rate.clone();
         let latency = format!("Latency · {}", profile.latency);
         // Any non-zero macSwitch is Mac mode (2 on most models, 1 on group B).

@@ -20,11 +20,12 @@
 >   rolls back and verifies macro/key/performance blocks on failure. If `0x82` is
 >   unanswered it refuses to overwrite the table (no restorable baseline). Wired key
 >   remap and wired macro behavior remain physically unverified on G75 Pro.
-> - **Brightness range:** current code accepts 0–100 and the UI displays 0–100% presets,
->   matching MchoseHub's `FeaturePanels.swift` (`0...100` slider, `%`) and `Profile.swift`
->   (`<=100`) validation; the community MChoseBar app clamps `1...9`. Only wired
->   steady-mode brightness `2 → 3` is live-verified on G75 Pro. The historical Plan L-B
->   row below is superseded on this point.
+> - **Brightness range:** G75 Pro uses discrete `1–9` levels (live hardware,
+>   `factory.json`, and MChoseBar all agree on `1..=9`), so writes on G75 Pro validate
+>   `1..=9` and the UI shows `1–9` buttons / `X / 9` (other bytes display as raw values
+>   so read validation stays `<=100`). Other unverified schema-derived models keep
+>   MchoseHub's `0–100%` presets until their native step counts are tested live. Only
+>   wired steady-mode brightness `2 → 3` is live-verified on G75 Pro.
 > - **Transactional rollback added:** wired/wireless `set_key_mapping` restore the
 >   original key layer if the `macSwitch = 0` write fails; receiver
 >   `write_macros_and_assign` rolls back all touched blocks. Wired/wireless services now

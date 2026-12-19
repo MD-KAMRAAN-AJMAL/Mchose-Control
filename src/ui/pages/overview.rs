@@ -415,8 +415,8 @@ impl Dashboard {
                     "Lighting",
                     snapshot.effect_name,
                     format!(
-                        "Brightness {}% · {} · Speed {}",
-                        snapshot.brightness,
+                        "Brightness {} · {} · Speed {}",
+                        crate::model::active().format_brightness_compact(snapshot.brightness),
                         color_mode,
                         snapshot.lighting_speed + 1
                     ),

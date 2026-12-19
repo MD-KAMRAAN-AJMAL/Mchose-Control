@@ -222,8 +222,21 @@ impl KeyboardService {
         })
     }
     pub(crate) fn set_lighting_brightness(value: u8) -> Result<(), String> {
-        if value > 100 {
-            return Err("Lighting brightness must be between 0 and 100 percent.".into());
+        let model = active_model();
+        let valid = if model.uses_discrete_brightness() {
+            (1..=9).contains(&value)
+        } else {
+            value <= 100
+        };
+        if !valid {
+            return Err(if model.uses_discrete_brightness() {
+                format!(
+                    "Lighting brightness must be between 1 and 9 on {}.",
+                    model.display_name
+                )
+            } else {
+                "Lighting brightness must be between 0 and 100 percent.".into()
+            });
         }
         modify_performance_active(|block| {
             let model = active_model();
@@ -1878,7 +1891,18 @@ mod tests {
 
     #[test]
     fn brightness_and_sleep_reject_out_of_range_values_before_hardware() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::model::reset_active();
+
+        assert!(KeyboardService::set_lighting_brightness(0).is_err());
+        assert!(KeyboardService::set_lighting_brightness(10).is_err());
         assert!(KeyboardService::set_lighting_brightness(101).is_err());
         assert!(KeyboardService::set_sleep_minutes(31).is_err());
+
+        assert!(crate::model::apply_product_string("MCHOSE G87 V2").is_some());
+        assert!(KeyboardService::set_lighting_brightness(101).is_err());
+        crate::model::reset_active();
     }
 }

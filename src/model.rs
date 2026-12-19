@@ -256,6 +256,46 @@ impl ModelSpec {
         modes
     }
 
+    /// G75 Pro reports discrete brightness levels `1..=9` (live hardware and
+    /// `factory.json` default to `9`, matching the community MChoseBar app).
+    /// Other schema-derived models keep the MchoseHub `0..=100%` scale until
+    /// their native step counts are verified on real hardware.
+    pub(crate) fn uses_discrete_brightness(&self) -> bool {
+        self.id == "G75_Pro"
+    }
+
+    pub(crate) fn brightness_presets(&self) -> &'static [u8] {
+        if self.uses_discrete_brightness() {
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9]
+        } else {
+            &[0, 20, 40, 60, 80, 100]
+        }
+    }
+
+    pub(crate) fn format_brightness(&self, value: u8) -> String {
+        if self.uses_discrete_brightness() {
+            if (1..=9).contains(&value) {
+                format!("{value} / 9")
+            } else {
+                format!("{value} (raw)")
+            }
+        } else {
+            format!("{value}%")
+        }
+    }
+
+    pub(crate) fn format_brightness_compact(&self, value: u8) -> String {
+        if self.uses_discrete_brightness() {
+            if (1..=9).contains(&value) {
+                format!("{value}/9")
+            } else {
+                format!("{value} (raw)")
+            }
+        } else {
+            format!("{value}%")
+        }
+    }
+
     /// Build the wire payload for one key layer from its key table
     /// (`key_table_len` bytes). Uses the model's reserved `space15` defaults
     /// and the `5a a5` fix trailer, matching MchoseHub `Profile.compileWrites`.
@@ -636,5 +676,21 @@ mod tests {
         assert!(group_b.validate_performance_block(&block_b).is_ok());
         block_b[slot_b] = 101;
         assert!(group_b.validate_performance_block(&block_b).is_err());
+    }
+
+    #[test]
+    fn brightness_scale_matches_g75_pro_discrete_levels() {
+        let g75 = ModelSpec::by_id("G75_Pro").unwrap();
+        assert!(g75.uses_discrete_brightness());
+        assert_eq!(g75.brightness_presets(), &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(g75.format_brightness(9), "9 / 9");
+        assert_eq!(g75.format_brightness_compact(9), "9/9");
+        assert_eq!(g75.format_brightness(100), "100 (raw)");
+        assert_eq!(g75.format_brightness_compact(0), "0 (raw)");
+
+        let g87_v2 = ModelSpec::by_id("G87_V2").unwrap();
+        assert!(!g87_v2.uses_discrete_brightness());
+        assert_eq!(g87_v2.brightness_presets(), &[0, 20, 40, 60, 80, 100]);
+        assert_eq!(g87_v2.format_brightness(60), "60%");
     }
 }

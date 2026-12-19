@@ -530,12 +530,13 @@ impl Dashboard {
         let model = crate::model::active();
         let custom_mode = model.custom_light_mode;
         let caps = crate::services::lighting_capabilities(active_mode);
+        let discrete_brightness = model.uses_discrete_brightness();
         let active_brightness = self
             .device_state
             .as_ref()
             .map(|s| s.brightness)
             .or(self.brightness)
-            .unwrap_or(50);
+            .unwrap_or(if discrete_brightness { 5 } else { 50 });
         let active_speed = self
             .device_state
             .as_ref()
@@ -640,9 +641,10 @@ impl Dashboard {
             .as_ref()
             .map(|s| s.effect_name)
             .unwrap_or("Not synced");
+        let brightness_compact = model.format_brightness_compact(active_brightness);
         let summary_text = if caps.multicolor {
             format!(
-                "{effect_name} · Brightness {active_brightness}% · {}",
+                "{effect_name} · Brightness {brightness_compact} · {}",
                 if active_multi {
                     "Multi-color"
                 } else {
@@ -650,11 +652,11 @@ impl Dashboard {
                 }
             )
         } else if active_mode == custom_mode {
-            format!("{effect_name} · Brightness {active_brightness}% · Per-key colors")
+            format!("{effect_name} · Brightness {brightness_compact} · Per-key colors")
         } else if active_mode == 0 {
             "Off · backlight disabled".to_string()
         } else {
-            format!("{effect_name} · Brightness {active_brightness}% · Built-in spectrum")
+            format!("{effect_name} · Brightness {brightness_compact} · Built-in spectrum")
         };
         let summary = div()
             .flex()
@@ -677,10 +679,15 @@ impl Dashboard {
 
         // ── Brightness + Motion & Color controls ─────────────────────────────
         let mut brightness_buttons = Vec::new();
-        for level in [0u8, 20, 40, 60, 80, 100] {
+        for &level in model.brightness_presets() {
+            let label = if discrete_brightness {
+                format!("{level}")
+            } else {
+                format!("{level}%")
+            };
             brightness_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
                 ("light-bri", usize::from(level)),
-                format!("{level}%"),
+                label,
                 active_brightness == level,
                 move |this, cx| {
                     Self::run_control_action(
@@ -930,10 +937,14 @@ impl Dashboard {
                             .min_w(px(300.))
                             .child(Self::card_header(
                                 "Brightness",
-                                "Backlight level (0–100%)",
+                                if discrete_brightness {
+                                    "Backlight level (1–9)"
+                                } else {
+                                    "Backlight level (0–100%)"
+                                },
                                 Some(
                                     Self::status_chip(
-                                        format!("{active_brightness}%"),
+                                        model.format_brightness(active_brightness),
                                         ACCENT,
                                         ACCENT_SURFACE,
                                     )

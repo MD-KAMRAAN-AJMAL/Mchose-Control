@@ -450,10 +450,14 @@ unless noted. Non-G75 Pro values are schema-derived and unverified.
     1 for the other entries). The Z75-family entries carry `perf_mode`; latency mode 1
     is enabled only where `supports_latency_one` is true (currently Z75 in the
     generated data), writing `perf_latency = [0, 1, 3]` and `perf_mode = [0, 3, 10]`.
-  - Brightness bytes range 0–100 (`MchoseHub` `FeaturePanels.swift` uses a
-    `0...100` slider labeled `%`, and `Profile.swift` rejects `>100`; the community
-    MChoseBar app instead clamps to `1...9`). Only wired steady-mode brightness
-    2→3 has been live-verified on G75 Pro. Sleep accepts 0 (Never) through 30 minutes
+  - G75 Pro uses discrete brightness levels `1–9` (live hardware, `factory.json`, and
+    the community MChoseBar app all report `1..=9`, max `9`). Writes on G75 Pro validate
+    `1..=9` and the UI shows `1–9` buttons / `X / 9` (showing `X (raw)` if a slot holds
+    another byte, e.g. `100` from the earlier `%` UI). `validate_performance_block`
+    still allows `<= 100` on read so non-`1..=9` bytes already stored on hardware do not
+    break Sync. Other schema-derived models keep the MchoseHub `0..=100%` scale until
+    their native step counts are live-verified. Only wired steady-mode brightness 2→3
+    has been live-verified on G75 Pro. Sleep accepts 0 (Never) through 30 minutes
     and stores `minutes * 2` (`model.perf_sleep`).
   - Lighting per-effect slots: `model.effect_slots` maps mode → brightness byte; the
     packed `speed << 4 | multiColor` byte sits at `brightness + 1` (multi nibble 7
