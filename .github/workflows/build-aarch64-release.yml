@@ -1,0 +1,50 @@
+name: Build Linux aarch64 release asset
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing GitHub release tag to update
+        required: true
+        type: string
+        default: v1.0.0
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev \
+            libxcb-shape0-dev libxcb-xkb-dev libxcb-render0-dev \
+            libxcb-render-util0-dev libxcb-icccm4-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-util-dev libx11-dev libudev-dev
+
+      - name: Build and package Linux aarch64
+        run: |
+          cargo build --release --locked
+          stage="release/mchose-control-linux-aarch64"
+          mkdir -p "$stage"
+          cp target/release/mchose-control "$stage/"
+          cp assets/logo.png packaging/linux/99-mchose-control.rules "$stage/"
+          cp README.md LICENSE "$stage/"
+          tar -czf release/mchose-control-linux-aarch64.tar.gz \
+            -C release mchose-control-linux-aarch64
+
+      - name: Attach archive to existing GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          files: release/mchose-control-linux-aarch64.tar.gz
+          fail_on_unmatched_files: true

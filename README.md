@@ -106,7 +106,9 @@ Grant **Input Monitoring** permission when prompted:
 
 ### Linux
 
-Install the Wayland/X11, font, and udev development packages (Ubuntu 24.04 example; see [`.github/workflows/build.yml`](.github/workflows/build.yml) for the exact CI list):
+Install the Wayland/X11, font, and udev development packages for your distribution:
+
+Ubuntu / Debian:
 
 ```sh
 sudo apt-get update
@@ -119,12 +121,46 @@ sudo apt-get install -y \
   libxcb-keysyms1-dev libxcb-util-dev libx11-dev libudev-dev
 ```
 
+Arch Linux / Manjaro:
+
+```sh
+sudo pacman -S --needed base-devel pkgconf fontconfig freetype2 \
+  libxkbcommon libxcb libx11 wayland systemd xcb-util xcb-util-image \
+  xcb-util-keysyms xcb-util-renderutil xcb-util-wm
+```
+
+Fedora:
+
+```sh
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config fontconfig-devel \
+  freetype-devel libxkbcommon-devel libX11-devel libxcb-devel \
+  wayland-devel systemd-devel xcb-util-devel xcb-util-image-devel \
+  xcb-util-keysyms-devel xcb-util-renderutil-devel xcb-util-wm-devel
+```
+
+openSUSE Tumbleweed / Leap:
+
+```sh
+sudo zypper install -t pattern devel_basis
+sudo zypper install pkg-config fontconfig-devel freetype2-devel \
+  libxkbcommon-devel libX11-devel libxcb-devel wayland-devel systemd-devel \
+  xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel \
+  xcb-util-renderutil-devel xcb-util-wm-devel
+```
+
 Install the udev rules for non-root `/dev/hidraw*` access and replug your keyboard or receiver:
 
 ```sh
-sudo cp packaging/linux/99-mchose-control.rules /etc/udev/rules.d/
+sudo install -Dm644 packaging/linux/99-mchose-control.rules \
+  /etc/udev/rules.d/99-mchose-control.rules
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
+
+Log out and back in if the device still reports a permission error, then unplug
+and reconnect the keyboard or receiver. The rule grants access to the active
+desktop user; running MCHOSE Control with `sudo` is not required. On systems
+without `udev` or `TAG+="uaccess"` support, use the distribution's equivalent
+device permission mechanism.
 
 Build and run:
 
@@ -132,6 +168,10 @@ Build and run:
 cargo build --release --locked
 ./target/release/mchose-control
 ```
+
+Prebuilt Linux archives are published for x86_64 and aarch64 (64-bit ARM).
+Extract the archive, install its `99-mchose-control.rules` file as shown above,
+and run `mchose-control` from the extracted directory.
 
 ### Windows
 
