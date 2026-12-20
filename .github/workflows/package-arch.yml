@@ -63,13 +63,14 @@ jobs:
 
           cd "$repo_dir"
           pkgname="$(basename "$pkgfile")"
-          repo-add mchose-control-bin.db.tar.gz "$pkgname"
+          repo-add mchose-control.db.tar.gz "$pkgname"
 
           # Serve the .db/.files names as real files rather than symlinks so
-          # static hosting returns the archive for both names.
-          rm -f mchose-control-bin.db mchose-control-bin.files
-          cp mchose-control-bin.db.tar.gz mchose-control-bin.db
-          cp mchose-control-bin.files.tar.gz mchose-control-bin.files
+          # static hosting returns the archive for both names. The database name
+          # must match the [mchose-control] pacman.conf section name.
+          rm -f mchose-control.db mchose-control.files
+          cp mchose-control.db.tar.gz mchose-control.db
+          cp mchose-control.files.tar.gz mchose-control.files
 
           ls -la "$repo_dir"
 
