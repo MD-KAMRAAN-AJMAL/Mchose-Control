@@ -99,6 +99,22 @@ scoop bucket add mchose-control https://github.com/MD-KAMRAAN-AJMAL/scoop-mchose
 scoop install mchose-control
 ```
 
+Arch Linux (`pacman`, including `yay`/`paru` for the install command): add this section to `/etc/pacman.conf`:
+
+```ini
+[mchose-control]
+SigLevel = Optional TrustAll
+Server = https://md-kamraan-ajmal.github.io/Mchose-Control/archlinux/$arch
+```
+
+Then install:
+
+```sh
+sudo pacman -Syu mchose-control-bin
+```
+
+Packages are available for `x86_64` and `aarch64`. The package installs the binary, udev rules, desktop entry, and icon.
+
 ### Prerequisites
 
 - [Rust](https://rustup.rs/) (edition 2024 toolchain)
