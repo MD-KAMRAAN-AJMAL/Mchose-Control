@@ -47,9 +47,14 @@ jobs:
           cp packaging/aur/PKGBUILD packaging/aur/mchose-control.desktop "$build_dir/"
           chown -R builder:builder "$build_dir"
 
-          su builder -c "cd '$build_dir' && makepkg --nodeps --noconfirm"
+          su builder -c "cd '$build_dir' && PKGEXT='.pkg.tar.zst' makepkg --nodeps --noconfirm"
 
-          pkgfile="$(ls "$build_dir"/mchose-control-bin-*.pkg.tar.zst)"
+          pkgfile="$(find "$build_dir" -maxdepth 1 -type f -name 'mchose-control-bin-*.pkg.tar.*' -print -quit)"
+          if [[ -z "$pkgfile" ]]; then
+            echo "ERROR: makepkg output not found in $build_dir" >&2
+            ls -la "$build_dir" >&2
+            exit 1
+          fi
           echo "Built: $(basename "$pkgfile")"
 
           repo_dir="$GITHUB_WORKSPACE/repo-site/${{ matrix.arch }}"
