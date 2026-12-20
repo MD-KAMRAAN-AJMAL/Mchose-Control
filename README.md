@@ -83,6 +83,22 @@ MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](ht
 
 > **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Linux and Windows are configured in [`.github/workflows/build.yml`](.github/workflows/build.yml) (`cargo test --locked` and `cargo build --release --locked` on native runners), but have not yet been tested on physical Linux/Windows machines here.
 
+### Package managers
+
+macOS (Homebrew):
+
+```sh
+brew tap MD-KAMRAAN-AJMAL/tap
+brew install --cask mchose-control
+```
+
+Windows (Scoop):
+
+```powershell
+scoop bucket add mchose-control https://github.com/MD-KAMRAAN-AJMAL/scoop-mchose-control
+scoop install mchose-control
+```
+
 ### Prerequisites
 
 - [Rust](https://rustup.rs/) (edition 2024 toolchain)

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MCHOSE Control
+GenericName=Keyboard Configurator
+Comment=Configure MCHOSE keyboards, lighting, macros and profiles
+Exec=mchose-control
+Icon=mchose-control
+Terminal=false
+Categories=Utility;Settings;
+Keywords=MCHOSE;keyboard;HID;lighting;macro;RGB;
+StartupNotify=false
+StartupWMClass=mchose-control

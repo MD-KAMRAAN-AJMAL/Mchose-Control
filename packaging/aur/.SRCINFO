@@ -1,0 +1,27 @@
+pkgbase = mchose-control-bin
+	pkgdesc = Native desktop configurator for MCHOSE keyboards (prebuilt binary)
+	pkgver = 1.0.0
+	pkgrel = 1
+	url = https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	depends = gcc-libs
+	depends = glibc
+	depends = libxcb
+	depends = libxkbcommon
+	depends = libxkbcommon-x11
+	depends = systemd-libs
+	depends = vulkan-icd-loader
+	depends = wayland
+	provides = mchose-control
+	conflicts = mchose-control
+	options = !strip
+	source = mchose-control.desktop
+	source_x86_64 = mchose-control-linux-x86_64.tar.gz::https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/download/v1.0.0/mchose-control-linux-x86_64.tar.gz
+	source_aarch64 = mchose-control-linux-aarch64.tar.gz::https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/download/v1.0.0/mchose-control-linux-aarch64.tar.gz
+	sha256sums = 02779d5c2aa25d7e5ca55e50e14f49a0fcc774e98b524c6501d29be4c19be1bc
+	sha256sums_x86_64 = 27c44c14b5a0ea3566a82328ccec4cc53dad386363ffd3a2644a24ee7c61549d
+	sha256sums_aarch64 = 82d4244052ef6d0357dd0ac18bfb2ebbd8163e16bb710144eaf79976b1fc916e
+
+pkgname = mchose-control-bin
