@@ -25,6 +25,15 @@ jobs:
     steps:
       - name: Install packaging tools
         run: |
+          # pacman's Landlock download sandbox is unavailable inside nested
+          # containers used by some Arch Linux ARM images.
+          if ! grep -q '^DisableSandbox' /etc/pacman.conf; then
+            if grep -q '^#DisableSandbox' /etc/pacman.conf; then
+              sed -i 's/^#DisableSandbox/DisableSandbox/' /etc/pacman.conf
+            else
+              sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+            fi
+          fi
           pacman -Syu --noconfirm
           pacman -S --noconfirm git curl zstd
 
