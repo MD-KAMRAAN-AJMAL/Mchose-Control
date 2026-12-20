@@ -1,0 +1,105 @@
+name: Package Arch Linux repository
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            image: archlinux:base-devel
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            image: menci/archlinuxarm:base-devel
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install packaging tools
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm git curl zstd
+
+      - uses: actions/checkout@v4
+
+      - name: Build package with makepkg and create pacman database
+        run: |
+          set -euo pipefail
+          useradd -m -s /bin/bash builder
+          build_dir="$(mktemp -d)"
+          cp packaging/aur/PKGBUILD packaging/aur/mchose-control.desktop "$build_dir/"
+          chown -R builder:builder "$build_dir"
+
+          su builder -c "cd '$build_dir' && makepkg --nodeps --noconfirm"
+
+          pkgfile="$(ls "$build_dir"/mchose-control-bin-*.pkg.tar.zst)"
+          echo "Built: $(basename "$pkgfile")"
+
+          repo_dir="$GITHUB_WORKSPACE/repo-site/${{ matrix.arch }}"
+          mkdir -p "$repo_dir"
+          cp "$pkgfile" "$repo_dir/"
+
+          cd "$repo_dir"
+          pkgname="$(basename "$pkgfile")"
+          repo-add mchose-control-bin.db.tar.gz "$pkgname"
+
+          # Serve the .db/.files names as real files rather than symlinks so
+          # static hosting returns the archive for both names.
+          rm -f mchose-control-bin.db mchose-control-bin.files
+          cp mchose-control-bin.db.tar.gz mchose-control-bin.db
+          cp mchose-control-bin.files.tar.gz mchose-control-bin.files
+
+          ls -la "$repo_dir"
+
+      - name: Upload pacman repository artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacman-${{ matrix.arch }}
+          path: repo-site/${{ matrix.arch }}/*
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download x86_64 package repository
+        uses: actions/download-artifact@v4
+        with:
+          name: pacman-x86_64
+          path: site/archlinux/x86_64
+
+      - name: Download aarch64 package repository
+        uses: actions/download-artifact@v4
+        with:
+          name: pacman-aarch64
+          path: site/archlinux/aarch64
+
+      - name: Prepare GitHub Pages content
+        run: |
+          set -euo pipefail
+          cp packaging/archlinux/index.html site/index.html
+          touch site/.nojekyll
+          find site -type f -exec ls -lh {} +
+
+      - name: Publish to gh-pages branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd site
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update Arch Linux package repository"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

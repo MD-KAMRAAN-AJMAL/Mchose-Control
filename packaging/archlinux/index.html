@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MCHOSE Control — Arch Linux repository</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1rem; line-height: 1.6; }
+    pre { background: #f4f4f5; padding: 1rem; border-radius: 8px; overflow-x: auto; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <h1>MCHOSE Control — Arch Linux pacman repository</h1>
+  <p>Add this section to <code>/etc/pacman.conf</code>:</p>
+  <pre>[mchose-control]
+SigLevel = Optional TrustAll
+Server = https://md-kamraan-ajmal.github.io/Mchose-Control/archlinux/$arch</pre>
+  <p>Then install:</p>
+  <pre>sudo pacman -Sy mchose-control-bin</pre>
+  <p>The same package installs the udev rules, desktop entry, and icon. Packages are available for <code>x86_64</code> and <code>aarch64</code>.</p>
+  <p><a href="https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control">Source code and other platforms</a></p>
+</body>
+</html>
