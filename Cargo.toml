@@ -2,7 +2,7 @@
 name = "mchose-control"
 version = "1.0.0"
 edition = "2024"
-description = "Native desktop configurator for supported MCHOSE keyboards over USB-C and 2.4 GHz wireless"
+description = "Open-source MCHOSE HUB alternative — native desktop configurator for supported MCHOSE keyboards over USB-C and 2.4 GHz wireless"
 license = "MIT"
 
 [dependencies]

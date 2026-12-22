@@ -8,6 +8,8 @@
 
 Configure lighting, per-key RGB, key layers, macros, polling rate, sleep timeout, and local profiles over **USB-C wired** and the **2.4 GHz wireless receiver** — no Electron, no browser driver, no telemetry.
 
+**Looking for an open-source MCHOSE HUB alternative?** MCHOSE Control is a free, native **MCHOSE HUB replacement** for supported MCHOSE keyboards on macOS, Linux, and Windows.
+
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Built with Rust](https://img.shields.io/badge/rust-edition%202024-orange.svg)
 ![UI: GPUI](https://img.shields.io/badge/ui-GPUI-1f6feb.svg)
@@ -347,6 +349,22 @@ Keep `G75_PRO_KEYS` intact in `src/ui/keyboard_layout.rs` (the generator reads i
 - **Protocol documentation:** share findings from live captures (without committing large binary dumps).
 
 Please read [`AGENTS.md`](AGENTS.md) and [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) before modifying protocol code, hardware tests, or UI components.
+
+---
+
+## FAQ
+
+**Is MCHOSE Control the same as MCHOSE HUB?**
+No. MCHOSE Control is an independent, open-source **MCHOSE HUB alternative** (also known as M HUB). It is not affiliated with, endorsed by, or sponsored by MCHOSE.
+
+**Can I use MCHOSE Control instead of MCHOSE HUB?**
+For the supported features — lighting effects, per-key RGB, key remapping, macros, and performance settings — yes. Firmware updates, onboard profile switching, and multi-device lighting sync are out of scope.
+
+**Which MCHOSE keyboards does it support?**
+The G75 Pro is live-verified; 17 more models (G75 V2, G87, G87 V2, G98, G98 Pro, G98 V2, GX87, GX87 V2, K87, K99, K99 V2, KX75, UT98, X75, X75 V2, Z75, Z75S) are schema-derived and labeled unverified in the app. See [Supported Hardware & Status](#supported-hardware--status).
+
+**Does it work on macOS, Linux, and Windows?**
+Yes — MCHOSE Control is a native desktop app for all three platforms, with prebuilt installers for macOS (DMG), Windows (EXE), and Linux (install script, x86_64 and aarch64).
 
 ---
 
