@@ -230,6 +230,9 @@ Notes:
 | `src/ui/pages/macros.rs` | Local macro list/editor and wireless save/assign workflow. |
 | `src/ui/pages/performance.rs` | Polling, latency (Speed/Standard buttons; service accepts mode 1 for Z75), Win lock, Mac/Windows mode, sleep, maintenance. |
 | `src/ui/pages/profiles.rs` | Local profile save/apply/duplicate/delete. |
+| `install.sh` | One-line Linux desktop installer: downloads the latest x86_64/aarch64 release, installs the binary, desktop launcher, icon, docs, and udev rules to `~/.local` (or `/usr/local` with `--system`); supports `--version`, `--no-udev`, `--run`, and `--uninstall`. |
+| `packaging/linux/99-mchose-control.rules` | udev rules for non-root `/dev/hidraw*` access (wired + 2.4 GHz receiver). |
+| `packaging/aur/` | Arch Linux AUR package (`mchose-control-bin`) and desktop entry. |
 | `scripts/bundle-macos.sh` | macOS release bundle + codesign. |
 | `scripts/generate_models.py` | Generates `src/model_data.rs` from `assets/models.json` + `assets/wireless_signatures.json`; parses `G75_PRO_KEYS` in `src/ui/keyboard_layout.rs` for G75 Pro labels/modifiers. |
 | `scripts/make-logo.swift` | Logo generator (historical). |

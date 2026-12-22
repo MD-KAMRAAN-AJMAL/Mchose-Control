@@ -83,6 +83,30 @@ MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](ht
 
 > **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Linux and Windows are configured in [`.github/workflows/build.yml`](.github/workflows/build.yml) (`cargo test --locked` and `cargo build --release --locked` on native runners), but have not yet been tested on physical Linux/Windows machines here.
 
+### Quick install (Linux desktop)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh
+```
+
+The installer downloads the latest Linux release for your architecture (x86_64 or aarch64), installs it to `~/.local/bin`, adds **MCHOSE Control** to your desktop app menu with its icon, and installs the udev rules so the keyboard works without root (it may prompt for your `sudo` password). Replug your keyboard or receiver after installation, then launch **MCHOSE Control** from your app menu or run `mchose-control`.
+
+Useful options:
+
+```sh
+# Install a specific release
+curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh -s -- --version v1.0.0
+
+# Install system-wide under /usr/local
+curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh -s -- --system
+
+# Skip udev rules / uninstall
+curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh -s -- --no-udev
+curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh -s -- --uninstall
+```
+
+The installer source is [`install.sh`](install.sh).
+
 ### Package managers
 
 macOS (Homebrew):
@@ -130,9 +154,9 @@ To build and sign the standalone `.app` bundle at `dist/MCHOSE Control.app`:
 Grant **Input Monitoring** permission when prompted:
 **System Settings → Privacy & Security → Input Monitoring → MCHOSE Control**, then quit and reopen the app. The bundle script signs with your local `Apple Development` identity when available so macOS keeps permissions across rebuilds (otherwise it signs ad hoc).
 
-### Linux
+### Linux (manual install / build from source)
 
-Install the Wayland/X11, font, and udev development packages for your distribution:
+If you used the one-line installer above, you're done. To install manually or build from source, install the Wayland/X11, font, and udev development packages for your distribution:
 
 Ubuntu / Debian:
 

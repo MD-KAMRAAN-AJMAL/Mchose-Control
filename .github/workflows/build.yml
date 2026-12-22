@@ -46,6 +46,10 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Validate Linux installer syntax
+        if: runner.os == 'Linux'
+        run: sh -n install.sh
+
       - name: Build & package (macOS)
         if: runner.os == 'macOS'
         run: |
