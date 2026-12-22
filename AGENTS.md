@@ -232,6 +232,9 @@ Notes:
 | `src/ui/pages/profiles.rs` | Local profile save/apply/duplicate/delete. |
 | `install.sh` | One-line Linux desktop installer: downloads the latest x86_64/aarch64 release, installs the binary, desktop launcher, icon, docs, and udev rules to `~/.local` (or `/usr/local` with `--system`); supports `--version`, `--no-udev`, `--run`, and `--uninstall`. |
 | `packaging/linux/99-mchose-control.rules` | udev rules for non-root `/dev/hidraw*` access (wired + 2.4 GHz receiver). |
+| `packaging/macos/create-dmg.sh` | Builds `dist/MCHOSE Control.dmg` from the signed `.app` with an `/Applications` drag target. CI publishes it as `mchose-control-macos-arm64.dmg`. |
+| `packaging/windows/mchose-control.iss` | Inno Setup 6 installer script for the Windows x64 `-setup.exe` (Start Menu/desktop shortcuts, uninstaller). |
+| `packaging/windows/build-installer.ps1` | Compiles the Inno Setup script into `release/mchose-control-windows-x86_64-setup.exe`. |
 | `packaging/aur/` | Arch Linux AUR package (`mchose-control-bin`) and desktop entry. |
 | `scripts/bundle-macos.sh` | macOS release bundle + codesign. |
 | `scripts/generate_models.py` | Generates `src/model_data.rs` from `assets/models.json` + `assets/wireless_signatures.json`; parses `G75_PRO_KEYS` in `src/ui/keyboard_layout.rs` for G75 Pro labels/modifiers. |

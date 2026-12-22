@@ -50,13 +50,35 @@ jobs:
         if: runner.os == 'Linux'
         run: sh -n install.sh
 
+      - name: Validate macOS DMG script syntax
+        if: runner.os == 'macOS'
+        run: bash -n packaging/macos/create-dmg.sh
+
+      - name: Validate Windows installer script syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "packaging/windows/build-installer.ps1"),
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+
       - name: Build & package (macOS)
         if: runner.os == 'macOS'
         run: |
           ./scripts/bundle-macos.sh
           codesign --verify --deep --strict "dist/MCHOSE Control.app"
+          ./packaging/macos/create-dmg.sh
           mkdir -p release
           ditto -c -k --keepParent "dist/MCHOSE Control.app" "release/${{ matrix.asset }}"
+          cp "dist/MCHOSE Control.dmg" "release/mchose-control-macos-arm64.dmg"
 
       - name: Build & package (Linux)
         if: runner.os == 'Linux'
@@ -79,14 +101,32 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/mchose-control.exe" "$stage/"
           Copy-Item "assets/logo.png" "$stage/"
+          Copy-Item "assets/AppIcon.ico" "$stage/"
           Copy-Item "README.md", "LICENSE" "$stage/"
           Compress-Archive -Path $stage -DestinationPath "release/${{ matrix.asset }}" -Force
+
+      - name: Build Windows installer (EXE)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $candidates = @()
+          if (${env:ProgramFiles(x86)}) {
+            $candidates += (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe")
+          }
+          if ($env:ProgramFiles) {
+            $candidates += (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          }
+          $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          }
+          ./packaging/windows/build-installer.ps1
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: release/${{ matrix.asset }}
+          path: release/*.*
           if-no-files-found: error
 
   release:

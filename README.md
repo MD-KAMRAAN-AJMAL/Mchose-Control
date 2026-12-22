@@ -83,13 +83,19 @@ MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](ht
 
 > **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Linux and Windows are configured in [`.github/workflows/build.yml`](.github/workflows/build.yml) (`cargo test --locked` and `cargo build --release --locked` on native runners), but have not yet been tested on physical Linux/Windows machines here.
 
-### Quick install (Linux desktop)
+### Quick install
+
+**macOS (Apple Silicon):** download [`mchose-control-macos-arm64.dmg`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-macos-arm64.dmg), open it, and drag **MCHOSE Control** into Applications. The app is signed but not notarized; if Gatekeeper blocks the first launch, use **System Settings → Privacy & Security → Open Anyway** (or right-click → Open on older macOS versions).
+
+**Windows (x86_64):** download [`mchose-control-windows-x86_64-setup.exe`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-windows-x86_64-setup.exe) and run it. The installer creates Start Menu and optional desktop shortcuts and registers an uninstaller in **Settings → Apps**. A portable zip is also available on the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page.
+
+**Linux desktop:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh
 ```
 
-The installer downloads the latest Linux release for your architecture (x86_64 or aarch64), installs it to `~/.local/bin`, adds **MCHOSE Control** to your desktop app menu with its icon, and installs the udev rules so the keyboard works without root (it may prompt for your `sudo` password). Replug your keyboard or receiver after installation, then launch **MCHOSE Control** from your app menu or run `mchose-control`.
+The Linux installer downloads the latest release for your architecture (x86_64 or aarch64), installs it to `~/.local/bin`, adds **MCHOSE Control** to your desktop app menu with its icon, and installs the udev rules so the keyboard works without root (it may prompt for your `sudo` password). Replug your keyboard or receiver after installation, then launch **MCHOSE Control** from your app menu or run `mchose-control`.
 
 Useful options:
 
@@ -149,6 +155,12 @@ To build and sign the standalone `.app` bundle at `dist/MCHOSE Control.app`:
 
 ```sh
 ./scripts/bundle-macos.sh
+```
+
+To also build the drag-to-Applications disk image at `dist/MCHOSE Control.dmg`:
+
+```sh
+./packaging/macos/create-dmg.sh
 ```
 
 Grant **Input Monitoring** permission when prompted:
@@ -234,6 +246,12 @@ cargo build --release --locked
 
 Vendor HID collections (`FF00`/`FF02`) are accessible normally. Windows restricts direct access to standard boot-keyboard collections (`0001:0006`), so optional CLI key-capture diagnostics cannot read physical keypresses on Windows.
 
+The Windows installer is built with Inno Setup 6. After staging the release files in `release/mchose-control-windows-x86_64` as in CI, run:
+
+```powershell
+.\packaging\windows\build-installer.ps1
+```
+
 ---
 
 ## CLI & Diagnostics
@@ -294,6 +312,9 @@ src/
 └── ui/                # GPUI shell, theme, shared components, keyboard layout, pages
 assets/                # App icon, logo, screenshots, and reference model schemas
 packaging/linux/       # udev rules for non-root HID access
+packaging/macos/       # DMG builder
+packaging/windows/     # Inno Setup .exe installer
+packaging/aur/         # Arch Linux package
 scripts/               # macOS bundle script, model generator, logo generator
 research/              # Protocol notes and multi-model evidence docs
 ```
