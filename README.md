@@ -99,21 +99,15 @@ scoop bucket add mchose-control https://github.com/MD-KAMRAAN-AJMAL/scoop-mchose
 scoop install mchose-control
 ```
 
-Arch Linux (`pacman`, including `yay`/`paru` for the install command): add this section to `/etc/pacman.conf`:
-
-```ini
-[mchose-control]
-SigLevel = Optional TrustAll
-Server = https://md-kamraan-ajmal.github.io/Mchose-Control/archlinux/$arch
-```
-
-Then install:
+Arch Linux (build the package locally; requires `base-devel`):
 
 ```sh
-sudo pacman -Syu mchose-control-bin
+git clone https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control.git
+cd Mchose-Control/packaging/aur
+makepkg -si
 ```
 
-Packages are available for `x86_64` and `aarch64`. The package installs the binary, udev rules, desktop entry, and icon.
+An AUR package (`mchose-control-bin`, for `yay -S mchose-control-bin` / `paru -S mchose-control-bin`) will be published once AUR account registration reopens.
 
 ### Prerequisites
 
