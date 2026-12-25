@@ -1,9 +1,23 @@
 ; Inno Setup 6 script for the MCHOSE Control Windows installer.
-; Build from the repository root after staging release\mchose-control-windows-x86_64:
+; Build from the repository root after staging release\mchose-control-windows-<arch>:
 ;   packaging\windows\build-installer.ps1
+;   packaging\windows\build-installer.ps1 -Arch arm64
+; ARM64 installers require Inno Setup 6.3 or newer.
 
 #ifndef AppVersion
   #define AppVersion "1.0.0"
+#endif
+
+; ArchName selects the staged release directory and output filename.
+; ArchAllowed / InstallMode map to Inno Setup's architecture directives.
+#ifndef ArchName
+  #define ArchName "x86_64"
+#endif
+#ifndef ArchAllowed
+  #define ArchAllowed "x64compatible"
+#endif
+#ifndef InstallMode
+  #define InstallMode "x64compatible"
 #endif
 
 [Setup]
@@ -22,7 +36,7 @@ DisableProgramGroupPage=yes
 AllowNoIcons=yes
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\release
-OutputBaseFilename=mchose-control-windows-x86_64-setup
+OutputBaseFilename=mchose-control-windows-{#ArchName}-setup
 SetupIconFile=..\..\assets\AppIcon.ico
 UninstallDisplayIcon={app}\AppIcon.ico
 Compression=lzma2
@@ -30,8 +44,8 @@ SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#ArchAllowed}
+ArchitecturesInstallIn64BitMode={#InstallMode}
 CloseApplications=yes
 RestartApplications=no
 
@@ -42,7 +56,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
-Source: "..\..\release\mchose-control-windows-x86_64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\release\mchose-control-windows-{#ArchName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\MCHOSE Control"; Filename: "{app}\mchose-control.exe"; IconFilename: "{app}\AppIcon.ico"

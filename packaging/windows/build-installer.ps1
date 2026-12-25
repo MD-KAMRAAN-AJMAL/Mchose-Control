@@ -1,22 +1,36 @@
-# Builds release\mchose-control-windows-x86_64-setup.exe with Inno Setup 6.
+# Builds release\mchose-control-windows-<arch>-setup.exe with Inno Setup 6.
 #
 # Prerequisites:
-#   - cargo build --release --locked
-#   - stage the release files in release\mchose-control-windows-x86_64
+#   - cargo build --release --locked --target <target>
+#   - stage the release files in release\mchose-control-windows-<arch>
 #   - Inno Setup 6 (ISCC.exe); install with: choco install innosetup -y
+#     (ARM64 installers require Inno Setup 6.3 or newer)
 #
 # Usage:
 #   pwsh ./packaging/windows/build-installer.ps1
+#   pwsh ./packaging/windows/build-installer.ps1 -Arch arm64
 #   pwsh ./packaging/windows/build-installer.ps1 -Version 1.0.0
 param(
-    [string]$Version = ""
+    [string]$Version = "",
+    [ValidateSet("x86_64", "arm64")]
+    [string]$Arch = "x86_64"
 )
 
 $ErrorActionPreference = "Stop"
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$stage = Join-Path $root "release\mchose-control-windows-x86_64"
+$stage = Join-Path $root "release\mchose-control-windows-$Arch"
 $iss = Join-Path $PSScriptRoot "mchose-control.iss"
+
+if ($Arch -eq "arm64") {
+    $archAllowed = "arm64"
+    $installMode = "arm64"
+}
+else {
+    # Keep the x86_64 installer off ARM64 so ARM64 users get the native build.
+    $archAllowed = "x64compatible and not arm64"
+    $installMode = "x64compatible"
+}
 
 if (-not (Test-Path (Join-Path $stage "mchose-control.exe"))) {
     throw "Missing $stage\mchose-control.exe. Build and stage the release first."
@@ -56,7 +70,7 @@ if (-not $iscc) {
 
 Push-Location $root
 try {
-    & $iscc "/DAppVersion=$Version" $iss
+    & $iscc "/DAppVersion=$Version" "/DArchName=$Arch" "/DArchAllowed=$archAllowed" "/DInstallMode=$installMode" $iss
     if ($LASTEXITCODE -ne 0) {
         throw "ISCC failed with exit code $LASTEXITCODE"
     }
@@ -65,4 +79,4 @@ finally {
     Pop-Location
 }
 
-Write-Host "Built $(Join-Path $root 'release\mchose-control-windows-x86_64-setup.exe')"
+Write-Host "Built $(Join-Path $root "release\mchose-control-windows-$Arch-setup.exe")"

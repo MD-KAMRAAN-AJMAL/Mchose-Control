@@ -83,13 +83,17 @@ The registry covers **18 MCHOSE keyboards** sharing the BY/wired feature-report 
 
 MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](https://github.com/ruabmbua/hidapi-rs) for HID communication across macOS (`macos-shared-device`), Linux (`linux-static-hidraw`), and Windows (`windows-native`). Config storage, temp diagnostic paths, window shortcuts, and logo lookup are all platform-aware.
 
-> **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Linux and Windows are configured in [`.github/workflows/build.yml`](.github/workflows/build.yml) (`cargo test --locked` and `cargo build --release --locked` on native runners), but have not yet been tested on physical Linux/Windows machines here.
+> **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Linux and Windows are configured in [`.github/workflows/build.yml`](.github/workflows/build.yml) (`cargo test --locked` and `cargo build --release --locked --target <triple>` on native x86_64/ARM64 runners), but have not yet been tested on physical Linux/Windows machines here.
 
 ### Quick install
 
 **macOS (Apple Silicon):** download [`mchose-control-macos-arm64.dmg`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-macos-arm64.dmg), open it, and drag **MCHOSE Control** into Applications. The app is signed but not notarized; if Gatekeeper blocks the first launch, use **System Settings → Privacy & Security → Open Anyway** (or right-click → Open on older macOS versions).
 
 **Windows (x86_64):** download [`mchose-control-windows-x86_64-setup.exe`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-windows-x86_64-setup.exe) and run it. The installer creates Start Menu and optional desktop shortcuts and registers an uninstaller in **Settings → Apps**. A portable zip is also available on the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page.
+
+**Windows (ARM64):** on Snapdragon / Windows on ARM devices, download [`mchose-control-windows-arm64-setup.exe`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-windows-arm64-setup.exe), or use the portable `mchose-control-windows-arm64.zip` from the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page.
+
+> **Windows SmartScreen / Defender notice:** Release installers are Authenticode-signed when the repository's `WINDOWS_PFX_CERTIFICATE` and `WINDOWS_PFX_PASSWORD` secrets are configured; the certificate is not committed to this repository. Unsigned or newly published installers may trigger Microsoft Edge's "isn't commonly downloaded" warning or the blue "Windows protected your PC" SmartScreen dialog. Only bypass these prompts if you downloaded from this repository's official Releases page (you can inspect the source or build locally); click **More info → Run anyway** if you trust the download. A trusted code-signing certificate (EV for immediate SmartScreen reputation) is required to remove the warning entirely for all users. The Windows binaries statically link the MSVC runtime, so they do not require a separate Visual C++ Redistributable install, and launching the GUI app does not open a terminal window.
 
 **Linux desktop:**
 
@@ -242,17 +246,24 @@ and run `mchose-control` from the extracted directory.
 Install the MSVC build tools and Windows SDK, then:
 
 ```sh
-cargo build --release --locked
-.\target\release\mchose-control.exe
+cargo build --release --locked --target x86_64-pc-windows-msvc
+# or for Windows on ARM64:
+cargo build --release --locked --target aarch64-pc-windows-msvc
+.\target\x86_64-pc-windows-msvc\release\mchose-control.exe
 ```
+
+[`.cargo/config.toml`](.cargo/config.toml) enables `+crt-static` for both Windows targets, so release binaries are self-contained and do not depend on `VCRUNTIME140.dll`. Release builds use the Windows GUI subsystem (no console window); CLI diagnostics launched from a terminal attach back to the parent console so `mchose-control.exe --list-devices` still prints output.
 
 Vendor HID collections (`FF00`/`FF02`) are accessible normally. Windows restricts direct access to standard boot-keyboard collections (`0001:0006`), so optional CLI key-capture diagnostics cannot read physical keypresses on Windows.
 
-The Windows installer is built with Inno Setup 6. After staging the release files in `release/mchose-control-windows-x86_64` as in CI, run:
+The Windows installers are built with Inno Setup 6.3+ (ARM64 installers require 6.3+). After staging the release files in `release/mchose-control-windows-x86_64` or `release/mchose-control-windows-arm64` as in CI, run:
 
 ```powershell
 .\packaging\windows\build-installer.ps1
+.\packaging\windows\build-installer.ps1 -Arch arm64
 ```
+
+CI signs the staged executable and installer with `signtool.exe` via [`packaging/windows/sign.ps1`](packaging/windows/sign.ps1) when `WINDOWS_PFX_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_PFX_PASSWORD` secrets are configured; without those secrets signing is skipped.
 
 ---
 
@@ -315,7 +326,7 @@ src/
 assets/                # App icon, logo, screenshots, and reference model schemas
 packaging/linux/       # udev rules for non-root HID access
 packaging/macos/       # DMG builder
-packaging/windows/     # Inno Setup .exe installer
+packaging/windows/     # Inno Setup x86_64/ARM64 installer and signing helpers
 packaging/aur/         # Arch Linux package
 scripts/               # macOS bundle script, model generator, logo generator
 research/              # Protocol notes and multi-model evidence docs
@@ -364,7 +375,7 @@ For the supported features — lighting effects, per-key RGB, key remapping, mac
 The G75 Pro is live-verified; 17 more models (G75 V2, G87, G87 V2, G98, G98 Pro, G98 V2, GX87, GX87 V2, K87, K99, K99 V2, KX75, UT98, X75, X75 V2, Z75, Z75S) are schema-derived and labeled unverified in the app. See [Supported Hardware & Status](#supported-hardware--status).
 
 **Does it work on macOS, Linux, and Windows?**
-Yes — MCHOSE Control is a native desktop app for all three platforms, with prebuilt installers for macOS (DMG), Windows (EXE), and Linux (install script, x86_64 and aarch64).
+Yes — MCHOSE Control is a native desktop app for all three platforms, with prebuilt installers for macOS (DMG), Windows (EXE, x86_64 and ARM64), and Linux (install script, x86_64 and aarch64).
 
 ---
 

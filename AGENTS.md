@@ -105,6 +105,11 @@ mode remains disabled unless its read reliability is solved — see §8/§10.
 - **Release check after code changes:** `cargo clippy`, `cargo test`, rebuild/sign
   `dist/MCHOSE Control.app`, verify the signature, and commit the result. Do not commit
   temporary hardware-test logs from `/tmp`.
+- **Windows release packaging:** CI builds native x86_64 (`windows-latest`) and ARM64
+  (`windows-11-arm`) binaries with static MSVC CRT; release builds use the GUI
+  subsystem (no console) and attach to a parent console only for CLI flags. SmartScreen
+  warnings for unsigned/new downloads can only be eliminated by configuring an
+  Authenticode signing certificate (`WINDOWS_PFX_CERTIFICATE` / `WINDOWS_PFX_PASSWORD`).
 - **Docs must not overclaim.** Several existing docs/comments contain contradictory
   claims about macro playback, `macSwitch`, and model support; see §8 and §10. Trust
   repeated live hardware evidence over comments. Only G75 Pro is live-verified; all
@@ -233,8 +238,10 @@ Notes:
 | `install.sh` | One-line Linux desktop installer: downloads the latest x86_64/aarch64 release, installs the binary, desktop launcher, icon, docs, and udev rules to `~/.local` (or `/usr/local` with `--system`); supports `--version`, `--no-udev`, `--run`, and `--uninstall`. |
 | `packaging/linux/99-mchose-control.rules` | udev rules for non-root `/dev/hidraw*` access (wired + 2.4 GHz receiver). |
 | `packaging/macos/create-dmg.sh` | Builds `dist/MCHOSE Control.dmg` from the signed `.app` with an `/Applications` drag target. CI publishes it as `mchose-control-macos-arm64.dmg`. |
-| `packaging/windows/mchose-control.iss` | Inno Setup 6 installer script for the Windows x64 `-setup.exe` (Start Menu/desktop shortcuts, uninstaller). |
-| `packaging/windows/build-installer.ps1` | Compiles the Inno Setup script into `release/mchose-control-windows-x86_64-setup.exe`. |
+| `packaging/windows/mchose-control.iss` | Inno Setup 6.3+ installer script for the Windows x86_64/ARM64 `-setup.exe` (architecture defines, Start Menu/desktop shortcuts, uninstaller). |
+| `packaging/windows/build-installer.ps1` | Compiles the Inno Setup script into `release/mchose-control-windows-<arch>-setup.exe` (`-Arch x86_64` default or `arm64`). |
+| `packaging/windows/sign.ps1` | Optional Authenticode signing via `signtool.exe` when `WINDOWS_PFX_CERTIFICATE`/`WINDOWS_PFX_PASSWORD` secrets are configured (no-op otherwise). |
+| `.cargo/config.toml` | Statically links the MSVC CRT on Windows (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`) so binaries do not need `VCRUNTIME140.dll`. |
 | `packaging/aur/` | Arch Linux AUR package (`mchose-control-bin`) and desktop entry. |
 | `scripts/bundle-macos.sh` | macOS release bundle + codesign. |
 | `scripts/generate_models.py` | Generates `src/model_data.rs` from `assets/models.json` + `assets/wireless_signatures.json`; parses `G75_PRO_KEYS` in `src/ui/keyboard_layout.rs` for G75 Pro labels/modifiers. |

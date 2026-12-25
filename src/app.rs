@@ -5,7 +5,75 @@ fn write_diagnostic(filename: &str, result: &str) {
     let _ = std::fs::write(&path, result);
 }
 
+/// Release Windows builds use the GUI subsystem so double-clicking the app never
+/// opens a console window. CLI diagnostics launched from a terminal can still
+/// print to that terminal by attaching to the parent console and reconnecting
+/// the standard output/error handles.
+#[cfg(all(target_os = "windows", not(debug_assertions)))]
+fn attach_parent_console_for_cli() {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        #[link_name = "AttachConsole"]
+        fn attach_console(process_id: u32) -> i32;
+        #[link_name = "GetFileType"]
+        fn get_file_type(handle: *mut c_void) -> u32;
+        #[link_name = "GetStdHandle"]
+        fn get_std_handle(std_handle: u32) -> *mut c_void;
+        #[link_name = "SetStdHandle"]
+        fn set_std_handle(std_handle: u32, handle: *mut c_void) -> i32;
+    }
+
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+    const FILE_TYPE_DISK: u32 = 1;
+    const FILE_TYPE_PIPE: u32 = 3;
+
+    fn handle_is_redirected(handle: *mut c_void) -> bool {
+        matches!(
+            unsafe { get_file_type(handle) },
+            FILE_TYPE_DISK | FILE_TYPE_PIPE
+        )
+    }
+
+    if std::env::args_os().len() <= 1 {
+        return;
+    }
+
+    // Preserve redirected/piped stdout/stderr handles; only reconnect missing
+    // or console handles after attaching to the parent terminal.
+    let stdout_redirected = handle_is_redirected(unsafe { get_std_handle(STD_OUTPUT_HANDLE) });
+    let stderr_redirected = handle_is_redirected(unsafe { get_std_handle(STD_ERROR_HANDLE) });
+    if stdout_redirected && stderr_redirected {
+        return;
+    }
+    if unsafe { attach_console(ATTACH_PARENT_PROCESS) } == 0 {
+        return;
+    }
+    if let Ok(console) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+        let handle = console.as_raw_handle();
+        unsafe {
+            if !stdout_redirected {
+                set_std_handle(STD_OUTPUT_HANDLE, handle);
+            }
+            if !stderr_redirected {
+                set_std_handle(STD_ERROR_HANDLE, handle);
+            }
+        }
+        // Keep the console handle open for the lifetime of the CLI command.
+        std::mem::forget(console);
+    }
+}
+
+#[cfg(not(all(target_os = "windows", not(debug_assertions))))]
+fn attach_parent_console_for_cli() {}
+
 pub(crate) fn run() {
+    attach_parent_console_for_cli();
+
     if std::env::args().any(|arg| arg == "--test-brightness") {
         let result = KeyboardService::brightness_write_test().unwrap_or_else(|error| error);
         write_diagnostic("mchose-control-brightness-test.txt", &result);
