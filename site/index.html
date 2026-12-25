@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#EEF0F4" />
+    <meta
+      name="description"
+      content="Read-only WebHID diagnostics for MCHOSE keyboards sharing the BY/wired feature-report family. Inspect model signatures, performance, lighting, key layers, RGB and macro directory state without sending configuration writes."
+    />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <title>MCHOSE Control · WebHID Diagnostics</title>
+    <!-- Runtime configuration (no secrets). See README.md before deploying. -->
+    <script src="/config.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <noscript>
+      <p style="padding: 24px; font-family: system-ui, sans-serif">
+        MCHOSE Control WebHID Diagnostics needs JavaScript enabled. The tool is
+        read-only and only reads keyboard data after you grant HID access.
+      </p>
+    </noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

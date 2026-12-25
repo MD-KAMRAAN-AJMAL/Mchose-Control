@@ -1,0 +1,253 @@
+# MCHOSE Control — WebHID Diagnostics
+
+A read-only browser companion to [MCHOSE Control](../../README.md). It mirrors the
+desktop app's Soft Studio layout and lets you inspect a wired or 2.4 GHz MCHOSE
+keyboard using **fixed read-only WebHID requests** — it never changes keyboard
+settings, never writes configuration, and never sends guessed or arbitrary
+commands.
+
+- Repository: <https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control>
+- Latest desktop release: <https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest>
+
+## Scope and safety boundaries
+
+- **Read-only by construction.** The browser code contains no configuration-write
+  helpers. Every outgoing frame is validated against a fixed allowlist immediately
+  before transmission:
+  - USB-C wired (`258A:010C`, usage page `FF00`): fixed feature-report read headers
+    for battery (`0x87`), performance (`0x84`), lighting colors (`0x8a`), key layers
+    (`0x83` layers 0–2), per-key RGB (`0x86`), and the M HUB macro-count read (`0x82`).
+    Writes are not implemented.
+  - 2.4 GHz receiver (`41E4:2001`, usage page `FF02`, usage `0002`): fixed 19-byte
+    read requests sent on output report `0x13` — model signature (`0x05`), battery
+    (`0x4a`), performance (`0x44`), lighting colors (`0x49`), key layers (`0x41`
+    layers 0–2), per-key RGB (`0x42`), and the macro directory (`0x43` page 0).
+    Writes are not implemented.
+- **No Bluetooth.** The desktop app disables Bluetooth configuration because BLE
+  vendor replies drop most packets and can lag typing. This browser tool supports
+  only USB-C wired and 2.4 GHz receiver transports.
+- **Macro privacy.** Only the macro directory is parsed to report how many stored
+  macros exist. Macro names, key sequences, timings, and raw table bytes are never
+  retained, displayed, or included in shared reports.
+- **No serial numbers, keystrokes, or raw dumps.** The shareable report contains
+  only bounded probe metadata, model resolution, and decoded snapshot summaries.
+- **UI actions that would change hardware are inert.** On the Key Mapping, Lighting,
+  Macros, Performance, and Profiles pages, local-only highlights and layer/slot
+  selection work for inspection, while write actions are rendered disabled with a
+  visible read-only notice.
+
+### Hardware verification boundary
+
+The model registry contains 18 entries derived from the vendored schema in
+`assets/models.json` and `assets/wireless_signatures.json` (the same data used by
+`src/model_data.rs` in the desktop app). **Only G75 Pro has live hardware
+verification in this project.** The other 17 models are schema-derived and labeled
+unverified in the UI; their read lengths, offsets, and decoded values have not been
+tested on physical hardware. Unmatched wired product strings or wireless signatures
+fall back to the G75 Pro profile and are labeled unverified fallbacks.
+
+## Requirements
+
+- Node.js 22+ and npm
+- Python 3 to regenerate model data
+- A desktop Chromium browser (Chrome, Edge, Opera, or Chromium) for WebHID
+  - WebHID requires a secure context: HTTPS or `http://localhost`
+- Optional collector deployment: Cloudflare account with Workers and D1
+
+## Development
+
+```sh
+cd site
+npm install
+npm run dev        # Vite dev server on http://localhost:5173
+npm run typecheck  # App + Worker TypeScript checks
+npm test           # 106 Vitest tests across protocol, report, UI model logic and Worker
+npm run build      # Production static build in site/dist
+npm run preview    # Preview the built static site
+```
+
+Model metadata is generated, not hand-edited:
+
+```sh
+# from the repository root
+python3 site/scripts/generate-web-data.py
+```
+
+This reads `assets/models.json` and `assets/wireless_signatures.json` and rewrites
+`site/src/data/models.generated.ts` using the same schema helpers as the Rust app's
+model generator (`scripts/generate_models.py`).
+
+### Browser usage
+
+1. Open the site in a Chromium browser over HTTPS or localhost.
+2. Choose **Connect keyboard** and grant WebHID access to a supported wired or
+   2.4 GHz receiver device.
+3. Choose **Sync Keyboard** to run the fixed read-only probe sequence. The Report
+   page shows each probe, its decoded summary, and the shareable JSON preview.
+4. Sharing to a collector is off unless a collector endpoint is configured and you
+   tick the consent checkbox yourself.
+
+Without a connected keyboard, the app still lets you inspect the reference pages
+and read-only UI offline. The footer and header chips reflect the actual connection
+and snapshot state.
+
+## Configuration
+
+Runtime configuration lives in `site/public/config.js` (copied to `dist/config.js`
+unchanged). It contains no secrets:
+
+```js
+window.MCHOSE_DIAGNOSTICS_CONFIG = {
+  endpoint: "", // e.g. "https://mchose-diagnostics-collector.example.workers.dev"
+};
+```
+
+- **Empty `endpoint` (default):** local-only mode. Probing, Copy report, and
+  Download JSON work, while the Share card explains that sharing is unavailable.
+- **Configured `endpoint`:** enables the explicit-consent Share button. Provide the
+  Worker base URL without `/v1/reports`; the client appends that path.
+
+## Deploying the static site
+
+### GitHub Pages
+
+The build is a static bundle in `site/dist`. When deploying to a GitHub Pages
+project site, set `BASE_PATH` to the repository name so assets and `config.js`
+resolve under the subpath:
+
+```sh
+cd site
+BASE_PATH=/Mchose-Control/ npm run build
+```
+
+The included additive workflow `.github/workflows/deploy-site.yml` builds, tests,
+and publishes `site/dist` through GitHub Pages on pushes to `main` that touch
+`site/`, or when run manually with **workflow_dispatch**. In the repository
+settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
+
+Any static host works too: upload the contents of `site/dist` and keep
+`config.js` alongside `index.html`.
+
+## Optional diagnostics collector
+
+The optional collector is a minimal Cloudflare Worker backed by D1. It only stores
+schema-validated reports that a user explicitly chose to submit.
+
+### What it accepts
+
+- `GET /health` — returns `{ ok, service, schemaVersion, storage }`
+- `POST /v1/reports` — JSON body (`Content-Type: application/json`) matching
+  `site/shared/report.ts` schema v1:
+  - Maximum body size: **16 KiB** (body read is bounded; oversized bodies return
+    `413`)
+  - Exact field allowlist; unknown or malformed fields return `400` with validation
+    errors
+  - Stored fields: generated report ID, received timestamp, salted IP hash, schema
+    version, site version, overall status, transport, model ID, verified flag, and
+    the validated report JSON
+  - Successful response: `201 { ok: true, id, receivedAt }`
+- Browser CORS is restricted to the configured site origin(s) (`SITE_ORIGIN` and
+  optional comma-separated `ALLOWED_ORIGINS`). Allowed origins receive matching CORS
+  headers; other origins receive `403`.
+- Rate limiting defaults to **8 accepted-submission attempts per hashed client IP per
+  hour**, configured by `RATE_LIMIT_MAX` and `RATE_LIMIT_WINDOW_SECONDS`. Rate-limited
+  requests return `429` with `Retry-After: <window seconds>`.
+- The client IP is read from `CF-Connecting-IP` (falling back to the first
+  `X-Forwarded-For` address) and hashed with SHA-256 using `IP_HASH_SALT` for rate
+  limiting only. Raw IPs are never written to D1. Infrastructure logs may still
+  record connecting IP addresses.
+
+### Deploy the Worker
+
+```sh
+cd site/worker
+npm install -g wrangler        # or use npx wrangler
+wrangler login
+
+# Create a D1 database and copy the database_id into wrangler.toml
+wrangler d1 create mchose_diagnostics
+
+cp wrangler.toml.example wrangler.toml
+# Edit wrangler.toml:
+#   - database_id = "<your D1 database id>"
+#   - SITE_ORIGIN = "https://<your-account>.github.io"
+#   - optionally ALLOWED_ORIGINS / RATE_LIMIT_MAX / RATE_LIMIT_WINDOW_SECONDS
+
+# Apply the schema (remote D1)
+wrangler d1 execute mchose_diagnostics --remote --file=schema.sql
+
+# Recommended: set the IP hash salt as a Worker secret
+wrangler secret put IP_HASH_SALT
+
+wrangler deploy
+```
+
+`site/worker/wrangler.toml` and `.dev.vars` are gitignored; never commit real
+configuration secrets or credentials.
+
+For local Worker development:
+
+```sh
+cd site/worker
+wrangler d1 create mchose_diagnostics_local   # or reuse an existing D1 binding
+# configure wrangler.toml for local dev, then:
+wrangler d1 execute mchose_diagnostics --local --file=schema.sql
+wrangler dev
+```
+
+Then set `site/public/config.js` `endpoint` to the local Worker URL and run the
+Vite dev server. For CORS in local testing, set `ALLOWED_ORIGINS` to include
+`http://localhost:5173` (or the origin shown by Vite).
+
+### Privacy disclosure
+
+The Report page lists collected and never-collected fields visibly before the
+consent checkbox. Nothing is submitted automatically:
+
+- **Collected when you choose to share:** schema/site version, generated timestamp,
+  browser family and major version, OS family, transport, overall pass/partial/fail
+  status, resolved model metadata (ID, display name, verified flag, detection method
+  and signature prefix if wireless), per-probe metadata (fixed command label, status,
+  byte/packet counts, attempts, elapsed time, bounded error text), and decoded
+  snapshot summaries (battery raw/status and charging/full booleans; performance
+  effect/mode/brightness/speed/polling/latency/Windows-lock/sleep/mac-mode values;
+  per-mode lighting color values; key-layer populated counts and physical A record
+  slots; per-key RGB non-zero count and first few non-zero LED values; macro entry
+  count only).
+- **Never collected:** serial numbers, keyboard input/keystrokes, macro names, macro
+  key sequences/events, raw protocol blocks, raw macro tables, page contents, or
+  credentials.
+
+## Tests
+
+`npm test` runs Vitest suites for:
+
+- Receiver report `0x13` framing, checksum, packet parsing, assembling, conflicts,
+  retry/merge behavior, and read-request allowlist validation
+- Wired feature-report framing, echo/stale validation, stable-read requirements,
+  and read-request allowlist validation
+- Model signature and product-string resolution, generated registry invariants,
+  performance/battery/lighting decoders and capability tables
+- Macro table directory validation and privacy-preserving entry counts
+- Shared report schema validation/rejection and report construction
+- WebHID transport wrapper read guards and runner flow using fake transports
+- Share client error/consent/endpoint behavior
+- Worker handler: CORS, method/content-type/size limits, rate limiting, valid and
+  invalid report storage, and D1-backed storage behavior
+
+These tests do not claim physical hardware validation; live hardware verification is
+documented separately in the repository root [`AGENTS.md`](../../AGENTS.md) and
+`research/` notes.
+
+## Design parity
+
+The UI mirrors the desktop app's Soft Studio shell and pages:
+
+- 248 px white sidebar with the MCHOSE logo, identity card, and grouped navigation
+- Workspace header with page title/description and right-aligned state chips/actions
+- Pale `#EEF0F4` canvas, white rounded cards, shared CSS theme tokens with no
+  hardcoded colors in page modules
+- Matching Device, Key Mapping, Lighting, Macros, Performance, and Profiles layouts
+  plus a dedicated Report diagnostics page
+- Offline preview defaults match the app's inspection layouts while clearly showing
+  when the keyboard is not connected or a setting is read-only
