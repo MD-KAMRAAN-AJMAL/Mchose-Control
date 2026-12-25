@@ -27,6 +27,19 @@ impl DeviceSummary {
     }
 }
 
+/// Pick the device the services will actually talk to. Wired takes precedence,
+/// then Bluetooth (temporarily disabled) while a dongle may remain enumerated,
+/// then the 2.4 GHz receiver. Unmatched HID devices (for example virtual machine
+/// HID devices) must not shadow a real MCHOSE keyboard in the Device overview.
+pub(crate) fn select_active_device(devices: &[DeviceSummary]) -> Option<&DeviceSummary> {
+    devices
+        .iter()
+        .find(|device| device.is_wired_g75())
+        .or_else(|| devices.iter().find(|device| device.is_bluetooth_g75()))
+        .or_else(|| devices.iter().find(|device| device.is_receiver_g75()))
+        .or_else(|| devices.first())
+}
+
 type DeviceKey = (u16, u16, String, String, String);
 type UsageEntry = (i32, u16, u16);
 
@@ -146,4 +159,53 @@ fn hid_access_error() -> &'static str {
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn hid_access_error() -> &'static str {
     "Could not open vendor HID on this platform"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn summary(vendor_id: u16, product_id: u16, product: &str) -> DeviceSummary {
+        DeviceSummary {
+            vendor_id,
+            product_id,
+            manufacturer: "Test".into(),
+            product: product.into(),
+            serial: "".into(),
+            collections: 1,
+            usages: String::new(),
+            permission: String::new(),
+        }
+    }
+
+    #[test]
+    fn active_device_prefers_mchose_transports_over_unmatched_hid() {
+        let vm = summary(0x0e0f, 0x0003, "VMware Virtual USB Keyboard");
+        let receiver = summary(0x41e4, 0x2001, "MCHOSE 2.4G Wireless");
+        let wired = summary(0x258a, 0x010c, "Gaming Keyboard");
+        let bluetooth = summary(0x3554, 0xfa07, "MCHOSE G75 5.0");
+
+        let receiver_first = [
+            vm.clone(),
+            receiver.clone(),
+            wired.clone(),
+            bluetooth.clone(),
+        ];
+        assert!(select_active_device(&receiver_first).is_some_and(|d| d.is_wired_g75()));
+
+        let disabled_bt_with_dongle = [vm.clone(), receiver.clone(), bluetooth.clone()];
+        assert!(
+            select_active_device(&disabled_bt_with_dongle).is_some_and(|d| d.is_bluetooth_g75())
+        );
+
+        let dongle_only = [vm.clone(), receiver.clone()];
+        assert!(select_active_device(&dongle_only).is_some_and(|d| d.is_receiver_g75()));
+
+        let unmatched_only = [vm.clone()];
+        assert!(
+            select_active_device(&unmatched_only)
+                .is_some_and(|d| d.vendor_id == 0x0e0f && d.product_id == 0x0003)
+        );
+        assert!(select_active_device(&[]).is_none());
+    }
 }

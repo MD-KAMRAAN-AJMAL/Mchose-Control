@@ -68,6 +68,17 @@ fn force_bluetooth_transport() -> bool {
     )
 }
 
+/// Send one HID output report. Avoid `hidapi::HidDevice::send_output_report`
+/// here: its Windows-native backend sizes the transfer buffer from
+/// `FeatureReportByteLength`, which is 0 on the MCHOSE receiver interface.
+/// `write()` uses `OutputReportByteLength` (20 on the 2.4 GHz receiver).
+pub(crate) fn send_hid_output_report(
+    device: &HidDevice,
+    data: &[u8],
+) -> Result<(), hidapi::HidError> {
+    device.write(data).map(|_| ())
+}
+
 pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
     // Bluetooth configuration is temporarily disabled because BLE read replies
     // drop most packets and repeated requests can lag keyboard input. A dongle

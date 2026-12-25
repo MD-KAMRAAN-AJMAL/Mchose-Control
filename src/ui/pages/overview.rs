@@ -253,13 +253,11 @@ impl Dashboard {
     pub(in crate::ui) fn overview(&self, cx: &mut Context<Self>) -> gpui::Div {
         let root = div().flex().flex_col().gap_5().w_full();
 
-        if self.devices.is_empty() {
+        let Some(d) = self.active_device() else {
             return root
                 .child(Self::overview_empty_state())
                 .child(Self::overview_offline_links(cx));
-        }
-
-        let d = &self.devices[0];
+        };
         let is_bluetooth = d.is_bluetooth_g75();
         let is_receiver = d.is_receiver_g75();
         let is_wired = d.is_wired_g75();

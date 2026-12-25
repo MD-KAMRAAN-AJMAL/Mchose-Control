@@ -6,9 +6,19 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platforms to build"
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - windows
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -22,26 +32,11 @@ jobs:
           - os: ubuntu-24.04-arm
             artifact: mchose-control-linux-aarch64
             asset: mchose-control-linux-aarch64.tar.gz
-          - os: windows-latest
-            artifact: mchose-control-windows-x86_64
-            asset: mchose-control-windows-x86_64.zip
-            target: x86_64-pc-windows-msvc
-            installer_arch: x86_64
-          - os: windows-11-arm
-            artifact: mchose-control-windows-arm64
-            asset: mchose-control-windows-arm64.zip
-            target: aarch64-pc-windows-msvc
-            installer_arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Add Windows Rust target
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: rustup target add ${{ matrix.target }}
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -66,24 +61,6 @@ jobs:
         if: runner.os == 'macOS'
         run: bash -n packaging/macos/create-dmg.sh
 
-      - name: Validate Windows installer script syntax
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          foreach ($script in @("packaging/windows/build-installer.ps1", "packaging/windows/sign.ps1")) {
-            $tokens = $null
-            $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile(
-              (Join-Path $PWD $script),
-              [ref]$tokens,
-              [ref]$errors
-            )
-            if ($errors.Count -gt 0) {
-              $errors | ForEach-Object { Write-Error $_ }
-              exit 1
-            }
-          }
-
       - name: Build & package (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -106,8 +83,60 @@ jobs:
           cp README.md LICENSE "$stage/"
           tar -czf "release/${{ matrix.asset }}" -C release "${{ matrix.artifact }}"
 
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: release/*.*
+          if-no-files-found: error
+
+  windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: mchose-control-windows-x86_64
+            asset: mchose-control-windows-x86_64.zip
+            target: x86_64-pc-windows-msvc
+            installer_arch: x86_64
+          - os: windows-11-arm
+            artifact: mchose-control-windows-arm64
+            asset: mchose-control-windows-arm64.zip
+            target: aarch64-pc-windows-msvc
+            installer_arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Windows Rust target
+        shell: pwsh
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Validate Windows installer script syntax
+        shell: pwsh
+        run: |
+          foreach ($script in @("packaging/windows/build-installer.ps1", "packaging/windows/sign.ps1")) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $script),
+              [ref]$tokens,
+              [ref]$errors
+            )
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_ }
+              exit 1
+            }
+          }
+
       - name: Build & stage (Windows)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           cargo build --release --locked --target ${{ matrix.target }}
@@ -128,7 +157,6 @@ jobs:
           Copy-Item "README.md", "LICENSE" "$stage/"
 
       - name: Sign Windows executable
-        if: runner.os == 'Windows'
         shell: pwsh
         env:
           WINDOWS_PFX_CERTIFICATE: ${{ secrets.WINDOWS_PFX_CERTIFICATE }}
@@ -136,14 +164,12 @@ jobs:
         run: ./packaging/windows/sign.ps1 -Path "release/${{ matrix.artifact }}/mchose-control.exe"
 
       - name: Archive Windows portable build
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $stage = "release/${{ matrix.artifact }}"
           Compress-Archive -Path $stage -DestinationPath "release/${{ matrix.asset }}" -Force
 
       - name: Build Windows installer (EXE)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $candidates = @()
@@ -160,7 +186,6 @@ jobs:
           ./packaging/windows/build-installer.ps1 -Arch ${{ matrix.installer_arch }}
 
       - name: Sign Windows installer
-        if: runner.os == 'Windows'
         shell: pwsh
         env:
           WINDOWS_PFX_CERTIFICATE: ${{ secrets.WINDOWS_PFX_CERTIFICATE }}
@@ -175,8 +200,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, windows]
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write

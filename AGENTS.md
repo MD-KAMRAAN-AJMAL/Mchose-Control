@@ -1,6 +1,6 @@
 # MCHOSE Control — Project Handbook for AI Agents
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-25
 >
 > This file is the A-to-Z handoff for anyone (human or AI) continuing work on this
 > repository. Read it before changing protocol code, hardware-test code, or the UI.
@@ -12,8 +12,10 @@
 `mchose-control` is a native Rust + GPUI desktop application for configuring
 **MCHOSE keyboards that share the BY/wired feature-report protocol family**
 (2.4 GHz dongle, wired feature reports `0x06`/`0x09`, and disabled BLE), on macOS.
-Source is structured to compile on macOS, Windows, and Linux, but only macOS has
-been verified locally.
+Source is structured to compile on macOS, Windows, and Linux. macOS is verified
+locally on physical G75 Pro hardware; Windows ARM64 was validated in a Windows 11
+ARM64 VM with a passed-through physical G75 Pro 2.4 GHz dongle (2026-12-25).
+Linux runtime and physical Windows machines/x86_64 runtime remain unverified here.
 
 The registry covers **18 models**: `G75_Pro`, `G75_V2`, `G87`, `G87_V2`, `G98`,
 `G98_Pro`, `G98_V2`, `GX87`, `GX87_V2`, `K87`, `K99`, `K99_V2`, `KX75`, `UT98`,
@@ -110,6 +112,25 @@ mode remains disabled unless its read reliability is solved — see §8/§10.
   subsystem (no console) and attach to a parent console only for CLI flags. SmartScreen
   warnings for unsigned/new downloads can only be eliminated by configuring an
   Authenticode signing certificate (`WINDOWS_PFX_CERTIFICATE` / `WINDOWS_PFX_PASSWORD`).
+- **Windows HID output reports:** always send through
+  `device::send_hid_output_report` (`HidDevice::write`), not
+  `HidDevice::send_output_report`. On Windows native hidapi, `send_output_report`
+  sizes its buffer from `FeatureReportByteLength`, which is `0` on the MCHOSE
+  2.4 GHz receiver (`FF02:0002`, input=20/output=20/feature=0), causing `os error
+  1784`. `write()` uses `OutputReportByteLength` and was live-verified in the VM.
+- **Windows receiver/UI validation (2026-12-25, Windows 11 ARM64 VM, physical G75 Pro
+  dongle passed through):** native ARM64 release binary with static CRT/GUI subsystem;
+  Inno Setup 6.7.4 ARM64 installer installed, hash-matched, ran `--list-devices`,
+  and uninstalled cleanly; `--probe-receiver-link` resolved `G75 Pro
+  (hardware-verified)` and read battery `[64, 01]` plus 128-byte performance 10/10
+  packets; GUI launched without a console window and synced the receiver. The
+  Device overview now selects the active device with service precedence (`wired →
+  Bluetooth-disabled → 2.4 GHz receiver → first unmatched HID`) so VMware virtual HID
+  devices cannot shadow the MCHOSE receiver; `select_active_device` is unit-tested.
+  Still unverified on Windows: visual recheck of that overview fix, x86_64 runtime,
+  physical (non-VM) Windows, wired/Bluetooth paths, and hardware write tests beyond
+  reads. SmartScreen/Edge download warnings require a trusted Authenticode signing
+  certificate; unsigned builds cannot guarantee their absence.
 - **Docs must not overclaim.** Several existing docs/comments contain contradictory
   claims about macro playback, `macSwitch`, and model support; see §8 and §10. Trust
   repeated live hardware evidence over comments. Only G75 Pro is live-verified; all
@@ -823,9 +844,25 @@ Key facts extracted:
    would be treated as G75 Pro (`detected = false`). Wireless detection depends on a
    successful `0x05` signature read while awake. Model-specific operations before
    detection (or after an unmatched signature) use the G75 Pro profile.
+8. **Windows/Linux runtime boundary:** Windows ARM64 was validated inside a Windows 11
+   ARM64 VM with a passed-through 2.4 GHz dongle (see below); x86_64 Windows runtime,
+   physical Windows machines, wired/Bluetooth on Windows, and the latest Device
+   overview card visual recheck remain unverified. Linux runtime is unverified.
 
-### Current live testing notes (as of 2026-12-19)
+### Current live testing notes (as of 2026-12-25)
 
+- **Windows 11 ARM64 VM validation (2026-12-25, physical G75 Pro 2.4 GHz dongle
+  passed through):** cross-built native ARM64 release binary (static MSVC CRT, GUI
+  subsystem) and Inno Setup 6.7.4 installer installed, hash-verified, listed the
+  receiver via `--list-devices`, uninstalled cleanly; interactive
+  `--probe-receiver-link` resolved G75 Pro from signature `0x05` and read battery
+  `[64, 01]` + 128-byte performance 10/10 packets after replacing Windows-native
+  `send_output_report` with `HidDevice::write` (`src/device/receiver.rs`);
+  GUI launched without console and showed synced G75 Pro over 2.4 GHz.
+- **Windows GUI active-device selection fix:** `select_active_device` uses wired →
+  Bluetooth-disabled → 2.4 GHz receiver → first unmatched HID precedence, matching
+  service routing so VMware virtual HID devices do not shadow the MCHOSE receiver in
+  the Device overview. Unit-tested; latest card rendering not yet re-captured.
 - **No non-G75 model has been live-tested in this repository.** The 18-model work is
   derived from reference schema plus code refactor; live evidence remains G75 Pro only
   (wired probe/brightness/RGB; dongle reads/remap/macro playback; historical

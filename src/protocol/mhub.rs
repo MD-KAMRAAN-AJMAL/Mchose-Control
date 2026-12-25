@@ -32,8 +32,7 @@ pub(crate) fn read_command(
         .iter()
         .fold(0, |sum, byte| sum ^ byte);
 
-    device
-        .send_output_report(&report)
+    crate::device::send_hid_output_report(device, &report)
         .map_err(|error| format!("M HUB read command 0x{command:04X} send failed: {error}"))?;
     std::thread::sleep(std::time::Duration::from_millis(80));
     let mut response = vec![0u8; MAX_PACKET_LENGTH + 1];

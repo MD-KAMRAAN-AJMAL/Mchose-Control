@@ -83,7 +83,7 @@ The registry covers **18 MCHOSE keyboards** sharing the BY/wired feature-report 
 
 MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](https://github.com/ruabmbua/hidapi-rs) for HID communication across macOS (`macos-shared-device`), Linux (`linux-static-hidraw`), and Windows (`windows-native`). Config storage, temp diagnostic paths, window shortcuts, and logo lookup are all platform-aware.
 
-> **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Linux and Windows are configured in [`.github/workflows/build.yml`](.github/workflows/build.yml) (`cargo test --locked` and `cargo build --release --locked --target <triple>` on native x86_64/ARM64 runners), but have not yet been tested on physical Linux/Windows machines here.
+> **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Windows ARM64 is validated in a Windows 11 ARM64 VM with a passed-through physical G75 Pro 2.4 GHz dongle (installer/portable CLI discovery, receiver battery/performance reads, GUI sync); Linux and physical x86_64 Windows runtime remain unverified here. CI builds macOS, Linux, and both Windows targets; only G75 Pro hardware is live-verified.
 
 ### Quick install
 
@@ -254,7 +254,7 @@ cargo build --release --locked --target aarch64-pc-windows-msvc
 
 [`.cargo/config.toml`](.cargo/config.toml) enables `+crt-static` for both Windows targets, so release binaries are self-contained and do not depend on `VCRUNTIME140.dll`. Release builds use the Windows GUI subsystem (no console window); CLI diagnostics launched from a terminal attach back to the parent console so `mchose-control.exe --list-devices` still prints output.
 
-Vendor HID collections (`FF00`/`FF02`) are accessible normally. Windows restricts direct access to standard boot-keyboard collections (`0001:0006`), so optional CLI key-capture diagnostics cannot read physical keypresses on Windows.
+Vendor HID collections (`FF00`/`FF02`) are accessible normally, and the 2.4 GHz receiver uses `HidDevice::write` so Windows-native hidapi does not size output reports from the receiver's zero `FeatureReportByteLength`. Windows restricts direct access to standard boot-keyboard collections (`0001:0006`), so optional CLI key-capture diagnostics cannot read physical keypresses on Windows.
 
 The Windows installers are built with Inno Setup 6.3+ (ARM64 installers require 6.3+). After staging the release files in `release/mchose-control-windows-x86_64` or `release/mchose-control-windows-arm64` as in CI, run:
 

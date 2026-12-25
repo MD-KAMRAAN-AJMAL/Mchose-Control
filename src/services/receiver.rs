@@ -3132,7 +3132,7 @@ fn write_receiver_packets(
         let mut last_error = None;
         for attempt in 0..ACK_ATTEMPTS {
             clear_receiver_inbox(device);
-            if let Err(error) = device.send_output_report(packet) {
+            if let Err(error) = crate::device::send_hid_output_report(device, packet) {
                 last_error = Some(format!("send failed: {error}"));
             } else {
                 let deadline = Instant::now() + ACK_WINDOW;
@@ -3240,7 +3240,7 @@ fn read_receiver_payload_with_request(
 
     while attempts < RETRY_ATTEMPTS && started.elapsed() < RETRY_TOTAL {
         attempts += 1;
-        device.send_output_report(&request).map_err(|error| {
+        crate::device::send_hid_output_report(device, &request).map_err(|error| {
             format!("Receiver read command 0x{command:02X} send failed: {error}")
         })?;
 
@@ -3364,7 +3364,7 @@ fn read_receiver_payload_bluetooth(
 
     while !complete && started.elapsed() < BLE_READ_TOTAL {
         if Instant::now() >= next_send {
-            match device.send_output_report(&request) {
+            match crate::device::send_hid_output_report(device, &request) {
                 Ok(()) => consecutive_send_errors = 0,
                 Err(error) => {
                     consecutive_send_errors += 1;

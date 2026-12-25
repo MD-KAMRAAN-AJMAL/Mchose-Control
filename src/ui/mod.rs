@@ -387,9 +387,12 @@ impl Dashboard {
         if mac_active { "Mac" } else { "Windows" }
     }
 
+    pub(super) fn active_device(&self) -> Option<&DeviceSummary> {
+        crate::device::select_active_device(&self.devices)
+    }
+
     pub(super) fn active_bluetooth_disabled(&self) -> bool {
-        self.devices
-            .first()
+        self.active_device()
             .is_some_and(DeviceSummary::is_bluetooth_g75)
     }
 
