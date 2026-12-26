@@ -122,38 +122,46 @@ window.MCHOSE_DIAGNOSTICS_CONFIG = {
 
 ## Deploying the static site
 
-### GitHub Pages
+### Vercel (recommended)
 
-The build is a static bundle in `site/dist`. The included additive workflow
-`.github/workflows/deploy-site.yml` builds, tests, and publishes `site/dist`
-through GitHub Pages on pushes to `main` that touch `site/`, or when run
-manually with **workflow_dispatch**. In the repository settings, set
-**Pages → Build and deployment → Source** to **GitHub Actions**.
+The root `vercel.json` builds the Vite site under `site/` and publishes
+`site/dist` at the domain root:
 
-The workflow picks the right base path automatically:
+1. Push this branch into the GitHub repository's `main` branch.
+2. In Vercel, choose **Add New → Project** and import the GitHub repository.
+   Keep the project root as the repository root; `vercel.json` runs `npm ci` and
+   `npm run build` inside `site/`. No environment variables are required.
+3. Deploy. Vercel publishes the production deployment from `main` and gives
+   branches/PRs preview URLs. The default project URL is
+   `https://<project-name>.vercel.app` when that name is available. Add a custom
+   domain under **Project Settings → Domains** if you want a different address.
+4. If the GitHub repository is later moved or renamed, set the Vercel environment
+   variable `VITE_REPOSITORY_URL` to the new repository URL so the Source and
+   desktop-download links stay accurate. Otherwise the existing repository URL is
+   used.
 
-- **User/organization site** (`<owner>/<owner>.github.io`): served at
-  `https://<owner>.github.io/`, with `BASE_PATH=/` (the build default). To publish
-  at **https://mchose-control.github.io/**, create or use the GitHub organization or
-  account `mchose-control`, create a repository named `mchose-control.github.io`
-  there, push this project's `main` branch to it, and enable Pages with GitHub
-  Actions as the source. A repository under `MD-KAMRAAN-AJMAL` cannot publish at
-  that address, and `mchose-control.github.io` cannot be added as a custom domain
-  from another account.
-- **Project site** (`<owner>/<repo>`): served at
-  `https://<owner>.github.io/<repo>/`, with `BASE_PATH=/<repo>/`. The workflow
-  detects this automatically; for a manual build use, for example:
+`vercel.json` also adds production response headers that a static meta tag cannot
+express: a full CSP with `frame-ancestors 'none'` (and no localhost development
+connects), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`, and HSTS. It caches hashed `/assets/*` files
+immutably and marks `/config.js` as revalidated so runtime config updates apply.
+
+### GitHub Pages (alternative)
+
+The build is still a plain static bundle in `site/dist`. For a GitHub Pages
+project site (`<owner>/Mchose-Control`), set `BASE_PATH` to the repository name:
 
 ```sh
 cd site
 BASE_PATH=/Mchose-Control/ npm run build
 ```
 
-For a root-hosted build (including `mchose-control.github.io`), run `npm run build`
-with no `BASE_PATH` override. The workflow also sets `VITE_REPOSITORY_URL` from the
-actual GitHub repository so the Source and desktop-download links follow the repo if
-it is transferred or renamed. Any static host works too: upload the contents of
-`site/dist` and keep `config.js` alongside `index.html`.
+For a root-hosted GitHub Pages user/organization site
+(`<owner>/<owner>.github.io`), run `npm run build` with no `BASE_PATH` override.
+GitHub Pages does not allow custom response headers, so the stronger security
+headers in `vercel.json` apply only on Vercel or another header-capable host. Any
+static host works too: upload the contents of `site/dist` and keep `config.js`
+alongside `index.html`.
 
 ### Browser security headers
 
