@@ -278,10 +278,11 @@ function shareCard(state: UiState): string {
         : ''
     }
     <div class="actions-row">
-      ${button(submitting ? 'Sending…' : 'Share report', 'share-report', 'primary', '', shareDisabled)}
+      ${button(submitting ? 'Sending…' : 'Share report', 'share-report', 'primary', 'id="share-report-button"', shareDisabled)}
       ${button("Don't share my data", 'privacy-choice', 'secondary', 'data-choice="off"', submitting)}
     </div>
     <div class="share-status ${statusClass}" role="status">${escapeHtml(statusText)}</div>`,
+    'share-card',
   );
 }
 
@@ -394,5 +395,5 @@ export function renderReport(state: UiState): string {
     <div class="small-note">Only the G75 Pro has been tested with this tool on a real keyboard. The other 17 models are based on reference information and are marked as not yet tested, so values shown for them may be wrong.</div>`,
   );
 
-  return `${diagnosticsCard}${summaryCard}${privacyCard}${shareCard(state)}${aboutCard}`;
+  return `${shareCard(state)}${diagnosticsCard}${summaryCard}${privacyCard}${aboutCard}`;
 }

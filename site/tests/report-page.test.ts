@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { emptySnapshot } from '../src/lib/diagnostics';
+import {
+  buildSharedReport,
+  emptySnapshot,
+  makeProbe,
+} from '../src/lib/diagnostics';
 import { getDefaultModel, resolveWirelessSignature } from '../src/lib/models';
 import { renderReport } from '../src/ui/pages/report';
 import type { UiState } from '../src/ui/types';
@@ -39,6 +43,48 @@ function reportState(): UiState {
 }
 
 describe('report sharing card', () => {
+  it('puts the share card first so sharing is the first thing on the page', () => {
+    (globalThis as { window?: unknown }).window = {
+      MCHOSE_DIAGNOSTICS_CONFIG: { endpoint: 'https://diag.example.workers.dev' },
+    };
+
+    const html = renderReport(reportState());
+    const shareIndex = html.indexOf('Share this report');
+    const diagnosticsIndex = html.indexOf('Read-only check report');
+    expect(shareIndex).toBeGreaterThanOrEqual(0);
+    expect(diagnosticsIndex).toBeGreaterThan(shareIndex);
+  });
+
+  it('enables Share report only after a report exists and consent is ticked', () => {
+    (globalThis as { window?: unknown }).window = {
+      MCHOSE_DIAGNOSTICS_CONFIG: { endpoint: 'https://diag.example.workers.dev' },
+    };
+    const model = getDefaultModel();
+    const report = buildSharedReport({
+      transport: 'receiver',
+      model: resolveWirelessSignature(model.wirelessSignature),
+      probes: [makeProbe('signature', '0x05', 'pass', 6)],
+      snapshot: emptySnapshot(),
+      generatedAt: '2026-12-26T12:00:00.000Z',
+      browser: { family: 'Chrome', major: '143' },
+      os: 'macOS',
+    });
+
+    const waiting = reportState();
+    waiting.report = report;
+    let html = renderReport(waiting);
+    expect(html).toContain('id="share-report-button"');
+    expect(html).toMatch(/id="share-report-button"[^>]*disabled/);
+    expect(html).toContain('Tick the box to turn on sharing.');
+
+    const ready = reportState();
+    ready.report = report;
+    ready.consent = true;
+    html = renderReport(ready);
+    expect(html).toMatch(/id="share-report-button"(?![^>]*disabled)/);
+    expect(html).toContain('Ready to send — press Share report.');
+  });
+
   it('does not display the configured collector host', () => {
     (globalThis as { window?: unknown }).window = {
       MCHOSE_DIAGNOSTICS_CONFIG: { endpoint: 'https://diag.example.workers.dev' },

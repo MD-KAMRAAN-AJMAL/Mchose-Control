@@ -210,6 +210,10 @@ function headerHtml(): string {
   const connection = connectionChip(state);
   const mode = modeChip(state);
   const disabled = !state.device || isBusy();
+  const canShare =
+    Boolean(state.report) &&
+    state.sharingChoice !== 'off' &&
+    configuredEndpoint() !== null;
 
   return `<header class="workspace-header">
     <div class="page-heading">
@@ -220,6 +224,7 @@ function headerHtml(): string {
       ${mode ? `<span class="chip chip-${mode.tone}">${escapeHtml(mode.label)}</span>` : ''}
       <span class="chip chip-${connection.tone}">${escapeHtml(connection.label)}</span>
       <button type="button" class="btn btn-secondary btn-header" data-action="rescan" ${isBusy() ? 'disabled' : ''}>Check again</button>
+      ${canShare ? `<button type="button" class="btn btn-secondary btn-header" data-action="open-share" ${isBusy() ? 'disabled' : ''}>Share report</button>` : ''}
       <button type="button" class="btn btn-primary btn-header" data-action="sync" ${disabled ? 'disabled' : ''}>Read keyboard</button>
     </div>
   </header>`;
@@ -293,6 +298,8 @@ function renderNow(): void {
   const previousPage = app.dataset.page;
   const pageChanged = previousPage !== state.page;
   const modalWasOpen = Boolean(app.querySelector('.modal'));
+  const active = document.activeElement as HTMLElement | null;
+  const activeId = active && active.id && app.contains(active) ? active.id : '';
 
   app.dataset.page = state.page;
   app.innerHTML = `<div class="app-shell"${state.modal ? ' inert' : ''}>
@@ -308,6 +315,11 @@ function renderNow(): void {
 
   const nextScroll = app.querySelector<HTMLElement>('.page-scroll');
   if (nextScroll && !pageChanged) nextScroll.scrollTop = previousScroll;
+
+  if (!pageChanged && activeId && !state.modal) {
+    const nextFocus = document.getElementById(activeId);
+    if (nextFocus && app.contains(nextFocus)) nextFocus.focus({ preventScroll: true });
+  }
 
   const modal = app.querySelector<HTMLElement>('.modal');
   if (modal && (!modalWasOpen || !modal.contains(document.activeElement))) {
@@ -630,6 +642,36 @@ async function shareReport(): Promise<void> {
   renderImmediate();
 }
 
+function openShareFlow(): void {
+  state.page = 'report';
+  if (state.controlStatus === 'error' || state.controlStatus === 'warning') {
+    state.message = '';
+    state.controlStatus = 'idle';
+  }
+  try {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/report`);
+  } catch {
+    // History updates can fail in sandboxed frames; navigation still works locally.
+  }
+  renderImmediate();
+  const shareCardEl = document.querySelector<HTMLElement>('.share-card');
+  if (shareCardEl) {
+    const reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    shareCardEl.scrollIntoView({
+      block: 'center',
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    });
+  }
+  const target = state.consent
+    ? document.getElementById('share-report-button')
+    : document.getElementById('share-consent');
+  if (target && !(target as HTMLButtonElement).disabled) {
+    target.focus({ preventScroll: true });
+  }
+}
+
 function navigate(page: PageId): void {
   state.page = page;
   if (state.controlStatus === 'error' || state.controlStatus === 'warning') {
@@ -769,6 +811,9 @@ function handleClick(event: MouseEvent): void {
       break;
     case 'share-report':
       void shareReport();
+      break;
+    case 'open-share':
+      openShareFlow();
       break;
     default:
       break;

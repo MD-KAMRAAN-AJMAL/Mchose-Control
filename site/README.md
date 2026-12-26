@@ -93,10 +93,12 @@ model generator (`scripts/generate_models.py`).
 2. Choose **Connect keyboard** and grant WebHID access to a supported wired or
    2.4 GHz receiver device.
 3. Choose **Read keyboard** to run the read-only check. The Report
-   page shows each check and its simple summary, with buttons to copy or
-   download the report.
-4. Sharing is off unless a sharing service endpoint is configured and you
-   tick the consent checkbox yourself.
+   page opens with the Share card at the top, followed by each check and its
+   simple summary, with buttons to copy or download the report. Once a report
+   exists, a **Share report** shortcut also appears in the header on every page
+   and jumps straight to the consent box.
+4. Sharing is off unless a sharing service endpoint is configured, you tick the
+   consent checkbox yourself, and you press **Share report**.
 
 Without a connected keyboard, the app still lets you inspect the reference pages
 and read-only UI offline. The footer and header chips reflect the actual connection
