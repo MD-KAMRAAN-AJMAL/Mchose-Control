@@ -84,7 +84,7 @@ function emptyConnectCard(state: UiState): string {
         </div>
         <div class="muted-text">
           Connect a MCHOSE keyboard over its 2.4 GHz receiver or a USB-C cable, then grant WebHID access.
-          This browser tool is strictly read-only and does not support Bluetooth mode.
+          Bluetooth mode is not supported in the browser.
         </div>
         <div class="actions-row">
           ${button('Connect keyboard', 'connect', 'primary', '', state.webHidUnavailable !== null)}
