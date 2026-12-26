@@ -355,13 +355,13 @@ button,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 10px;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  box-shadow: var(--shadow-xs);
-  color: var(--text);
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  box-shadow: var(--shadow-md);
+  color: var(--white);
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
@@ -371,13 +371,14 @@ button,
 
 .readonly-icon {
   flex: none;
-  color: var(--accent);
+  color: var(--white);
 }
 
 .readonly-copy {
   font-size: 12px;
   line-height: 1.4;
-  color: var(--muted);
+  color: var(--text);
+  font-weight: 500;
 }
 
 .page-title {
