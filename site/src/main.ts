@@ -26,6 +26,15 @@ import {
 } from './lib/webhid';
 import { logoUrl } from './ui/assets';
 import { escapeAttr, escapeHtml } from './ui/components';
+import {
+  initialModal,
+  modalAfterUnsupported,
+  readPrivacyPrefs,
+  renderPrivacyModal,
+  renderUnsupportedModal,
+  writePrivacyPrefs,
+  type SharingChoice,
+} from './ui/modals';
 import { renderKeys } from './ui/pages/keys';
 import { renderLighting } from './ui/pages/lighting';
 import { renderMacros } from './ui/pages/macros';
@@ -84,6 +93,9 @@ function initialPage(): PageId {
   return raw in PAGE_META ? (raw as PageId) : 'overview';
 }
 
+const startupWebHidUnavailable = webHidUnavailableReason();
+const startupPrivacyPrefs = readPrivacyPrefs();
+
 let state: UiState = {
   page: initialPage(),
   connection: 'idle',
@@ -105,7 +117,10 @@ let state: UiState = {
   shareState: 'idle',
   shareMessage: '',
   shareId: null,
-  webHidUnavailable: webHidUnavailableReason(),
+  webHidUnavailable: startupWebHidUnavailable,
+  modal: initialModal(startupWebHidUnavailable, startupPrivacyPrefs),
+  sharingChoice: startupPrivacyPrefs.choice,
+  privacyAcknowledged: startupPrivacyPrefs.acknowledged,
 };
 
 let busy = false;
@@ -136,6 +151,9 @@ function readyMessage(): string {
   if (state.connection === 'connecting') return 'Waiting for WebHID permission…';
   if (state.connection === 'syncing') return 'Reading keyboard with fixed read-only requests…';
   if (state.controlStatus === 'error' || state.controlStatus === 'warning') return state.message;
+  if (state.webHidUnavailable && !state.device) {
+    return 'Read-only preview — use Chrome, Edge, or Opera to connect.';
+  }
   if (state.device && hasSnapshotData(state.snapshot)) {
     return state.message || 'Keyboard synced — read-only diagnostics.';
   }
@@ -231,8 +249,25 @@ function footerHtml(): string {
       <span class="footer-dot ${footer.dotTone}" aria-hidden="true"></span>
       <span class="footer-message">${escapeHtml(readyMessage())}</span>
     </div>
-    <span class="footer-badge ${footer.badgeTone}">${escapeHtml(footer.badge)}</span>
+    <div class="footer-right">
+      <button type="button" class="footer-link" data-action="open-privacy">Privacy &amp; data</button>
+      <span class="footer-badge ${footer.badgeTone}">${escapeHtml(footer.badge)}</span>
+    </div>
   </footer>`;
+}
+
+function modalHtml(): string {
+  if (state.modal === 'unsupported') {
+    return renderUnsupportedModal(state.webHidUnavailable ?? 'WebHID is unavailable in this browser.');
+  }
+  if (state.modal === 'privacy') {
+    return renderPrivacyModal({
+      choice: state.sharingChoice,
+      acknowledged: state.privacyAcknowledged,
+      endpoint: configuredEndpoint(),
+    });
+  }
+  return '';
 }
 
 function renderNow(): void {
@@ -243,9 +278,10 @@ function renderNow(): void {
   const previousScroll = scroll ? scroll.scrollTop : 0;
   const previousPage = app.dataset.page;
   const pageChanged = previousPage !== state.page;
+  const modalWasOpen = Boolean(app.querySelector('.modal'));
 
   app.dataset.page = state.page;
-  app.innerHTML = `<div class="app-shell">
+  app.innerHTML = `<div class="app-shell"${state.modal ? ' inert' : ''}>
     ${sidebarHtml()}
     <div class="workspace">
       ${headerHtml()}
@@ -254,10 +290,15 @@ function renderNow(): void {
       </main>
       ${footerHtml()}
     </div>
-  </div>`;
+  </div>${modalHtml()}`;
 
   const nextScroll = app.querySelector<HTMLElement>('.page-scroll');
   if (nextScroll && !pageChanged) nextScroll.scrollTop = previousScroll;
+
+  const modal = app.querySelector<HTMLElement>('.modal');
+  if (modal && (!modalWasOpen || !modal.contains(document.activeElement))) {
+    modal.focus({ preventScroll: true });
+  }
 }
 
 function render(): void {
@@ -550,7 +591,7 @@ function downloadReport(): void {
 async function shareReport(): Promise<void> {
   const endpoint = configuredEndpoint();
   const report = state.report;
-  if (!endpoint || !report || !state.consent || state.shareState === 'submitting') return;
+  if (state.sharingChoice === 'off' || !endpoint || !report || !state.consent || state.shareState === 'submitting') return;
   if (isSharedReportTooLarge(report)) {
     state.shareState = 'error';
     state.shareMessage = 'Report exceeds the collector size limit. Use Copy report or Download JSON instead.';
@@ -593,8 +634,49 @@ function navigate(page: PageId): void {
   renderImmediate();
 }
 
+function persistPrivacyChoice(choice: SharingChoice, acknowledged: boolean): void {
+  state.sharingChoice = choice;
+  state.privacyAcknowledged = acknowledged;
+  writePrivacyPrefs({ choice, acknowledged });
+}
+
+function dismissActiveModal(): void {
+  if (state.modal === 'unsupported') {
+    state.modal = modalAfterUnsupported({
+      choice: state.sharingChoice,
+      acknowledged: state.privacyAcknowledged,
+    });
+    renderImmediate();
+    return;
+  }
+  if (state.modal === 'privacy') {
+    // Closing preserves the current choice (default: manual-only, never automatic).
+    persistPrivacyChoice(state.sharingChoice, true);
+    state.modal = null;
+    renderImmediate();
+  }
+}
+
+function setSharingChoice(choice: SharingChoice): void {
+  persistPrivacyChoice(choice, true);
+  state.modal = null;
+  resetShare();
+  if (choice === 'off') {
+    state.message = 'Sharing is off on this browser. Nothing will be sent to a collector.';
+  } else if (configuredEndpoint() === null) {
+    state.message = 'Manual sharing allowed, but this deployment has no collector configured — reports stay local.';
+  } else {
+    state.message = 'Manual sharing allowed. Nothing is sent unless you tick consent and press Share report.';
+  }
+  renderImmediate();
+}
+
 function handleClick(event: MouseEvent): void {
   const target = event.target as Element | null;
+  if (target && target.classList.contains('modal-backdrop')) {
+    dismissActiveModal();
+    return;
+  }
   const actionEl = target?.closest<HTMLElement>('[data-action]') ?? null;
   if (!actionEl) return;
   if (actionEl.hasAttribute('disabled')) return;
@@ -605,6 +687,23 @@ function handleClick(event: MouseEvent): void {
       if (page && page in PAGE_META) navigate(page);
       break;
     }
+    case 'open-privacy':
+      state.modal = 'privacy';
+      renderImmediate();
+      break;
+    case 'dismiss-modal':
+      dismissActiveModal();
+      break;
+    case 'privacy-choice': {
+      const choice = actionEl.dataset.choice;
+      if (choice === 'off' || choice === 'manual') setSharingChoice(choice);
+      break;
+    }
+    case 'privacy-details':
+      persistPrivacyChoice(state.sharingChoice, true);
+      state.modal = null;
+      navigate('report');
+      break;
     case 'connect':
       void handleConnect();
       break;
@@ -676,6 +775,12 @@ async function boot(): Promise<void> {
   if (!app) return;
   app.addEventListener('click', handleClick);
   app.addEventListener('change', handleChange);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.modal) {
+      event.preventDefault();
+      dismissActiveModal();
+    }
+  });
   window.addEventListener('hashchange', () => {
     const page = initialPage();
     if (page !== state.page) {

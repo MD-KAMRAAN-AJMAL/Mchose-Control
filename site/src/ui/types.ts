@@ -7,6 +7,7 @@ import type {
 import type { DiagnosticsSnapshot } from '../lib/diagnostics';
 import type { ResolvedModel } from '../lib/models';
 import type { HidDeviceLike } from '../lib/webhid';
+import type { ModalId, SharingChoice } from './modals';
 
 export type PageId =
   | 'overview'
@@ -43,4 +44,7 @@ export interface UiState {
   shareMessage: string;
   shareId: string | null;
   webHidUnavailable: string | null;
+  modal: ModalId | null;
+  sharingChoice: SharingChoice;
+  privacyAcknowledged: boolean;
 }

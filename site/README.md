@@ -61,7 +61,7 @@ cd site
 npm install
 npm run dev        # Vite dev server on http://localhost:5173
 npm run typecheck  # App + Worker TypeScript checks
-npm test           # 106 Vitest tests across protocol, report, UI model logic and Worker
+npm test           # 115 Vitest tests across protocol, report, UI model logic and Worker
 npm run build      # Production static build in site/dist
 npm run preview    # Preview the built static site
 ```
@@ -80,6 +80,14 @@ model generator (`scripts/generate_models.py`).
 ### Browser usage
 
 1. Open the site in a Chromium browser over HTTPS or localhost.
+   - On an unsupported browser (Zen, Firefox, Safari) or an insecure address, a
+     clear **Browser not supported** dialog explains why WebHID is unavailable and
+     which browsers work, while the read-only preview stays inspectable.
+   - On first load, a **Privacy &amp; data** dialog explains what is and is never
+     collected, whether a collector is configured, and offers **Don&rsquo;t share my
+     data** (sharing off) or **Allow manual sharing**. The choice is remembered in
+     this browser under `mchose-control.webhid.privacy.v1` and can be changed
+     anytime from **Privacy &amp; data** in the footer.
 2. Choose **Connect keyboard** and grant WebHID access to a supported wired or
    2.4 GHz receiver device.
 3. Choose **Sync Keyboard** to run the fixed read-only probe sequence. The Report
@@ -202,7 +210,9 @@ Vite dev server. For CORS in local testing, set `ALLOWED_ORIGINS` to include
 ### Privacy disclosure
 
 The Report page lists collected and never-collected fields visibly before the
-consent checkbox. Nothing is submitted automatically:
+consent checkbox. Nothing is submitted automatically. Choosing **Don&rsquo;t share my
+data** in the first-load or footer dialog turns sharing off for this browser and
+hides the Share button; local Copy report and Download JSON remain available.
 
 - **Collected when you choose to share:** schema/site version, generated timestamp,
   browser family and major version, OS family, transport, overall pass/partial/fail
@@ -232,6 +242,8 @@ consent checkbox. Nothing is submitted automatically:
 - Shared report schema validation/rejection and report construction
 - WebHID transport wrapper read guards and runner flow using fake transports
 - Share client error/consent/endpoint behavior
+- Browser-support and privacy dialog sequencing, preference persistence, safe
+  storage fallback, and rendered disclosure copy
 - Worker handler: CORS, method/content-type/size limits, rate limiting, valid and
   invalid report storage, and D1-backed storage behavior
 

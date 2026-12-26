@@ -221,6 +221,23 @@ function shareCard(state: UiState): string {
   const endpoint = configuredEndpoint();
   const report = state.report;
 
+  if (state.sharingChoice === 'off') {
+    return card(
+      `${cardHeader(
+        'Share this report',
+        'Optional collector submission',
+        statusChip('Sharing off by you', 'muted'),
+      )}
+      <div class="share-choice-off">
+        <div class="share-choice-title">You chose not to share data</div>
+        <div class="privacy-text">Data sharing is turned off on this browser. Nothing can be sent to a collector — not automatically, and not from the Share button. Copy report and Download JSON still work locally whenever you need them.</div>
+      </div>
+      <div class="actions-row">
+        ${button('Change privacy choice', 'open-privacy', 'secondary')}
+      </div>`,
+    );
+  }
+
   if (!endpoint) {
     return card(
       `${cardHeader(
@@ -238,6 +255,7 @@ function shareCard(state: UiState): string {
       </div>
       <div class="actions-row">
         ${button('Share report', 'share-report', 'primary', '', true)}
+        ${button("Don't share my data", 'privacy-choice', 'secondary', 'data-choice="off"')}
       </div>`,
     );
   }
@@ -298,6 +316,7 @@ function shareCard(state: UiState): string {
     }
     <div class="actions-row">
       ${button(submitting ? 'Sharing…' : 'Share report', 'share-report', 'primary', '', shareDisabled)}
+      ${button("Don't share my data", 'privacy-choice', 'secondary', 'data-choice="off"', submitting)}
     </div>
     <div class="share-status ${statusClass}" role="status">${escapeHtml(statusText)}</div>`,
   );
