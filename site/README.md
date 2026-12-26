@@ -31,10 +31,12 @@ commands.
   retained, displayed, or included in shared reports.
 - **No serial numbers, keystrokes, or raw dumps.** The shareable report contains
   only bounded probe metadata, model resolution, and decoded snapshot summaries.
-- **UI actions that would change hardware are inert.** On the Key Mapping, Lighting,
-  Macros, Performance, and Profiles pages, local-only highlights and layer/slot
-  selection work for inspection, while write actions are rendered disabled with a
-  visible read-only notice.
+- **Read-only notice front and center.** A persistent banner at the top of every
+  page states that this browser tool is strictly read-only, and the first-load
+  privacy dialog leads with the same message. On the Key Mapping, Lighting, Macros,
+  Performance, and Profiles pages, local-only highlights and layer/slot selection
+  work for inspection, while write actions are rendered disabled with a visible
+  read-only notice.
 
 ### Hardware verification boundary
 

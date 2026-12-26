@@ -164,6 +164,10 @@ export function renderPrivacyModal(options: {
       ${choiceChip}
     </div>
     <p class="modal-desc" id="privacy-modal-desc">No account, no ads, no tracking, and no automatic uploads. Here is exactly how this tool handles your data — and you can switch sharing off completely below.</p>
+    <div class="modal-callout modal-callout-green">
+      <div class="modal-callout-title">Strictly read-only browser tool</div>
+      <div class="modal-callout-text">Nothing on your keyboard can be changed from this page. You can inspect keys, lighting, macros, and settings, but remapping and edits are disabled here — use the desktop app to change them.</div>
+    </div>
     <div class="modal-points">
       <div class="modal-point">
         <span class="modal-point-dot green" aria-hidden="true"></span>

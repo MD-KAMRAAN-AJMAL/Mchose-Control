@@ -256,6 +256,13 @@ function footerHtml(): string {
   </footer>`;
 }
 
+function readOnlyBannerHtml(): string {
+  return `<div class="readonly-banner" role="note" aria-label="Strictly read-only browser tool">
+    <svg class="readonly-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
+    <span><strong>This browser tool is strictly read-only.</strong> Inspect keys, lighting, macros, and settings without changing them — remapping and edits are disabled here. Use the desktop app to make changes.</span>
+  </div>`;
+}
+
 function modalHtml(): string {
   if (state.modal === 'unsupported') {
     return renderUnsupportedModal(state.webHidUnavailable ?? 'WebHID is unavailable in this browser.');
@@ -284,6 +291,7 @@ function renderNow(): void {
   app.innerHTML = `<div class="app-shell"${state.modal ? ' inert' : ''}>
     ${sidebarHtml()}
     <div class="workspace">
+      ${readOnlyBannerHtml()}
       ${headerHtml()}
       <main class="page-scroll" id="page-scroll">
         <div class="page-root">${pageHtml()}</div>

@@ -327,6 +327,27 @@ button,
   flex-direction: column;
 }
 
+.readonly-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 28px;
+  background: var(--accent);
+  color: var(--white);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.readonly-banner strong {
+  font-weight: 700;
+}
+
+.readonly-icon {
+  flex: none;
+  opacity: 0.95;
+}
+
 .workspace-header {
   flex: none;
   padding: 20px 28px 16px;
@@ -2512,6 +2533,11 @@ button[disabled] {
   .workspace-header {
     padding: 16px 16px 12px;
     flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .readonly-banner {
+    padding: 9px 16px;
     align-items: flex-start;
   }
 
