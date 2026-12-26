@@ -202,15 +202,15 @@ function summaryLine(state: UiState): string {
   const synced = perf !== null;
   let text: string;
   if (isCustom) {
-    text = `${name} · Brightness ${brightness} · Per-key colors`;
+    text = `${name} · Brightness ${brightness} · Key colors`;
   } else if (caps.multicolor) {
     text = `${name} · Brightness ${brightness} · ${
       perf?.lightingMulticolor ? 'Multi-color' : 'Single color'
     }`;
   } else if (activeMode === 0) {
-    text = 'Off · backlight disabled';
+    text = 'Off · lights are off';
   } else {
-    text = `${name} · Brightness ${brightness} · Built-in spectrum`;
+    text = `${name} · Brightness ${brightness} · Built-in colors`;
   }
   return `<div class="effect-summary"><span class="dot ${synced ? 'accent' : 'muted'}"></span><span>${escapeHtml(text)}</span></div>`;
 }
@@ -239,7 +239,7 @@ function brightnessCard(state: UiState): string {
   return card(
     `${cardHeader(
       'Brightness',
-      discrete ? 'Backlight level (1–9)' : 'Backlight level (0–100%)',
+      discrete ? 'Brightness level (1–9)' : 'Brightness level (0–100%)',
       statusChip(formatBrightness(model, activeBrightness), 'accent'),
     )}
     <div class="pill-row">
@@ -249,7 +249,7 @@ function brightnessCard(state: UiState): string {
     </div>
     ${
       activeMode === 0
-        ? '<div class="small-note">Backlight is off. Brightness applies once an effect is selected.</div>'
+        ? '<div class="small-note">The lights are off. Brightness applies once a lighting effect is on.</div>'
         : ''
     }`,
   );
@@ -265,8 +265,8 @@ function motionCard(state: UiState): string {
   const isCustom = customActive(perf, model);
   const hint =
     caps.speed && caps.multicolor
-      ? 'Animation speed (1–5) and color mode'
-      : 'Speed and color options for this effect';
+      ? 'How fast the effect moves and whether it uses one color or many'
+      : 'How fast the effect moves and how it is colored';
   const speedHtml = caps.speed
     ? `<div class="pill-row">${[0, 1, 2, 3, 4]
         .map((speed) => staticPill(String(speed + 1), activeSpeed === speed))
@@ -274,18 +274,18 @@ function motionCard(state: UiState): string {
     : '<div class="info-row">No speed control for this effect.</div>';
   const colorHtml = caps.multicolor
     ? `<div class="pill-row">
-        ${staticPill('Single Color', !activeMulti)}
-        ${staticPill('Multi-Color', activeMulti)}
+        ${staticPill('Single color', !activeMulti)}
+        ${staticPill('Multi-color', activeMulti)}
       </div>`
     : `<div class="info-row">${
         isCustom
-          ? 'Set individual key colors in Per-key RGB below.'
-          : 'Fixed color palette.'
+          ? 'Set individual key colors in Key colors below.'
+          : 'Colors are fixed for this effect.'
       }</div>`;
   return card(
-    `${cardHeader('Motion & Color', hint)}
+    `${cardHeader('Effect speed & color', hint)}
     <div class="field-block">${sectionLabel('SPEED')}${speedHtml}</div>
-    <div class="field-block">${sectionLabel('COLOR MODE')}${colorHtml}</div>`,
+    <div class="field-block">${sectionLabel('COLOR STYLE')}${colorHtml}</div>`,
   );
 }
 
@@ -298,7 +298,7 @@ function effectColorCard(state: UiState): string {
   return card(
     `${cardHeader(
       'Effect color',
-      'Switches to single-color mode.',
+      'Pick the color for this effect.',
       statusChip(activeMulti ? 'Multi-color' : 'Single color', activeMulti ? 'muted' : 'accent'),
     )}
     <div class="swatch-row">
@@ -315,7 +315,7 @@ function perKeyRgbCard(state: UiState): string {
   const isCustom = customActive(perf, model);
   const selectedLabel =
     model.layout.find((key) => key.slot === state.selectedLedSlot)?.label ??
-    `LED ${state.selectedLedSlot}`;
+    'Selected key';
   const ledSlot = Math.max(0, Math.min(model.ledCount - 1, state.selectedLedSlot));
   const layer = state.snapshot.keyLayers[state.selectedLayer] ?? null;
   const keyboard = renderKeyboard({
@@ -329,36 +329,36 @@ function perKeyRgbCard(state: UiState): string {
 
   return card(
     `${cardHeader(
-      'Per-key RGB',
-      'Pick a brush, then click a key',
-      statusChip(`${selectedLabel} · LED ${String(ledSlot).padStart(3, '0')}`, 'accent'),
+      'Key colors',
+      'Pick a color, then click a key to preview it',
+      statusChip(`Selected: ${selectedLabel}`, 'accent'),
     )}
     ${
       !isCustom
-        ? `<div class="soft-line"><span class="dot accent"></span><span>Painting a key switches the keyboard to Custom (Per-Key) mode.</span></div>`
+        ? `<div class="soft-line"><span class="dot accent"></span><span>In the desktop app, coloring a key turns on the Custom key colors effect.</span></div>`
         : ''
     }
     <div class="field-block">
-      ${sectionLabel('BRUSH')}
+      ${sectionLabel('COLOR')}
       <div class="swatch-row">
         ${BRUSHES.map((swatch) => swatchButton(swatch, state.rgbBrush === swatch.hex, 'select-brush')).join('')}
       </div>
     </div>
     ${hairline()}
     <div class="actions-row">
-      ${staticButton('Paint on click · Off', 'secondary')}
-      ${staticButton(`Paint ${selectedLabel}`, 'primary')}
-      ${staticButton('Paint All Keys', 'secondary')}
-      ${staticButton('Clear All', 'danger')}
+      ${staticButton('Color on click · Off', 'secondary')}
+      ${staticButton(`Color ${selectedLabel}`, 'primary')}
+      ${staticButton('Color all keys', 'secondary')}
+      ${staticButton('Clear all', 'danger')}
     </div>
     <div class="actions-row">
-      ${sectionLabel('LED INDEX')}
-      ${button('− LED', 'led-prev', 'secondary')}
-      ${statusChip(`LED ${String(ledSlot).padStart(3, '0')}`, 'accent')}
-      ${button('+ LED', 'led-next', 'secondary')}
+      ${sectionLabel('MOVE BETWEEN KEYS')}
+      ${button('Previous key', 'led-prev', 'secondary')}
+      ${statusChip(selectedLabel, 'accent')}
+      ${button('Next key', 'led-next', 'secondary')}
     </div>
     ${notice(
-      'Click a key to select its LED slot, or use − LED / + LED. Painting and clearing LEDs are disabled in this read-only browser tool; choosing a brush only changes the local preview highlight.',
+      'Click a key to see its light color, or use Previous key / Next key. Coloring and clearing keys are only available in the desktop app; choosing a color here only changes the preview highlight.',
       'muted',
     )}
     <div class="keyboard-scroll center">${keyboard}</div>`,
@@ -385,7 +385,7 @@ export function renderLighting(state: UiState): string {
     .join('');
 
   const effectCard = card(
-    `${cardHeader('Lighting effect', 'Choose a lighting effect', summaryLine(state))}
+    `${cardHeader('Lighting effect', 'Choose the effect you want to see', summaryLine(state))}
     <div class="effect-grid">${tiles}</div>`,
   );
 

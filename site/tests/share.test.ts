@@ -141,19 +141,19 @@ describe('submitSharedReport', () => {
       submitSharedReport('https://c.example', sampleReport(), async () =>
         new Response('not json', { status: 201 }),
       ),
-    ).rejects.toThrow(/non-JSON/);
+    ).rejects.toThrow(/unexpected answer/);
 
     await expect(
       submitSharedReport('https://c.example', sampleReport(), async () =>
         jsonResponse(201, { ok: false, id: 'rpt_1' }),
       ),
-    ).rejects.toThrow(/unexpected response/);
+    ).rejects.toThrow(/unexpected answer/);
 
     await expect(
       submitSharedReport('https://c.example', sampleReport(), async () =>
         jsonResponse(201, { ok: true, id: '' }),
       ),
-    ).rejects.toThrow(/unexpected response/);
+    ).rejects.toThrow(/unexpected answer/);
   });
 
   it('maps network failures and size-limit responses to readable errors', async () => {
@@ -161,32 +161,29 @@ describe('submitSharedReport', () => {
       submitSharedReport('https://c.example', sampleReport(), async () => {
         throw new TypeError('Failed to fetch');
       }),
-    ).rejects.toThrow(/Could not reach the diagnostics collector: Failed to fetch/);
+    ).rejects.toThrow(/Couldn&#39;t reach the sharing service|Couldn't reach the sharing service/);
 
     await expect(
       submitSharedReport('https://c.example', sampleReport(), async () =>
         jsonResponse(413, { ok: false, error: 'too big' }),
       ),
-    ).rejects.toThrow(/exceeds the collector size limit \(16 KiB\)/);
+    ).rejects.toThrow(/too large to share/);
   });
 
-  it('maps collector error statuses with and without JSON detail', async () => {
-    const cases: Array<[number, string, RegExp]> = [
-      [400, '{"ok":false,"error":"Report failed schema validation."}', /rejected the report: Report failed schema validation/],
-      [400, 'plain text', /rejected the report\.$/],
-      [403, '{"ok":false,"error":"Origin not allowed."}', /refused this site origin: Origin not allowed/],
-      [403, 'nope', /refused this site origin\.$/],
-      [415, '{"ok":false,"error":"Content-Type must be application/json."}', /requires application\/json/],
-      [429, '{"ok":false,"error":"Rate limit exceeded. Try again later."}', /rate limit reached: Rate limit exceeded/],
-      [429, 'not json', /rate limit reached\. Wait a while/],
-      [503, '{"ok":false,"error":"Collector storage is not configured."}', /storage is unavailable: Collector storage is not configured/],
-      [503, 'not json', /storage is not configured\.$/],
-      [500, '{"ok":false,"errors":["first detail"]}', /HTTP 500\): first detail/],
-      [500, 'not json', /HTTP 500\)\.$/],
+  it('maps sharing-service error statuses to readable messages', async () => {
+    const cases: Array<[number, RegExp]> = [
+      [400, /couldn't accept this report\. Please try again\.$/],
+      [403, /isn't allowed from this page right now\.$/],
+      [415, /couldn't read this report\. Please try again\.$/],
+      [429, /Too many shares from this network\./],
+      [503, /isn't available right now\. Please try again later\.$/],
+      [500, /couldn't accept this report\. Please try again later\.$/],
     ];
-    for (const [status, body, pattern] of cases) {
+    for (const [status, pattern] of cases) {
       await expect(
-        submitSharedReport('https://c.example', sampleReport(), async () => new Response(body, { status })),
+        submitSharedReport('https://c.example', sampleReport(), async () =>
+          new Response('{"error":"internal"}', { status }),
+        ),
       ).rejects.toThrow(pattern);
     }
   });

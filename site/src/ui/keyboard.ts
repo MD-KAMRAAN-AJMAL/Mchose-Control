@@ -29,6 +29,26 @@ function currentRecord(layer: KeyLayerInfo | null, key: PhysicalKey): Uint8Array
   return layer.bytes.slice(start, start + 4);
 }
 
+function ledColorLabel(rgb: readonly [number, number, number]): string {
+  if (rgb[0] === 0 && rgb[1] === 0 && rgb[2] === 0) return 'Light off';
+  const named: ReadonlyArray<[string, readonly [number, number, number]]> = [
+    ['Red', [255, 0, 0]],
+    ['Orange', [255, 130, 0]],
+    ['Yellow', [255, 230, 0]],
+    ['Green', [0, 255, 0]],
+    ['Cyan', [0, 255, 255]],
+    ['Blue', [0, 83, 255]],
+    ['Purple', [170, 0, 255]],
+    ['Pink', [255, 0, 170]],
+    ['White', [255, 255, 255]],
+  ];
+  const match = named.find(
+    (entry) =>
+      entry[1][0] === rgb[0] && entry[1][1] === rgb[1] && entry[1][2] === rgb[2],
+  );
+  return match ? `${match[0]} light` : 'Custom light color';
+}
+
 function renderKey(
   key: PhysicalKey,
   opts: KeyboardRenderOptions,
@@ -73,7 +93,7 @@ function renderKey(
   const target = mode === 'rgb' ? 'led' : 'key';
   const title =
     mode === 'rgb' && led
-      ? `${key.label} · LED ${String(key.slot).padStart(3, '0')} · ${led.hex}`
+      ? `${key.label} · ${ledColorLabel(led.rgb)}`
       : sublabel
         ? `${key.label} · ${sublabel}`
         : key.label;

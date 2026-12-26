@@ -150,7 +150,7 @@ export function makeProbe(
     result.error = truncateError(fields.error, 300);
   }
   if (result.status === 'fail' && !result.error) {
-    result.error = 'Probe failed without a diagnostic message.';
+    result.error = 'This check could not be completed.';
   }
   return result;
 }
@@ -275,7 +275,7 @@ export function buildSharedReport(input: DiagnosticsInput): SharedDiagnosticRepo
     return found ? [found] : [];
   });
   if (probes.length === 0) {
-    throw new Error('Run a read-only keyboard sync before creating a report.');
+    throw new Error('Read your keyboard before creating a report.');
   }
   const report: SharedDiagnosticReport = {
     schemaVersion: REPORT_SCHEMA_VERSION,
@@ -298,7 +298,11 @@ export function buildSharedReport(input: DiagnosticsInput): SharedDiagnosticRepo
   };
   const validated = validateSharedReport(report);
   if (!validated.ok) {
-    throw new Error(`Generated report failed schema validation: ${validated.errors[0] ?? 'invalid'}`);
+    throw new Error(
+      `The report could not be created because some information was missing${
+        validated.errors[0] ? `: ${validated.errors[0]}` : '.'
+      }`,
+    );
   }
   return validated.report;
 }
@@ -318,47 +322,47 @@ export function isSharedReportTooLarge(report: SharedDiagnosticReport): boolean 
 /** Human-readable disclosure used by the visible consent panel. */
 export const REPORT_COLLECTED_FIELDS: ReadonlyArray<{ group: string; fields: string[] }> = [
   {
-    group: 'Environment',
+    group: 'App and browser',
     fields: [
-      'schema version, site version, generated timestamp',
-      'browser family (Chrome, Edge, Opera, Chromium, other, unknown) and major version',
-      'operating system family (macOS, Windows, Linux, ChromeOS, Android, iOS, other, unknown)',
+      'when the report was made and which version of this page made it',
+      'browser name (Chrome, Edge, Opera, Chromium, other, or unknown) and major version',
+      'operating system type (macOS, Windows, Linux, ChromeOS, Android, iOS, other, or unknown)',
     ],
   },
   {
-    group: 'Connection & model',
+    group: 'Connection and keyboard model',
     fields: [
-      'transport (2.4 GHz receiver or USB-C wired) and overall report status',
-      'registered model id, display name, verified flag, detection source, detected flag',
-      'first six signature bytes as hex when a wireless signature was read',
+      'how the keyboard is connected (2.4 GHz receiver or USB-C) and whether the checks worked',
+      'the keyboard model name, whether it is officially tested, and how the page identified it',
+      'a short wireless code that identifies the keyboard model',
     ],
   },
   {
-    group: 'Probe results (no raw payloads)',
+    group: 'Check results (no full copies of keyboard data)',
     fields: [
-      'probe id and command label (for example "0x44" or "feature 0x84")',
-      'pass / fail / skipped status, expected and received byte counts',
-      'expected and received packet counts, attempts, elapsed milliseconds',
-      'short error message when a probe failed',
+      'which check ran and a short label for it',
+      'whether each check worked and how long it took',
+      'how much of the reply arrived, how many parts it came in, and how many tries it took',
+      'a short error message when a check failed',
     ],
   },
   {
-    group: 'Decoded snapshot',
+    group: 'Summary of what was read',
     fields: [
-      'battery: raw percent value, raw status byte, charging and full booleans',
-      'performance: effect name/mode, brightness raw value and label, lighting speed, multicolor, polling rate, latency, Win lock, sleep raw value/minutes, Mac mode raw value/active',
-      'lighting colors: mode and #rrggbb color for color-capable effect slots',
-      'key layers: layer number, populated record count, total records, slot indices containing the default HID A record',
-      'per-key RGB: non-zero LED count, LED count, first 16 non-zero LED indices and #rrggbb colors',
-      'macro table: entry count only',
+      'battery: percentage, charging status, and whether it is full',
+      'settings: lighting effect, brightness, speed, colors, polling rate, response speed, Windows key lock, sleep time, and Mac or Windows mode',
+      'lighting colors: effect names and color values',
+      'key actions: how many keys do something in each key group (Default, Fn, and Fn2) and which keys currently act as A',
+      'key light colors: how many lights are on and a few of their colors',
+      'macros: how many are saved (names and key sequences are never included)',
     ],
   },
 ];
 
 export const REPORT_NOT_COLLECTED: readonly string[] = [
-  'Device serial numbers, USB paths, or unique hardware identifiers',
-  'Keystrokes, typed text, or keyboard input reports',
-  'Macro names, event contents, timings, or raw macro table bytes',
-  'Full raw protocol dumps, configuration backups, or write-capable payloads',
-  'Cookies, advertising identifiers, or cross-site tracking data',
+  'Device serial numbers, USB connection paths, or unique hardware IDs',
+  'What you type or any keyboard input',
+  'Macro names, steps, timing, or full copies of macro data',
+  'Full copies of keyboard data or anything that could change settings',
+  'Cookies, advertising IDs, or tracking across other sites',
 ];

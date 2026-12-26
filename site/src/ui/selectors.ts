@@ -59,9 +59,9 @@ export type ChipTone = 'green' | 'amber' | 'accent' | 'muted' | 'red';
 export function connectionChip(state: UiState): { label: string; tone: ChipTone } {
   if (!state.device) return { label: 'Not connected', tone: 'muted' };
   if (state.connection === 'connecting') return { label: 'Connecting', tone: 'accent' };
-  if (state.connection === 'syncing') return { label: 'Syncing', tone: 'accent' };
+  if (state.connection === 'syncing') return { label: 'Reading…', tone: 'accent' };
   if (state.controlStatus === 'error' && !hasSnapshotData(state.snapshot)) {
-    return { label: 'Sync incomplete', tone: 'amber' };
+    return { label: "Couldn't read keyboard", tone: 'amber' };
   }
   if (!hasSnapshotData(state.snapshot)) return { label: 'Connected', tone: 'accent' };
   if (state.transport === 'wired') return { label: 'USB-C wired', tone: 'green' };
@@ -79,7 +79,7 @@ export function modeChip(state: UiState): { label: string; tone: ChipTone } | nu
 export function connectionLabel(state: UiState): string {
   if (state.transport === 'receiver') return '2.4 GHz receiver';
   if (state.transport === 'wired') return 'USB-C wired';
-  return state.deviceLabel ?? 'No transport selected';
+  return state.deviceLabel ?? 'Not connected';
 }
 
 export function osModeLabel(macActive: boolean): string {
@@ -124,8 +124,9 @@ export function selectedLedKey(state: UiState) {
 }
 
 export function formatElapsed(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 1000) return 'under a second';
+  const seconds = ms / 1000;
+  return seconds === 1 ? '1 second' : `${seconds.toFixed(1)} seconds`;
 }
 
 export interface SidebarSummary {
@@ -148,7 +149,7 @@ export function sidebarSummary(state: UiState): SidebarSummary {
         : 'Connected'
       : hasSnapshotData(state.snapshot)
         ? (batteryLinkSummary(state) ?? '2.4 GHz')
-        : '2.4 GHz · syncing';
+        : '2.4 GHz · reading';
   const mode = perf ? osModeShort(mac) : '—';
   const dotTone =
     state.controlStatus === 'error' && !hasSnapshotData(state.snapshot) ? 'amber' : 'green';
@@ -167,11 +168,11 @@ export function footerSummary(state: UiState): FooterSummary {
   }
   switch (state.controlStatus) {
     case 'ok':
-      return { dotTone: 'green', badge: 'Verified', badgeTone: 'green' };
+      return { dotTone: 'green', badge: 'All good', badgeTone: 'green' };
     case 'warning':
-      return { dotTone: 'amber', badge: 'Review warnings', badgeTone: 'amber' };
+      return { dotTone: 'amber', badge: 'Some things missing', badgeTone: 'amber' };
     case 'error':
-      return { dotTone: 'red', badge: 'Action failed', badgeTone: 'red' };
+      return { dotTone: 'red', badge: 'Try again', badgeTone: 'red' };
     case 'busy':
       return { dotTone: 'accent', badge: 'In progress', badgeTone: 'accent' };
     default:

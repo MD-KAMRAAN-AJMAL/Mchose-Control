@@ -76,21 +76,21 @@ describe('modal sequencing', () => {
 describe('modal rendering', () => {
   it('explains an unsupported browser clearly without overclaiming support', () => {
     const html = renderUnsupportedModal(
-      'This browser does not expose WebHID (navigator.hid). Use a desktop Chromium browser such as Chrome, Edge, or Opera.',
+      "This browser can't connect to a keyboard. Use desktop Chrome, Edge, or Opera.",
     );
     expect(html).toContain('Browser not supported');
     expect(html).toContain("This browser can&#39;t read your keyboard");
-    expect(html).toContain('Zen, Firefox, and Safari do not support it');
+    expect(html).toContain('This browser can&#39;t connect to a MCHOSE keyboard. Firefox, Safari, and Zen don&#39;t let web pages talk to keyboards');
     expect(html).toContain('Google Chrome, Microsoft Edge, or Opera');
     expect(html).toContain('data-action="dismiss-modal"');
   });
 
   it('explains the insecure-context case separately', () => {
     const html = renderUnsupportedModal(
-      'WebHID requires a secure context. Open this site over HTTPS or from localhost.',
+      'This page needs a secure connection (HTTPS or localhost) before it can connect to your keyboard.',
     );
     expect(html).toContain('Open this page securely to connect');
-    expect(html).toContain('Use https:// or localhost');
+    expect(html).toContain('Use a secure address');
   });
 
   it('renders a human-readable privacy dialog in local-only mode', () => {
@@ -105,7 +105,7 @@ describe('modal rendering', () => {
     expect(html).toContain('You can inspect your keyboard');
     expect(html).toContain('Never collected');
     expect(html).toContain('Keystrokes, serial numbers, macro names or sequences');
-    expect(html).toContain('Local-only right now');
+    expect(html).toContain('Stays in your browser');
     expect(html).toContain("Don&#39;t share my data");
     expect(html).toContain('Allow manual sharing');
     expect(html).toContain('No choice saved yet');
@@ -121,16 +121,16 @@ describe('modal rendering', () => {
     expect(accepted).toContain('Nothing is sent without your consent');
   });
 
-  it('renders current and configured-collector copy honestly', () => {
+  it('renders current and configured-sharing copy honestly', () => {
     const html = renderPrivacyModal({
       choice: 'off',
       acknowledged: true,
       endpoint: 'https://diag.example.workers.dev',
     });
     expect(html).toContain('Sharing is off');
-    expect(html).toContain('Current choice: sharing is off on this browser.');
+    expect(html).toContain('Current choice: sharing is off in this browser.');
     expect(html).toContain('diag.example.workers.dev');
-    expect(html).toContain('IP address');
+    expect(html).toContain('internet address');
     expect(html).toContain('data-choice="off"');
     expect(html).toContain('data-choice="manual"');
     expect(html).toContain('data-action="privacy-details"');

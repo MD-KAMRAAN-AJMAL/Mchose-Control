@@ -200,12 +200,12 @@ export function effectName(mode: number, model: ModelSpec, lightType = 0): strin
     case 17:
       return 'Bloom';
     default:
-      return 'Unknown';
+      return 'Other lighting effect';
   }
 }
 
 export function effectLabel(mode: number, model: ModelSpec, lightType = 0): string {
-  if (isCustomEffect(mode, model, lightType)) return 'Custom (Per-Key)';
+  if (isCustomEffect(mode, model, lightType)) return 'Custom key colors';
   return effectName(mode, model, lightType);
 }
 
@@ -239,14 +239,14 @@ export function brightnessPresets(model: ModelSpec): number[] {
 
 export function formatBrightness(model: ModelSpec, value: number): string {
   if (model.usesDiscreteBrightness) {
-    return value >= 1 && value <= 9 ? `${value} / 9` : `${value} (raw)`;
+    return value >= 1 && value <= 9 ? `${value} / 9` : `${value} (saved level)`;
   }
   return `${value}%`;
 }
 
 export function formatBrightnessCompact(model: ModelSpec, value: number): string {
   if (model.usesDiscreteBrightness) {
-    return value >= 1 && value <= 9 ? `${value}/9` : `${value} (raw)`;
+    return value >= 1 && value <= 9 ? `${value}/9` : `${value} (saved)`;
   }
   return `${value}%`;
 }
@@ -260,19 +260,19 @@ export function validatePerformanceBlock(
   model: ModelSpec,
 ): string | null {
   if (block.length !== model.perfLen) {
-    return `Unexpected performance block size ${block.length} (expected ${model.perfLen}).`;
+    return 'Your keyboard sent an unexpected amount of settings data, so the settings could not be read.';
   }
   const fixAt = model.perfLen - 2;
   if (block[fixAt] !== 0x5a || block[fixAt + 1] !== 0xa5) {
-    return 'This keyboard did not return the verified performance-block signature.';
+    return "Your keyboard sent settings data this page doesn't recognize.";
   }
   if (block.length <= model.perfLightMode) {
-    return 'Performance block is too short for the lightMode field.';
+    return 'The settings data from your keyboard is incomplete.';
   }
   const mode = block[model.perfLightMode]!;
   const slot = lightSlot(model, mode);
   if (slot !== null && slot < block.length && block[slot]! > 100) {
-    return `Brightness value ${block[slot]} is outside the supported 0–100 range.`;
+    return "Your keyboard reported a brightness level this page doesn't understand.";
   }
   return null;
 }
@@ -285,7 +285,7 @@ export interface BatteryInfo {
 }
 
 export function decodeBattery(block: Uint8Array): BatteryInfo {
-  if (block.length < 2) throw new Error('Battery response was shorter than expected.');
+  if (block.length < 2) throw new Error('The keyboard sent an incomplete battery reading.');
   const rawPercent = block[0]!;
   const statusRaw = block[1]!;
   return {
@@ -420,7 +420,7 @@ export interface RgbSummary {
 
 export function summarizeRgb(rgb: Uint8Array, model: ModelSpec): RgbSummary {
   if (rgb.length < model.rgbLen) {
-    throw new Error(`RGB block returned ${rgb.length} bytes; expected ${model.rgbLen}.`);
+    throw new Error('The keyboard sent an incomplete key-color reading.');
   }
   const leds = decodeLedColors(rgb, model);
   const nonZero = leds.filter((led) => led.rgb.some((channel) => channel !== 0));
@@ -448,9 +448,7 @@ export function decodeKeyLayer(
 ): KeyLayerInfo {
   const tableLen = model.keyTableLen;
   if (payload.length < tableLen) {
-    throw new Error(
-      `Key layer ${layer} returned ${payload.length} bytes; expected at least ${tableLen} for ${model.displayName}.`,
-    );
+    throw new Error('The keyboard sent an incomplete key reading.');
   }
   const bytes = payload.slice(0, tableLen);
   const records: Uint8Array[] = [];
@@ -533,32 +531,39 @@ const BASIC_HID: Record<number, string> = {
 export function describeKeyBinding(record: Uint8Array): KeyBindingDescription {
   const hex = [...record].map((byte) => byte.toString(16).padStart(2, '0')).join(' ');
   if (record.every((byte) => byte === 0)) {
-    return { kind: 'unassigned', label: 'Unassigned', detail: 'No action is stored in this slot.', hex };
+    return { kind: 'unassigned', label: 'No action', detail: 'Nothing is assigned to this key here.', hex };
   }
   if (record[0] === 0 && record[1] === 0 && record[2] === 0) {
     const usage = record[3] ?? 0;
     const name = BASIC_HID[usage];
     return {
       kind: 'hid',
-      label: name ? `HID ${name}` : `HID usage 0x${usage.toString(16).padStart(2, '0')}`,
-      detail: `Standard keyboard usage 0x${usage.toString(16).padStart(2, '0')}.`,
+      label: name ?? 'Key press',
+      detail: name
+        ? `Acts as the ${name} key.`
+        : "This key presses something this preview can't name yet.",
       hex,
     };
   }
   if (record[0] === 0x03) {
     const mode = record[1] ?? 0;
-    const modeLabel = mode === 1 ? 'Once' : mode === 2 ? 'Toggle' : mode === 4 ? 'Hold' : `Mode ${mode}`;
+    const detail =
+      mode === 2
+        ? 'Starts or stops the saved macro each time you press the key.'
+        : mode === 4
+          ? 'Keeps playing the saved macro while you hold the key.'
+          : 'Plays the saved macro once each time you press the key.';
     return {
       kind: 'macro',
-      label: `Macro index ${record[3] ?? 0}`,
-      detail: `Playback trigger: ${modeLabel}.`,
+      label: 'Saved macro',
+      detail,
       hex,
     };
   }
   return {
     kind: 'custom',
-    label: 'Custom action record',
-    detail: 'Raw record is shown in the read-only inspector.',
+    label: 'Other action',
+    detail: "This key uses an action this preview can't describe yet.",
     hex,
   };
 }

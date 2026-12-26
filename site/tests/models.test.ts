@@ -170,14 +170,14 @@ describe('lighting metadata and capabilities', () => {
     expect(supportsMode(G75, 21)).toBe(true);
     expect(supportsMode(G75, 6)).toBe(false);
     expect(effectName(15, G75)).toBe('Pinwheel');
-    expect(effectLabel(21, G75)).toBe('Custom (Per-Key)');
+    expect(effectLabel(21, G75)).toBe('Custom key colors');
     expect(isCustomEffect(21, G75)).toBe(true);
     expect(isCustomEffect(18, G75)).toBe(false);
     // Live G75 Pro hardware reports lightType=1 with lightMode=18.
     expect(isCustomEffect(18, G75, 1)).toBe(true);
-    expect(effectName(18, G75)).toBe('Unknown');
+    expect(effectName(18, G75)).toBe('Other lighting effect');
     expect(effectName(18, G75, 1)).toBe('Custom');
-    expect(effectLabel(18, G75, 1)).toBe('Custom (Per-Key)');
+    expect(effectLabel(18, G75, 1)).toBe('Custom key colors');
     expect(lightingCapabilities(G75, 15)).toEqual({
       brightness: false,
       speed: false,
@@ -213,7 +213,7 @@ describe('lighting metadata and capabilities', () => {
     expect(brightnessPresets(G75)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(brightnessPresets(DLX)).toEqual([0, 20, 40, 60, 80, 100]);
     expect(formatBrightness(G75, 9)).toBe('9 / 9');
-    expect(formatBrightness(G75, 100)).toBe('100 (raw)');
+    expect(formatBrightness(G75, 100)).toBe('100 (saved level)');
     expect(formatBrightnessCompact(G75, 9)).toBe('9/9');
     expect(formatBrightness(DLX, 60)).toBe('60%');
     expect(formatSleep(0)).toBe('Never');
@@ -235,7 +235,7 @@ describe('block decoding', () => {
       charging: true,
       full: false,
     });
-    expect(() => decodeBattery(Uint8Array.from([64]))).toThrow(/shorter/);
+    expect(() => decodeBattery(Uint8Array.from([64]))).toThrow(/incomplete battery reading/);
   });
 
   it('validates and decodes the G75 Pro performance block at model offsets', () => {
@@ -277,7 +277,7 @@ describe('block decoding', () => {
 
     const plain = decodePerformance(perfBlock(G75, { lightMode: 18, lightType: 0 }), G75);
     expect(plain.isCustom).toBe(false);
-    expect(plain.effectName).toBe('Unknown');
+    expect(plain.effectName).toBe('Other lighting effect');
 
     const schemaCustom = decodePerformance(perfBlock(G75, { lightMode: 21, lightType: 0 }), G75);
     expect(schemaCustom.isCustom).toBe(true);
@@ -304,15 +304,15 @@ describe('block decoding', () => {
   });
 
   it('rejects performance blocks with wrong size, signature, or out-of-range brightness', () => {
-    expect(validatePerformanceBlock(new Uint8Array(127), G75)).toMatch(/Unexpected performance block size/);
+    expect(validatePerformanceBlock(new Uint8Array(127), G75)).toMatch(/unexpected amount of settings data/);
     const noSig = perfBlock(G75);
     noSig[127] = 0;
-    expect(validatePerformanceBlock(noSig, G75)).toMatch(/signature/);
+    expect(validatePerformanceBlock(noSig, G75)).toMatch(/doesn't recognize/);
     const tooBright = perfBlock(G75);
     tooBright[84] = 101;
-    expect(validatePerformanceBlock(tooBright, G75)).toMatch(/outside the supported 0–100 range/);
-    expect(() => decodePerformance(new Uint8Array(127), G75)).toThrow(/Unexpected performance block size/);
-    expect(() => decodePerformance(new Uint8Array(128), G75)).toThrow(/signature/);
+    expect(validatePerformanceBlock(tooBright, G75)).toMatch(/brightness level this page doesn't understand/);
+    expect(() => decodePerformance(new Uint8Array(127), G75)).toThrow(/unexpected amount of settings data/);
+    expect(() => decodePerformance(new Uint8Array(128), G75)).toThrow(/doesn't recognize/);
   });
 
   it('decodes effect colors using model color slots', () => {
@@ -347,7 +347,7 @@ describe('block decoding', () => {
       [10, '#000080'],
     ]);
     expect(summary.leds).toHaveLength(126);
-    expect(() => summarizeRgb(new Uint8Array(10), G75)).toThrow(/RGB block returned/);
+    expect(() => summarizeRgb(new Uint8Array(10), G75)).toThrow(/incomplete key-color reading/);
   });
 
   it('decodes key layers with per-model record counts', () => {
@@ -361,7 +361,7 @@ describe('block decoding', () => {
     expect(layer.aRecordSlots).toEqual([9]);
     expect(layer.records).toHaveLength(96);
     expect(layer.bytes).toHaveLength(384);
-    expect(() => decodeKeyLayer(new Uint8Array(10), 0, G75)).toThrow(/at least 384/);
+    expect(() => decodeKeyLayer(new Uint8Array(10), 0, G75)).toThrow(/incomplete key reading/);
 
     const g87Table = new Uint8Array(408);
     const g87 = getModel('G87')!;
@@ -370,26 +370,28 @@ describe('block decoding', () => {
     expect(g87Layer.populated).toBe(0);
   });
 
-  it('describes raw key-binding records without guessing unknown actions', () => {
+  it('describes key-binding records in plain language without guessing unknown actions', () => {
     expect(describeKeyBinding(Uint8Array.from([0, 0, 0, 0]))).toMatchObject({
       kind: 'unassigned',
-      label: 'Unassigned',
+      label: 'No action',
     });
     expect(describeKeyBinding(Uint8Array.from([0, 0, 0, 4]))).toMatchObject({
       kind: 'hid',
-      label: 'HID A',
+      label: 'A',
+      detail: 'Acts as the A key.',
     });
     expect(describeKeyBinding(Uint8Array.from([0, 0, 0, 0x2c]))).toMatchObject({
       kind: 'hid',
-      label: 'HID Space',
+      label: 'Space',
+      detail: 'Acts as the Space key.',
     });
     expect(describeKeyBinding(Uint8Array.from([3, 2, 1, 7]))).toMatchObject({
       kind: 'macro',
-      label: 'Macro index 7',
-      detail: 'Playback trigger: Toggle.',
+      label: 'Saved macro',
+      detail: 'Starts or stops the saved macro each time you press the key.',
     });
     expect(describeKeyBinding(Uint8Array.from([3, 4, 1, 0]))).toMatchObject({
-      detail: 'Playback trigger: Hold.',
+      detail: 'Keeps playing the saved macro while you hold the key.',
     });
     expect(describeKeyBinding(Uint8Array.from([8, 0, 0, 0]))).toMatchObject({ kind: 'custom' });
   });

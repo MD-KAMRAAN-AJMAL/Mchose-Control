@@ -36,7 +36,7 @@ function batteryPanel(state: UiState): string {
   let value = '—';
   let valueClass = 'battery-value muted';
   let bar = batteryBar(0, 'green');
-  let caption = 'Sync to read battery level';
+  let caption = 'Read keyboard to see the battery level';
   let captionClass = 'battery-caption';
 
   if (state.transport === 'wired' && hasSnapshotData(state.snapshot)) {
@@ -56,7 +56,7 @@ function batteryPanel(state: UiState): string {
     caption = 'Reading battery level…';
     captionClass = 'battery-caption accent';
   } else if (failed) {
-    caption = 'Could not read battery level';
+    caption = "Couldn't read the battery level";
     captionClass = 'battery-caption amber';
   }
 
@@ -83,12 +83,12 @@ function emptyConnectCard(state: UiState): string {
           ${overviewPill('Disconnected', 'muted')}
         </div>
         <div class="muted-text">
-          Connect a MCHOSE keyboard over its 2.4 GHz receiver or a USB-C cable, then grant WebHID access.
-          Bluetooth mode is not supported in the browser.
+          Connect a MCHOSE keyboard with its 2.4 GHz receiver or a USB-C cable, then allow this page to access it.
+          Bluetooth isn't supported in the browser.
         </div>
         <div class="actions-row">
           ${button('Connect keyboard', 'connect', 'primary', '', state.webHidUnavailable !== null)}
-          ${navButton('Open diagnostics', 'report', 'secondary')}
+          ${navButton('Open report', 'report', 'secondary')}
         </div>
         ${webHidWarning}
         ${errorNotice}
@@ -99,11 +99,11 @@ function emptyConnectCard(state: UiState): string {
 
 function offlineLinksCard(): string {
   return card(
-    `${cardHeader('Available without a keyboard', 'Reference views and report details work offline in this browser tab.')}
+    `${cardHeader('Available without a keyboard', 'You can look around the key map, lighting, and report pages before connecting.')}
     <div class="actions-row">
-      ${navButton('Browse key map', 'keys', 'secondary')}
-      ${navButton('Inspect lighting', 'lighting', 'secondary')}
-      ${navButton('Open diagnostics', 'report', 'secondary')}
+      ${navButton('See the key map', 'keys', 'secondary')}
+      ${navButton('View lighting', 'lighting', 'secondary')}
+      ${navButton('Open report', 'report', 'secondary')}
     </div>`,
   );
 }
@@ -126,9 +126,9 @@ function connectedOverview(state: UiState): string {
           <div class="hero-subtitle">${escapeHtml(connectionLabel(state))}</div>
         </div>
         <div class="actions-row">
-          ${button('Edit lighting', 'navigate', 'primary', 'data-page="lighting"')}
-          ${button('Remap keys', 'navigate', 'secondary', 'data-page="keys"')}
-          ${button('Open macros', 'navigate', 'secondary', 'data-page="macros"')}
+          ${button('Lighting', 'navigate', 'primary', 'data-page="lighting"')}
+          ${button('Key mapping', 'navigate', 'secondary', 'data-page="keys"')}
+          ${button('Macros', 'navigate', 'secondary', 'data-page="macros"')}
         </div>
       </div>
       ${batteryPanel(state)}
@@ -139,9 +139,9 @@ function connectedOverview(state: UiState): string {
   if (!modelSpec.verified) {
     notes.push(
       notice(
-        `${modelSpec.displayName} is schema-derived and has not been tested on live hardware here. ` +
-          'Web probes use generated lengths and offsets from the same schema, but behavior for this model is unverified. ' +
-          'Only G75 Pro has live hardware evidence.',
+        `${modelSpec.displayName} has not been tested with this tool on a real keyboard yet. ` +
+          'Its key layout and settings come from reference information, so some values may be wrong. ' +
+          'Only the G75 Pro has been tested on real hardware.',
         'amber',
       ),
     );
@@ -150,8 +150,8 @@ function connectedOverview(state: UiState): string {
     notes.push(
       notice(
         model.detection === 'fallback'
-          ? 'Model identity fell back to G75 Pro because the product string or wireless signature did not match a registered model. Treat model-specific values as unverified.'
-          : 'Model detection was not verified.',
+          ? "We couldn't confirm which keyboard model this is, so the G75 Pro layout is shown as a guess. Values may not match your keyboard."
+          : "We couldn't confirm which keyboard model this is. Values may not match your keyboard.",
         'amber',
       ),
     );
@@ -171,31 +171,31 @@ function connectedOverview(state: UiState): string {
         'Lighting',
         perf.effectName,
         perf.isCustom
-          ? `Brightness ${formatBrightnessCompact(modelSpec, perf.brightness)} · Per-key colors`
+          ? `Brightness ${formatBrightnessCompact(modelSpec, perf.brightness)} · Key colors`
           : `Brightness ${formatBrightnessCompact(modelSpec, perf.brightness)} · ${
               perf.lightingMulticolor ? 'Multi-color' : 'Single color'
             } · Speed ${perf.lightingSpeed + 1}`,
         'var(--accent)',
       )}
-      ${statCard('Polling rate', perf.pollingRate, `Latency · ${perf.latency}`, 'var(--accent)')}
+      ${statCard('Polling rate', perf.pollingRate, `Response speed: ${perf.latency}`, 'var(--accent)')}
       ${statCard(
         'Keyboard mode',
         osModeLabel(macActive),
-        `Sleep timeout · ${sleepMinutesLabel(perf.sleepRaw)}`,
+        `Sleep after · ${sleepMinutesLabel(perf.sleepRaw)}`,
         macActive ? 'var(--amber)' : 'var(--green)',
       )}
     </div>`;
   } else {
-    let line = 'Choose Sync Keyboard to read live settings.';
+    let line = 'Choose Read keyboard to see your live settings.';
     let tone = 'muted';
     if (syncing) {
       line = 'Reading keyboard settings…';
       tone = 'accent';
     } else if (state.controlStatus === 'error') {
-      line = 'Could not read keyboard settings. Wake the keyboard and choose Sync Keyboard.';
+      line = "Couldn't read keyboard settings. Wake the keyboard and choose Read keyboard to try again.";
       tone = 'amber';
     } else if (state.probes.length > 0) {
-      line = 'Some settings could not be read. Check the Report page for details.';
+      line = "Some settings couldn't be read. Open the Report page for details.";
       tone = 'amber';
     }
     summaryHtml = `<div class="surface status-line"><span class="dot ${tone}"></span><span>${escapeHtml(line)}</span></div>`;

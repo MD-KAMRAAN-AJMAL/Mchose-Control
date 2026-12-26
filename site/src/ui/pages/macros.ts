@@ -26,26 +26,25 @@ export function renderMacros(state: UiState): string {
   const selectedSlot = selected?.slot ?? state.selectedKeySlot;
   const selectedLabel = selected?.label ?? '—';
   const layerTitle = layerName(state.selectedLayer);
-  const activeLayerTab = LAYERS.find((entry) => entry.index === state.selectedLayer) ?? LAYERS[0];
 
   let libraryTitle: string;
   let libraryHint: string;
   if (!macro) {
-    libraryTitle = 'No macros read yet';
+    libraryTitle = 'Macros not read yet';
     libraryHint =
-      'Choose Sync Keyboard to count macros stored on the keyboard. Macro names and key sequences are never read into this page.';
+      'Choose Read keyboard to check how many macros are saved on your keyboard. Macro names and key sequences are never shown.';
   } else if (macro.entries === 0) {
-    libraryTitle = 'No macros yet';
+    libraryTitle = 'No macros saved';
     libraryHint =
-      'Click + New Macro to add key taps and waits, then assign it to a key.';
+      'Macros stored on your keyboard will be counted here. This preview never shows macro names or key sequences.';
   } else {
-    libraryTitle = `${macro.entries} macro${macro.entries === 1 ? '' : 's'} stored on the keyboard`;
+    libraryTitle = `${macro.entries} macro${macro.entries === 1 ? '' : 's'} saved on the keyboard`;
     libraryHint =
-      'Only the number of stored macros is shown. Macro names, timings, and key sequences are intentionally hidden in this read-only tool.';
+      'Only the number of saved macros is shown. Macro names, timing, and key sequences stay private.';
   }
 
   const libraryCard = card(
-    `${cardHeader('Macro library', '', staticButton('+ New Macro', 'secondary'))}
+    `${cardHeader('Macro library', '', staticButton('New macro', 'secondary'))}
     <div class="inline-panel">
       <div class="panel-title strong">${escapeHtml(libraryTitle)}</div>
       <div class="panel-hint">${escapeHtml(libraryHint)}</div>
@@ -54,26 +53,26 @@ export function renderMacros(state: UiState): string {
 
   const assignCard = card(
     `${cardHeader(
-      'Assign to a key',
-      'Pick the trigger key, then save to the keyboard.',
-      statusChip('Read-only', 'muted'),
+      'Macro key',
+      'See which key runs a macro.',
+      statusChip('Preview only', 'muted'),
     )}
     <div class="macro-target-row">
       <div class="macro-target-left">
         <div class="target-key-tile">${escapeHtml(selectedLabel)}</div>
         <div class="target-key-meta">
-          <div class="section-label">TARGET KEY</div>
-          <div class="target-key-title">Key '${escapeHtml(selectedLabel)}' · Slot ${String(selectedSlot).padStart(2, '0')} · ${escapeHtml(layerTitle)}</div>
+          <div class="section-label">SELECTED KEY</div>
+          <div class="target-key-title">Key ${escapeHtml(selectedLabel)} · ${escapeHtml(layerTitle)}</div>
           <div class="target-key-hint">${
             macro
-              ? 'Macro names and sequences are hidden in this browser tool. Review the stored macro count above.'
-              : 'No macro selected. Create or select one in the library first.'
+              ? 'Macro names and key sequences stay private. Only the number saved is shown above.'
+              : 'Choose Read keyboard to check your saved macros.'
           }</div>
         </div>
       </div>
       <div class="target-layer">
-        ${sectionLabel('TARGET LAYER')}
-        <div class="actions-row" role="group" aria-label="Target layer">
+        ${sectionLabel('SHOW KEYS FOR')}
+        <div class="actions-row" role="group" aria-label="Key group">
           ${LAYERS.map(
             (entry) =>
               `<button type="button" class="pill${entry.index === state.selectedLayer ? ' selected' : ''}" data-action="select-layer" data-layer="${entry.index}" aria-pressed="${entry.index === state.selectedLayer}">${entry.label}</button>`,
@@ -91,7 +90,7 @@ export function renderMacros(state: UiState): string {
       })}
     </div>
     ${notice(
-      `Assignment is disabled in this read-only browser tool (${activeLayerTab.label} layer selected for inspection). Use the desktop app to create or assign macros.`,
+      `This browser preview only shows where macros are used (${layerTitle} selected). To create or assign macros, use the desktop app.`,
       'amber',
     )}`,
   );

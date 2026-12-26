@@ -92,9 +92,10 @@ model generator (`scripts/generate_models.py`).
      anytime from **Privacy &amp; data** in the footer.
 2. Choose **Connect keyboard** and grant WebHID access to a supported wired or
    2.4 GHz receiver device.
-3. Choose **Sync Keyboard** to run the fixed read-only probe sequence. The Report
-   page shows each probe, its decoded summary, and the shareable JSON preview.
-4. Sharing to a collector is off unless a collector endpoint is configured and you
+3. Choose **Read keyboard** to run the read-only check. The Report
+   page shows each check and its simple summary, with buttons to copy or
+   download the report.
+4. Sharing is off unless a sharing service endpoint is configured and you
    tick the consent checkbox yourself.
 
 Without a connected keyboard, the app still lets you inspect the reference pages
@@ -112,8 +113,8 @@ window.MCHOSE_DIAGNOSTICS_CONFIG = {
 };
 ```
 
-- **Empty `endpoint` (default):** local-only mode. Probing, Copy report, and
-  Download JSON work, while the Share card explains that sharing is unavailable.
+- **Empty `endpoint` (default):** local-only mode. Reading, Copy report, and
+  Download report work, while the Share card explains that sharing is unavailable.
 - **Configured `endpoint`:** enables the explicit-consent Share button. Provide the
   Worker base URL without `/v1/reports`; the client appends that path. The endpoint
   must use `https://`; plain `http://` is accepted only for loopback hosts

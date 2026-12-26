@@ -98,17 +98,17 @@ function modalShell(id: ModalId, label: string, body: string): string {
 }
 
 export function renderUnsupportedModal(reason: string): string {
-  const insecureContext = reason.toLowerCase().includes('secure context');
+  const insecureContext = reason.toLowerCase().includes('secure');
   const title = insecureContext
     ? 'Open this page securely to connect'
     : "This browser can't read your keyboard";
   const description = insecureContext
-    ? 'WebHID only works in a secure context. Open this site over HTTPS or from localhost, then try again.'
-    : 'Connecting to a MCHOSE keyboard through the browser requires WebHID. Zen, Firefox, and Safari do not support it, so no wired or 2.4 GHz device can appear here.';
-  const calloutTitle = insecureContext ? 'Use https:// or localhost' : 'Open this page in a supported browser';
+    ? 'Your browser only allows keyboard access on a secure page. Open this site over HTTPS or from localhost, then try again.'
+    : "This browser can't connect to a MCHOSE keyboard. Firefox, Safari, and Zen don't let web pages talk to keyboards, so this page can't read yours there.";
+  const calloutTitle = insecureContext ? 'Use a secure address' : 'Open this page in a supported browser';
   const calloutText = insecureContext
-    ? 'Use a secure address such as http://localhost:5173 during local development, or the HTTPS deployment URL.'
-    : 'Use desktop Google Chrome, Microsoft Edge, or Opera on this computer, then choose Connect keyboard. Your read-only preview still works in this tab.';
+    ? 'Open the page over HTTPS, or use a local address such as localhost while testing.'
+    : 'Use desktop Google Chrome, Microsoft Edge, or Opera, then choose Connect keyboard. You can still look around the preview in this tab.';
 
   return modalShell(
     'unsupported',
@@ -121,9 +121,6 @@ export function renderUnsupportedModal(reason: string): string {
     </div>
     <div class="modal-actions">
       ${button('Continue in read-only preview', 'dismiss-modal', 'primary')}
-    </div>
-    <div class="modal-fineprint">
-      <span>Technical detail: ${escapeHtml(reason)}</span>
     </div>`,
   );
 }
@@ -145,16 +142,16 @@ export function renderPrivacyModal(options: {
   if (!acknowledged) {
     currentChoice = 'No choice saved yet. Nothing is shared automatically.';
   } else if (choice === 'off') {
-    currentChoice = 'Current choice: sharing is off on this browser.';
+    currentChoice = 'Current choice: sharing is off in this browser.';
   } else {
     currentChoice = 'Current choice: manual sharing only. Nothing is sent without your consent.';
   }
 
   const collectorCopy = configured
-    ? `Reports can be sent to <strong>${escapeHtml(host)}</strong>, but only after you tick the consent box and press Share report. The collector briefly sees your IP address for rate limiting and stores only a salted hash. Server logs may still record IP addresses.`
-    : 'This deployment has no collector configured, so reports stay in your browser tab. Nothing is sent anywhere.';
+    ? `If you choose to share, the report goes to <strong>${escapeHtml(host)}</strong> only after you tick the box and press Share report. To stop spam, the sharing service briefly sees your internet address and stores only a scrambled one-way code. Its server logs may still record your internet address.`
+    : "This site doesn't have a sharing service set up, so reports stay in your browser tab. Nothing is sent anywhere.";
 
-  const collectorTitle = configured ? 'Optional collector' : 'Local-only right now';
+  const collectorTitle = configured ? 'Optional sharing' : 'Stays in your browser';
 
   return modalShell(
     'privacy',
@@ -173,21 +170,21 @@ export function renderPrivacyModal(options: {
         <span class="modal-point-dot green" aria-hidden="true"></span>
         <div>
           <div class="modal-point-title">Reads only when you ask</div>
-          <div class="modal-point-text">Nothing is read from your keyboard until you click Connect and Sync.</div>
+          <div class="modal-point-text">Nothing is read from your keyboard until you choose Connect keyboard and allow access.</div>
         </div>
       </div>
       <div class="modal-point">
         <span class="modal-point-dot muted" aria-hidden="true"></span>
         <div>
           <div class="modal-point-title">Never collected</div>
-          <div class="modal-point-text">Keystrokes, serial numbers, macro names or sequences, and raw data dumps are never collected or shared.</div>
+          <div class="modal-point-text">Keystrokes, serial numbers, macro names or sequences, and full copies of your keyboard data are never collected or shared.</div>
         </div>
       </div>
       <div class="modal-point">
         <span class="modal-point-dot accent" aria-hidden="true"></span>
         <div>
-          <div class="modal-point-title">Sharing is opt-in</div>
-          <div class="modal-point-text">A small JSON summary is sent only after you tick the consent box and press Share report. Pick “Don't share my data” to turn it off.</div>
+          <div class="modal-point-title">Sharing is your choice</div>
+          <div class="modal-point-text">A small summary is sent only after you tick the box and press Share report. Pick “Don't share my data” to turn it off.</div>
         </div>
       </div>
     </div>

@@ -61,51 +61,26 @@ export type ShareFetch = (
   init: RequestInit,
 ) => Promise<Response>;
 
-const MAX_ERROR_CHARS = 240;
-
-function shortMessage(value: unknown, fallback: string): string {
-  if (typeof value === 'string' && value.trim().length > 0) {
-    return value.trim().slice(0, MAX_ERROR_CHARS);
-  }
-  return fallback;
-}
-
 async function collectorError(response: Response): Promise<string> {
-  let detail: string | null = null;
-  try {
-    const payload = (await response.json()) as { error?: unknown; errors?: unknown };
-    if (typeof payload.error === 'string') detail = payload.error;
-    else if (Array.isArray(payload.errors) && typeof payload.errors[0] === 'string') {
-      detail = payload.errors[0];
-    }
-  } catch {
-    // Non-JSON error bodies fall back to the status-specific message below.
-  }
   if (response.status === 413) {
-    return 'Report exceeds the collector size limit (16 KiB).';
+    return 'This report is too large to share. Use Copy report or Download report instead.';
   }
   if (response.status === 429) {
-    return detail
-      ? `Collector rate limit reached: ${detail}`
-      : 'Collector rate limit reached. Wait a while before sharing again.';
+    return 'Too many shares from this network. Please wait a while and try again.';
   }
   if (response.status === 403) {
-    return detail
-      ? `Collector refused this site origin: ${detail}`
-      : 'Collector refused this site origin.';
+    return "Sharing isn't allowed from this page right now.";
   }
-  if (response.status === 415) return 'Collector requires application/json.';
+  if (response.status === 415) {
+    return "The sharing service couldn't read this report. Please try again.";
+  }
   if (response.status === 503) {
-    return detail
-      ? `Collector storage is unavailable: ${detail}`
-      : 'Collector storage is not configured.';
+    return "Sharing isn't available right now. Please try again later.";
   }
   if (response.status === 400) {
-    return detail ? `Collector rejected the report: ${detail}` : 'Collector rejected the report.';
+    return "The sharing service couldn't accept this report. Please try again.";
   }
-  return detail
-    ? `Collector error (HTTP ${response.status}): ${detail}`
-    : `Collector error (HTTP ${response.status}).`;
+  return "The sharing service couldn't accept this report. Please try again later.";
 }
 
 export async function submitSharedReport(
@@ -126,8 +101,8 @@ export async function submitSharedReport(
       ...(signal ? { signal } : {}),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not reach the diagnostics collector: ${shortMessage(message, 'network error')}`);
+    void error;
+    throw new Error("Couldn't reach the sharing service. Check your internet connection and try again.");
   }
   if (!response.ok) {
     throw new Error(await collectorError(response));
@@ -136,11 +111,11 @@ export async function submitSharedReport(
   try {
     payload = await response.json();
   } catch {
-    throw new Error('Collector returned a non-JSON response.');
+    throw new Error("The sharing service gave an unexpected answer. Please try again.");
   }
   const obj = payload as { ok?: unknown; id?: unknown; receivedAt?: unknown };
   if (obj.ok !== true || typeof obj.id !== 'string' || obj.id.length === 0) {
-    throw new Error('Collector returned an unexpected response.');
+    throw new Error("The sharing service gave an unexpected answer. Please try again.");
   }
   return {
     id: obj.id,

@@ -17,19 +17,19 @@ export function renderProfiles(state: UiState): string {
     `<div class="profiles-head">
       <div class="profiles-head-copy">
         <div class="card-title">Saved profiles</div>
-        <div class="card-hint">Saved on this computer. Apply writes a profile to the keyboard.</div>
+        <div class="card-hint">Saved on this computer. In the desktop app, applying a profile changes your keyboard settings.</div>
       </div>
       <div class="profiles-head-actions">
         ${statusChip('0 profiles', 'muted')}
-        ${staticButton('Save current keyboard state', 'primary')}
+        ${staticButton('Save current setup', 'primary')}
       </div>
     </div>`,
   );
 
   const empty = emptyStateCard(
     icon,
-    'No profiles saved yet',
-    'Sync the keyboard, then save the current state as a profile.',
+    'No saved profiles yet',
+    'Read your keyboard, then save its current settings as a profile. Saving profiles is only available in the desktop app.',
   );
 
   return `${head}${empty}`;

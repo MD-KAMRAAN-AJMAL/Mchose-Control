@@ -60,23 +60,23 @@ export function renderPerformance(state: UiState): string {
   const deviceResponseCard = card(
     `${cardHeader(
       'Device response',
-      'Polling rate and response mode',
-      statusChip(perf ? `${perf.pollingRate} · ${perf.latency}` : 'Not synced', 'muted'),
+      'How quickly the keyboard responds',
+      statusChip(perf ? `${perf.pollingRate} · ${perf.latency}` : 'Not read yet', 'muted'),
     )}
     <div class="settings-card">
       ${settingRow(
         'Polling rate',
-        'Report frequency',
+        'How often the keyboard updates the computer',
         model.perfPolling !== null
           ? pillOptions(pollingOptions)
-          : '<span class="small-note">This model does not expose a polling-rate selector.</span>',
+          : '<span class="small-note">This keyboard does not have a polling-rate choice.</span>',
       )}
       ${hairline()}
       ${settingRow(
-        'Latency',
+        'Response speed',
         model.supportsLatencyOne
-          ? 'Speed (low latency), low-latency mode, or Standard'
-          : 'Speed (low latency) or Standard',
+          ? 'Speed, low latency, or Standard'
+          : 'Speed for the quickest response, or Standard',
         pillOptions(latencyOptions),
       )}
     </div>`,
@@ -85,13 +85,13 @@ export function renderPerformance(state: UiState): string {
   const keyboardBehaviorCard = card(
     `${cardHeader(
       'Keyboard behavior',
-      'OS mode and Windows key handling',
-      statusChip(perf ? osModeLabel(macActive) : 'Not synced', 'muted'),
+      'Windows / Mac layout and Windows key lock',
+      statusChip(perf ? osModeLabel(macActive) : 'Not read yet', 'muted'),
     )}
     <div class="settings-card">
       ${settingRow(
         'Operating mode',
-        'Mac layout or remappable Windows / Custom mode',
+        'Use the Mac layout or the Windows / Custom layout',
         pillOptions([
           { label: 'Windows / Custom', selected: perf !== null && !macActive },
           { label: 'Mac mode', selected: perf !== null && macActive },
@@ -112,24 +112,24 @@ export function renderPerformance(state: UiState): string {
   const wirelessCard = card(
     `${cardHeader(
       'Wireless',
-      'Power saving for wireless use',
-      statusChip(`Sleep · ${sleepText}`, 'muted'),
+      'Battery saving when using the 2.4 GHz receiver',
+      statusChip(`Sleep after ${sleepText}`, 'muted'),
     )}
     <div class="settings-card">
       ${settingRow(
         'Sleep after',
-        'Idle time before sleep',
+        'How long the keyboard waits before sleeping',
         pillOptions(SLEEP_OPTIONS.map((entry) => ({ label: entry.label, selected: perf?.sleepRaw === entry.raw }))),
       )}
     </div>
-    <div class="small-note">Applies on the 2.4 GHz receiver. USB-C keeps the keyboard awake.</div>`,
+    <div class="small-note">Applies when using the 2.4 GHz receiver. A USB-C cable keeps the keyboard awake.</div>`,
   );
 
   const maintenanceCard = card(
     `${cardHeader(
       'Maintenance',
-      'Factory restore for the Default Layer',
-      statusChip('Layer 0', 'muted'),
+      'Restore the original default keys',
+      statusChip('Default keys', 'muted'),
     )}
     <div class="maintenance-row">
       <div class="summary-inset">
@@ -138,18 +138,18 @@ export function renderPerformance(state: UiState): string {
           <div class="summary-value">${sleepText}</div>
         </div>
         <div class="summary-cell">
-          <div class="summary-label">Restore target</div>
-          <div class="summary-value">Default Layer</div>
+          <div class="summary-label">What gets reset</div>
+          <div class="summary-value">Default keys</div>
         </div>
       </div>
       <div class="maintenance-action">
-        ${staticButton('Restore default key mapping', 'secondary')}
+        ${staticButton('Restore default keys', 'secondary')}
         <div class="maintenance-note">You'll be asked to confirm before anything changes.</div>
       </div>
     </div>
     <div class="maintenance-foot">
-      <div class="maintenance-note">Restores the original Default Layer layout. Fn layers, lighting, and profiles are untouched.</div>
-      <div class="maintenance-note">Read-only browser preview: restoring is disabled here. Use the desktop app to change keyboard settings.</div>
+      <div class="maintenance-note">Puts the main keys back to their original actions. Fn keys, lighting, and saved setups are left alone.</div>
+      <div class="maintenance-note">Read-only preview: restoring keys is only available in the desktop app.</div>
     </div>`,
   );
 

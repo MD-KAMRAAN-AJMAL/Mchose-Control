@@ -60,8 +60,8 @@ describe('lighting page custom effect rendering', () => {
     } as UiState;
 
     const html = renderLighting(state);
-    expect(html).toContain('Custom · Brightness 5/9 · Per-key colors');
-    expect(html).toContain('aria-label="Custom (Per-Key) (current effect)"');
+    expect(html).toContain('Custom · Brightness 5/9 · Key colors');
+    expect(html).toContain('aria-label="Custom key colors (current effect)"');
     expect(html).not.toContain('Unknown');
     expect(html).not.toContain('Painting a key switches the keyboard to Custom');
   });

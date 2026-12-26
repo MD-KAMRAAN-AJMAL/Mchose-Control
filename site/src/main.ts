@@ -5,7 +5,6 @@ import {
   emptySnapshot,
   isSharedReportTooLarge,
   serializeSharedReport,
-  sharedReportByteLength,
 } from './lib/diagnostics';
 import { resolveWiredProduct, resolveWirelessSignature } from './lib/models';
 import {
@@ -57,16 +56,16 @@ interface PageMeta {
 }
 
 const PAGE_META: Record<PageId, PageMeta> = {
-  overview: { title: 'Device', description: 'Connection and keyboard status' },
-  keys: { title: 'Key Mapping', description: 'Remap keys across layers' },
-  lighting: { title: 'Lighting', description: 'Effects, brightness, and per-key colors' },
-  macros: { title: 'Macros', description: 'Build key sequences and assign them to a key' },
+  overview: { title: 'Device', description: 'Your keyboard at a glance' },
+  keys: { title: 'Key Mapping', description: 'See what each key does' },
+  lighting: { title: 'Lighting', description: 'Lighting effects, brightness, and key colors' },
+  macros: { title: 'Macros', description: 'Macros saved on your keyboard' },
   performance: {
     title: 'Performance',
-    description: 'Polling rate, latency, and sleep',
+    description: 'Response speed, sleep, and keyboard behavior',
   },
-  profiles: { title: 'Profiles', description: 'Save and restore configurations' },
-  report: { title: 'Report', description: 'Read-only probe results and optional share' },
+  profiles: { title: 'Profiles', description: 'Saved keyboard setups' },
+  report: { title: 'Report', description: 'What was read and optional sharing' },
 };
 
 const NAV_GROUPS: ReadonlyArray<{
@@ -84,7 +83,7 @@ const NAV_GROUPS: ReadonlyArray<{
     ],
   },
   { label: 'LIBRARY', items: [{ page: 'profiles', label: 'Profiles' }] },
-  { label: 'DIAGNOSTICS', items: [{ page: 'report', label: 'Report' }] },
+  { label: 'REPORT', items: [{ page: 'report', label: 'Report' }] },
 ];
 
 function initialPage(): PageId {
@@ -148,16 +147,16 @@ function resetShare(): void {
 }
 
 function readyMessage(): string {
-  if (state.connection === 'connecting') return 'Waiting for WebHID permission…';
+  if (state.connection === 'connecting') return 'Waiting for browser permission…';
   if (state.connection === 'syncing') return 'Reading your keyboard…';
   if (state.controlStatus === 'error' || state.controlStatus === 'warning') return state.message;
   if (state.webHidUnavailable && !state.device) {
     return 'Read-only preview — use Chrome, Edge, or Opera to connect.';
   }
   if (state.device && hasSnapshotData(state.snapshot)) {
-    return state.message || 'Keyboard synced — read-only diagnostics.';
+    return state.message || 'Keyboard ready — this page only reads.';
   }
-  return state.message || 'Ready — read-only diagnostics.';
+  return state.message || 'Ready — this page only reads your keyboard.';
 }
 
 function sidebarHtml(): string {
@@ -217,8 +216,8 @@ function headerHtml(): string {
     <div class="header-controls">
       ${mode ? `<span class="chip chip-${mode.tone}">${escapeHtml(mode.label)}</span>` : ''}
       <span class="chip chip-${connection.tone}">${escapeHtml(connection.label)}</span>
-      <button type="button" class="btn btn-secondary btn-header" data-action="rescan" ${isBusy() ? 'disabled' : ''}>Rescan</button>
-      <button type="button" class="btn btn-primary btn-header" data-action="sync" ${disabled ? 'disabled' : ''}>Sync Keyboard</button>
+      <button type="button" class="btn btn-secondary btn-header" data-action="rescan" ${isBusy() ? 'disabled' : ''}>Check again</button>
+      <button type="button" class="btn btn-primary btn-header" data-action="sync" ${disabled ? 'disabled' : ''}>Read keyboard</button>
     </div>
   </header>`;
 }
@@ -270,7 +269,7 @@ function readOnlyNoticeHtml(): string {
 
 function modalHtml(): string {
   if (state.modal === 'unsupported') {
-    return renderUnsupportedModal(state.webHidUnavailable ?? 'WebHID is unavailable in this browser.');
+    return renderUnsupportedModal(state.webHidUnavailable ?? "This browser can't connect to a keyboard.");
   }
   if (state.modal === 'privacy') {
     return renderPrivacyModal({
@@ -454,16 +453,16 @@ async function syncCurrentDevice(): Promise<void> {
       state.controlStatus = 'ok';
       state.message =
         result.transport === 'wired'
-          ? 'Keyboard synced over USB-C. All settings were read successfully.'
-          : 'Keyboard synced over 2.4 GHz. All settings were read successfully.';
+          ? 'Keyboard read successfully over USB-C.'
+          : 'Keyboard read successfully over 2.4 GHz.';
     } else if (status === 'partial') {
       state.controlStatus = 'warning';
       state.message =
-        'Keyboard synced, but some settings could not be read. Check the Report page for details.';
+        "Some settings couldn't be read. Open the Report page to see what worked.";
     } else {
       state.controlStatus = 'error';
       state.message =
-        "Couldn't finish reading your keyboard. Press a key to wake it, then choose Sync Keyboard to try again.";
+        "Couldn't read your keyboard. Press a key to wake it, then choose Read keyboard to try again.";
     }
     state.page = state.page;
   } catch (error) {
@@ -475,7 +474,9 @@ async function syncCurrentDevice(): Promise<void> {
     state.activeProbe = null;
     state.connection = 'connected';
     state.controlStatus = 'error';
-    state.message = `Sync failed: ${errorMessage(error)}`;
+    void error;
+    state.message =
+      "Couldn't read your keyboard. Press a key to wake it, then choose Read keyboard to try again.";
   } finally {
     busy = false;
     renderImmediate();
@@ -486,7 +487,7 @@ async function handleConnect(): Promise<void> {
   if (state.webHidUnavailable || isBusy()) return;
   state.connection = 'connecting';
   state.controlStatus = 'busy';
-  state.message = 'Waiting for WebHID permission…';
+  state.message = 'Waiting for browser permission…';
   renderImmediate();
   try {
     const selected = await requestSupportedDevice();
@@ -494,7 +495,7 @@ async function handleConnect(): Promise<void> {
     state.controlStatus = 'idle';
     if (!selected) {
       state.message =
-        'No supported MCHOSE keyboard was selected. Choose a USB-C wired or 2.4 GHz receiver device.';
+        "No supported keyboard was chosen. Pick your MCHOSE keyboard connected by USB-C or the 2.4 GHz receiver.";
       renderImmediate();
       return;
     }
@@ -506,8 +507,8 @@ async function handleConnect(): Promise<void> {
     const name = error instanceof Error ? error.name : '';
     state.message =
       name === 'NotFoundError'
-        ? 'Device selection cancelled.'
-        : `Could not open WebHID device: ${errorMessage(error)}`;
+        ? 'No keyboard selected.'
+        : "Couldn't connect to the keyboard. Unplug it, plug it back in, and try again.";
     renderImmediate();
   }
 }
@@ -520,7 +521,7 @@ async function handleRescan(): Promise<void> {
     renderImmediate();
     return;
   }
-  state.message = 'Rescanning granted WebHID devices…';
+  state.message = "Checking for keyboards you've connected before…";
   renderImmediate();
   try {
     const granted = await getGrantedSupportedDevices();
@@ -529,7 +530,7 @@ async function handleRescan(): Promise<void> {
         cleanupDevice();
       }
       state.message =
-        'No granted MCHOSE wired or 2.4 GHz receiver keyboard found. Choose Connect keyboard to grant access.';
+        'No previously connected MCHOSE keyboard was found. Go to the Device page and choose Connect keyboard to pick one.';
       state.controlStatus = 'warning';
       renderImmediate();
       return;
@@ -537,7 +538,7 @@ async function handleRescan(): Promise<void> {
     const first = granted[0]!;
     if (state.device === first.device && state.transport === first.transport) {
       state.deviceLabel = first.label;
-      state.message = 'Keyboard still available. Choose Sync Keyboard to refresh its state.';
+      state.message = 'Your keyboard is still connected. Choose Read keyboard to read it again.';
       state.controlStatus = 'idle';
       renderImmediate();
       return;
@@ -545,8 +546,9 @@ async function handleRescan(): Promise<void> {
     state.message = '';
     attachSupported(first, false);
   } catch (error) {
+    void error;
     state.controlStatus = 'warning';
-    state.message = `Rescan failed: ${errorMessage(error)}`;
+    state.message = "Couldn't check for keyboards right now. Please try again.";
     renderImmediate();
   }
 }
@@ -557,7 +559,7 @@ async function copyReport(): Promise<void> {
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       await navigator.clipboard.writeText(json);
-      state.message = 'Report JSON copied to clipboard.';
+      state.message = 'Report copied to clipboard.';
     } else {
       const area = document.createElement('textarea');
       area.value = json;
@@ -569,10 +571,11 @@ async function copyReport(): Promise<void> {
       const ok = document.execCommand('copy');
       area.remove();
       if (!ok) throw new Error('Clipboard copy was not permitted.');
-      state.message = 'Report JSON copied to clipboard.';
+      state.message = 'Report copied to clipboard.';
     }
   } catch (error) {
-    state.message = `Could not copy report: ${errorMessage(error)}`;
+    void error;
+    state.message = "Couldn't copy the report. Try downloading it instead.";
     state.controlStatus = 'warning';
   }
   renderImmediate();
@@ -586,12 +589,12 @@ function downloadReport(): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `mchose-diagnostics-${stamp}.json`;
+  anchor.download = `mchose-keyboard-report-${stamp}.json`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  state.message = `Report JSON downloaded (${sharedReportByteLength(state.report)} B).`;
+  state.message = 'Report downloaded.';
   renderImmediate();
 }
 
@@ -601,22 +604,20 @@ async function shareReport(): Promise<void> {
   if (state.sharingChoice === 'off' || !endpoint || !report || !state.consent || state.shareState === 'submitting') return;
   if (isSharedReportTooLarge(report)) {
     state.shareState = 'error';
-    state.shareMessage = 'Report exceeds the collector size limit. Use Copy report or Download JSON instead.';
+    state.shareMessage = 'This report is too large to share. Use Copy report or Download report instead.';
     state.message = state.shareMessage;
     renderImmediate();
     return;
   }
   state.shareState = 'submitting';
   state.shareMessage = '';
-  state.message = 'Submitting read-only report to collector…';
+  state.message = 'Sending your report…';
   renderImmediate();
   try {
     const result = await submitSharedReport(endpoint, report);
     state.shareState = 'success';
     state.shareId = result.id;
-    state.shareMessage = `Report shared successfully. Reference ID: ${result.id}${
-      result.receivedAt ? ` · ${result.receivedAt}` : ''
-    }.`;
+    state.shareMessage = `Thanks — your report was sent. Reference: ${result.id}.`;
     state.message = state.shareMessage;
   } catch (error) {
     state.shareState = 'error';
@@ -630,7 +631,7 @@ function navigate(page: PageId): void {
   state.page = page;
   if (state.controlStatus === 'error' || state.controlStatus === 'warning') {
     state.message = '';
-    state.controlStatus = state.device ? 'idle' : 'idle';
+    state.controlStatus = 'idle';
   }
   try {
     const hash = page === 'overview' ? '' : `#/${page}`;
@@ -669,11 +670,13 @@ function setSharingChoice(choice: SharingChoice): void {
   state.modal = null;
   resetShare();
   if (choice === 'off') {
-    state.message = 'Sharing is off on this browser. Nothing will be sent to a collector.';
+    state.message = 'Sharing is off in this browser. Nothing will be sent.';
   } else if (configuredEndpoint() === null) {
-    state.message = 'Manual sharing allowed, but this deployment has no collector configured — reports stay local.';
+    state.message =
+      "Manual sharing is allowed, but this site doesn't have a sharing service set up. Reports stay in your browser.";
   } else {
-    state.message = 'Manual sharing allowed. Nothing is sent unless you tick consent and press Share report.';
+    state.message =
+      'Manual sharing is allowed. Nothing is sent until you tick the box and press Share report.';
   }
   renderImmediate();
 }

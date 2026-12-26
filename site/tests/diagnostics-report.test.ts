@@ -496,7 +496,7 @@ describe('building reports from decoded snapshots', () => {
         browser: { family: 'Chrome', major: null },
         os: 'macOS',
       }),
-    ).toThrow(/Run a read-only keyboard sync/);
+    ).toThrow(/Read your keyboard before creating a report/);
   });
 
   it('validates browser environment detection against a stubbed navigator', () => {

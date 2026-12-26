@@ -74,7 +74,7 @@ export function button(
 export function staticButton(
   label: string,
   variant: 'primary' | 'secondary' | 'danger' = 'secondary',
-  title = 'Read-only browser diagnostics — keyboard settings cannot be changed here.',
+  title = 'This page only reads your keyboard. Change settings in the desktop app.',
 ): string {
   return `<span class="btn btn-${variant} is-static" role="button" aria-disabled="true" title="${escapeAttr(title)}">${escapeHtml(label)}</span>`;
 }
@@ -104,32 +104,27 @@ export function emptyStateCard(iconHtml: string, title: string, hint: string, ex
   </div>`;
 }
 
-export function formatBytes(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  return `${value} B`;
-}
-
 export function probeLabel(id: string): string {
   switch (id) {
     case 'signature':
-      return 'Model signature';
+      return 'Keyboard model';
     case 'battery':
       return 'Battery';
     case 'performance':
-      return 'Performance';
+      return 'Settings';
     case 'lightingColors':
       return 'Lighting colors';
     case 'keyLayer0':
-      return 'Key layer 0 · Default';
+      return 'Default keys';
     case 'keyLayer1':
-      return 'Key layer 1 · Fn';
+      return 'Fn keys';
     case 'keyLayer2':
-      return 'Key layer 2 · Fn2';
+      return 'Fn2 keys';
     case 'rgb':
-      return 'Per-key RGB';
+      return 'Key colors';
     case 'macro':
-      return 'Macro table';
+      return 'Macros';
     default:
-      return id;
+      return 'Other check';
   }
 }

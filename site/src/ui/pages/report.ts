@@ -1,29 +1,17 @@
-import {
-  MAX_REPORT_BODY_BYTES,
-  REPORT_SCHEMA_VERSION,
-  SITE_VERSION,
-  type SharedProbeResult,
-} from '../../../shared/report';
+import { SITE_VERSION, type SharedProbeResult } from '../../../shared/report';
 import {
   REPORT_COLLECTED_FIELDS,
   REPORT_NOT_COLLECTED,
   isSharedReportTooLarge,
-  probeCommandLabel,
-  sharedReportByteLength,
 } from '../../lib/diagnostics';
 import { formatSleep } from '../../lib/models';
-import {
-  configuredEndpoint,
-  endpointHost,
-  shareUrlFor,
-} from '../../lib/share';
+import { configuredEndpoint, endpointHost } from '../../lib/share';
 import { latestReleaseUrl, repositoryUrl } from '../assets';
 import {
   button,
   card,
   cardHeader,
   escapeHtml,
-  formatBytes,
   notice,
   probeLabel,
   statusChip,
@@ -34,38 +22,29 @@ import type { UiState } from '../types';
 function detectionLabel(detection: string): string {
   switch (detection) {
     case 'wireless-signature':
-      return 'Model matched by wireless signature';
+      return "Matched from the keyboard's wireless ID";
     case 'product-string':
-      return 'Model matched by wired product string';
+      return 'Matched from the USB device name';
     default:
-      return 'Unverified G75 Pro fallback';
+      return 'Showing G75 Pro as a guess';
   }
 }
 
 function probeStateLabel(status: SharedProbeResult['status']): string {
   switch (status) {
     case 'pass':
-      return 'Pass';
+      return 'Read';
     case 'fail':
-      return 'Fail';
+      return "Couldn't read";
     default:
       return 'Skipped';
   }
 }
 
 function probeDetail(probe: SharedProbeResult): string {
-  if (probe.status === 'skipped' && probe.receivedBytes === null) return '—';
-  const parts: string[] = [];
-  if (probe.receivedBytes !== null) {
-    parts.push(`${formatBytes(probe.receivedBytes)} / ${formatBytes(probe.expectedBytes)}`);
-  } else {
-    parts.push(`expected ${formatBytes(probe.expectedBytes)}`);
-  }
-  if (probe.packetsExpected !== null) {
-    parts.push(`${probe.packetsReceived ?? '—'}/${probe.packetsExpected} pkt`);
-  }
-  parts.push(formatElapsed(probe.elapsedMs));
-  return parts.join(' · ');
+  if (probe.status === 'pass') return `Read in ${formatElapsed(probe.elapsedMs)}`;
+  if (probe.status === 'fail') return "Didn't finish";
+  return 'Not checked';
 }
 
 function probeListHtml(state: UiState): string {
@@ -74,37 +53,27 @@ function probeListHtml(state: UiState): string {
     return `<div class="probe-row ${probe.status}">
       <span class="probe-dot" aria-hidden="true"></span>
       <span class="probe-name">${escapeHtml(probeLabel(probe.id))}</span>
-      <span class="probe-command">${escapeHtml(probe.command)}</span>
       <span class="probe-state">${probeStateLabel(probe.status)}</span>
-      <span class="probe-detail" title="${escapeHtml(detail)}">${escapeHtml(detail)}</span>
-      ${
-        probe.error
-          ? `<span class="probe-error">${escapeHtml(probe.error)}</span>`
-          : ''
-      }
+      <span class="probe-detail">${escapeHtml(detail)}</span>
     </div>`;
   });
 
   if (state.activeProbe && !state.probes.some((probe) => probe.id === state.activeProbe)) {
-    const command = state.transport
-      ? probeCommandLabel(state.transport, state.activeProbe, state.model)
-      : '';
     rows.push(`<div class="probe-row pending">
       <span class="probe-dot" aria-hidden="true"></span>
       <span class="probe-name">${escapeHtml(probeLabel(state.activeProbe))}</span>
-      <span class="probe-command">${escapeHtml(command)}</span>
       <span class="probe-state">Reading…</span>
-      <span class="probe-detail">waiting for reply</span>
+      <span class="probe-detail">Waiting for the keyboard</span>
     </div>`);
   }
 
   if (rows.length === 0) {
     return `<div class="inline-panel">
-      <div class="panel-title strong">No probes run yet</div>
+      <div class="panel-title strong">Nothing read yet</div>
       <div class="panel-hint">${
         state.device
-          ? 'Choose Sync Keyboard to send the fixed read requests for this transport. Results appear here one probe at a time.'
-          : 'Choose Connect keyboard, grant WebHID access to a wired USB-C or 2.4 GHz receiver keyboard, then choose Sync Keyboard. Only fixed read requests are sent.'
+          ? 'Choose Read keyboard to check your keyboard. Each part appears here as it is read.'
+          : 'Choose Connect keyboard, allow access to a USB-C or 2.4 GHz keyboard, then choose Read keyboard. This page only reads your keyboard and never changes settings.'
       }</div>
     </div>`;
   }
@@ -125,8 +94,8 @@ function summaryCells(state: UiState): string[] {
   cells.push({
     label: 'Model',
     value: `MCHOSE ${model.displayName}`,
-    detail: `${model.verified ? 'G75 Pro hardware-verified profile' : 'Schema-derived · unverified'} · ${
-      state.device ? detectionLabel(state.model.detection) : 'Model detection runs on sync'
+    detail: `${model.verified ? 'Tested on a real G75 Pro' : 'Not tested with this tool yet'} · ${
+      state.device ? detectionLabel(state.model.detection) : 'Model is checked when you read the keyboard'
     }`,
   });
 
@@ -137,9 +106,14 @@ function summaryCells(state: UiState): string[] {
         ? '2.4 GHz receiver'
         : 'Not connected';
   cells.push({
-    label: 'Transport',
+    label: 'Connection',
     value: transport,
-    detail: state.deviceLabel ?? 'No device selected',
+    detail:
+      state.transport === 'wired'
+        ? 'Connected with a USB-C cable'
+        : state.transport === 'receiver'
+          ? 'Connected with the 2.4 GHz receiver'
+          : 'No keyboard connected',
   });
 
   cells.push({
@@ -147,67 +121,60 @@ function summaryCells(state: UiState): string[] {
     value: perf ? perf.effectName : '—',
     detail: perf
       ? perf.isCustom
-        ? `Brightness ${perf.brightnessLabel} · Per-key colors`
+        ? `Brightness ${perf.brightnessLabel} · Key colors`
         : `Brightness ${perf.brightnessLabel} · ${perf.lightingMulticolor ? 'Multi-color' : 'Single color'} · Speed ${perf.lightingSpeed + 1}`
       : synced
-        ? 'Not decoded'
-        : 'Sync to read',
+        ? "Couldn't be read"
+        : 'Read the keyboard to see this',
   });
 
   cells.push({
-    label: 'Polling & latency',
-    value: perf ? `${perf.pollingRate} · ${perf.latency}` : '—',
-    detail: perf ? `Raw mode ${perf.latencyMode} · read with ${model.perfLen}-byte block` : 'Sync to read',
+    label: 'Response speed',
+    value: perf ? perf.pollingRate : '—',
+    detail: perf ? `Response setting: ${perf.latency}` : 'Read the keyboard to see this',
   });
 
   let batteryValue = '—';
-  let batteryDetail = 'Sync to read';
+  let batteryDetail = 'Read the keyboard to see this';
   if (state.transport === 'wired' && synced) {
     batteryValue = 'USB-C power';
-    batteryDetail = 'Wired connection stays powered';
+    batteryDetail = 'Stays powered while plugged in';
   } else if (battery) {
-    const raw = state.snapshot.battery!;
     batteryValue = `${battery.pct}%`;
-    batteryDetail = `${battery.label} · raw status 0x${raw.statusRaw.toString(16).padStart(2, '0')}`;
+    batteryDetail = battery.label;
   }
   cells.push({ label: 'Battery', value: batteryValue, detail: batteryDetail });
 
   cells.push({
     label: 'Sleep timeout',
     value: perf ? formatSleep(perf.sleepRaw) : '—',
-    detail: perf ? `Raw value ${perf.sleepRaw} (minutes × 2)` : 'Sync to read',
+    detail: perf ? 'How long the keyboard waits before sleeping' : 'Read the keyboard to see this',
   });
 
   const layerCounts = [0, 1, 2].map((index) => layers[index]?.populated ?? '—');
   const anyLayer = layers.some((layer) => layer !== null);
   cells.push({
-    label: 'Key layers (L0 / L1 / L2)',
-    value: anyLayer ? `${layerCounts.join(' / ')} populated` : '—',
-    detail: anyLayer
-      ? `${layers.find((layer) => layer !== null)?.totalRecords ?? model.keyRecords} records per layer · A record slots listed in the JSON`
-      : 'Sync to read',
+    label: 'Key actions',
+    value: anyLayer ? `${layerCounts.join(' / ')} keys set` : '—',
+    detail: anyLayer ? 'Default / Fn / Fn2 keys with an action' : 'Read the keyboard to see this',
   });
 
   cells.push({
-    label: 'Per-key RGB',
-    value: rgb ? `${rgb.nonZeroLeds} of ${rgb.ledCount} LEDs non-zero` : '—',
-    detail:
-      rgb && rgb.firstNonZero.length > 0
-        ? `First non-zero: ${rgb.firstNonZero
-            .slice(0, 3)
-            .map((led) => `LED ${String(led.index).padStart(3, '0')} ${led.hex}`)
-            .join(', ')}`
-        : rgb
-          ? 'All LEDs read as off'
-          : 'Sync to read',
+    label: 'Key colors',
+    value: rgb ? `${rgb.nonZeroLeds} of ${rgb.ledCount} lights on` : '—',
+    detail: rgb
+      ? rgb.nonZeroLeds > 0
+        ? 'Some keys have custom colors saved'
+        : 'All key lights are off'
+      : 'Read the keyboard to see this',
   });
 
   cells.push({
-    label: 'Macro table',
-    value: macro ? `${macro.entries} stored` : '—',
+    label: 'Macros',
+    value: macro ? `${macro.entries} saved` : '—',
     detail: macro
-      ? 'Entry count only — names and events never enter the report'
-      : 'Sync to read',
+      ? 'Only the count is kept — names and key sequences are never included'
+      : 'Read the keyboard to see this',
   });
 
   return cells.map(
@@ -227,12 +194,12 @@ function shareCard(state: UiState): string {
     return card(
       `${cardHeader(
         'Share this report',
-        'Optional collector submission',
-        statusChip('Sharing off by you', 'muted'),
+        'Only if you choose to',
+        statusChip('Sharing is off', 'muted'),
       )}
       <div class="share-choice-off">
         <div class="share-choice-title">You chose not to share data</div>
-        <div class="privacy-text">Data sharing is turned off on this browser. Nothing can be sent to a collector — not automatically, and not from the Share button. Copy report and Download JSON still work locally whenever you need them.</div>
+        <div class="privacy-text">Sharing is turned off in this browser. Nothing will be sent anywhere. Copy report and Download report still work whenever you need them.</div>
       </div>
       <div class="actions-row">
         ${button('Change privacy choice', 'open-privacy', 'secondary')}
@@ -244,16 +211,16 @@ function shareCard(state: UiState): string {
     return card(
       `${cardHeader(
         'Share this report',
-        'Optional collector submission',
-        statusChip('Local only', 'muted'),
+        'Only if you choose to',
+        statusChip('Not set up', 'muted'),
       )}
       ${notice(
-        'No collector endpoint is configured for this deployment, so sharing is unavailable. Reports stay in this browser tab — use Copy report or Download JSON to keep or share the JSON yourself.',
+        "Sharing isn't set up for this site, so reports stay in your browser. Use Copy report or Download report to save one for yourself.",
         'muted',
       )}
       <div class="consent-row" aria-disabled="true" style="opacity:0.62">
-        <input type="checkbox" disabled aria-label="Consent disabled — no collector configured" />
-        <span>Sharing is disabled in local-only mode. Deploy the optional collector and set its endpoint in <strong>config.js</strong> to enable explicit-consent submission.</span>
+        <input type="checkbox" disabled aria-label="Sharing unavailable — no sharing service is set up" />
+        <span>This site doesn't have a sharing service yet.</span>
       </div>
       <div class="actions-row">
         ${button('Share report', 'share-report', 'primary', '', true)}
@@ -263,7 +230,6 @@ function shareCard(state: UiState): string {
   }
 
   const host = endpointHost(endpoint);
-  const url = shareUrlFor(endpoint);
   const tooLarge = report ? isSharedReportTooLarge(report) : false;
   const submitting = state.shareState === 'submitting';
   const consentDisabled = !report || submitting;
@@ -273,51 +239,47 @@ function shareCard(state: UiState): string {
   let statusText = '';
   if (submitting) {
     statusClass = 'accent';
-    statusText = 'Submitting report to collector…';
+    statusText = 'Sending your report…';
   } else if (state.shareState === 'success') {
     statusClass = 'success';
     statusText =
       state.shareMessage ||
-      `Report shared successfully. Reference ID: ${state.shareId ?? 'unknown'}.`;
+      `Thanks — your report was sent.${state.shareId ? ` Reference: ${state.shareId}.` : ''}`;
   } else if (state.shareState === 'error') {
     statusClass = 'error';
-    statusText = state.shareMessage || 'Sharing failed.';
+    statusText = state.shareMessage || "Couldn't send the report. Please try again.";
   } else if (!report) {
-    statusText = 'Run a keyboard sync first to create a report.';
+    statusText = 'Read your keyboard first to create a report.';
   } else if (!state.consent) {
-    statusText = 'Tick the consent box to enable sharing. Nothing is sent automatically.';
+    statusText = 'Tick the box to turn on sharing. Nothing is sent automatically.';
   } else {
-    statusText = 'Ready to share — press Share report to submit.';
+    statusText = 'Ready to send — press Share report.';
   }
-
-  const sizeNote = report
-    ? `${formatBytes(sharedReportByteLength(report))} JSON report · schema v${REPORT_SCHEMA_VERSION}`
-    : `Schema v${REPORT_SCHEMA_VERSION} · max ${formatBytes(MAX_REPORT_BODY_BYTES)}`;
 
   return card(
     `${cardHeader(
       'Share this report',
-      'Optional collector submission',
-      statusChip(sizeNote, 'muted'),
+      'Only if you choose to',
+      statusChip(report ? 'Ready to share' : 'Not ready', 'muted'),
     )}
     <div class="privacy-box">
-      <div class="privacy-text"><strong>Endpoint:</strong> ${escapeHtml(url)}</div>
-      <div class="privacy-text">Submitting sends the JSON report shown by Copy report / Download JSON to this collector. Nothing leaves this browser until you tick the consent box and press Share report. The collector sees your IP address transiently for rate limiting and stores only a salted hash, but server logs may still record IP addresses.</div>
+      <div class="privacy-text"><strong>Where it goes:</strong> ${escapeHtml(host)}</div>
+      <div class="privacy-text">Sharing sends the small summary described on this page. Nothing leaves this browser until you tick the box and press Share report. To stop spam, the sharing service briefly sees your internet address and stores only a scrambled one-way code. Its server logs may still record your internet address.</div>
     </div>
     <label class="consent-row">
       <input type="checkbox" id="share-consent" ${state.consent ? 'checked' : ''} ${consentDisabled ? 'disabled' : ''} />
-      <span>I understand what is collected above and consent to sending this read-only diagnostics report to <strong>${escapeHtml(host)}</strong>.</span>
+      <span>I understand what the report includes and agree to send it to <strong>${escapeHtml(host)}</strong>.</span>
     </label>
     ${
       tooLarge && report
         ? notice(
-            `This report is ${formatBytes(sharedReportByteLength(report))}, above the ${formatBytes(MAX_REPORT_BODY_BYTES)} collector limit. Sharing is disabled; use Copy report or Download JSON instead.`,
+            'This report is too large to share. Use Copy report or Download report instead.',
             'red',
           )
         : ''
     }
     <div class="actions-row">
-      ${button(submitting ? 'Sharing…' : 'Share report', 'share-report', 'primary', '', shareDisabled)}
+      ${button(submitting ? 'Sending…' : 'Share report', 'share-report', 'primary', '', shareDisabled)}
       ${button("Don't share my data", 'privacy-choice', 'secondary', 'data-choice="off"', submitting)}
     </div>
     <div class="share-status ${statusClass}" role="status">${escapeHtml(statusText)}</div>`,
@@ -329,10 +291,10 @@ export function renderReport(state: UiState): string {
   const verified = model.verified;
   const detected = state.model.detected;
   const profileChip = !verified
-    ? statusChip('Schema-derived · unverified', 'amber')
+    ? statusChip('Not tested with this tool yet', 'amber')
     : detected
-      ? statusChip('G75 Pro · hardware-verified', 'green')
-      : statusChip('G75 Pro fallback · identity unconfirmed', 'amber');
+      ? statusChip('G75 Pro · tested on real hardware', 'green')
+      : statusChip('G75 Pro guess · model not confirmed', 'amber');
 
   const transportLabel =
     state.transport === 'wired'
@@ -350,14 +312,14 @@ export function renderReport(state: UiState): string {
   if (!verified) {
     notices.push(
       notice(
-        `${model.displayName} is schema-derived and has not been tested on physical hardware here. Its lengths, offsets, and decoded values are unverified; only G75 Pro has live hardware verification.`,
+        `${model.displayName} has not been tested with this tool on a real keyboard yet. Its key layout and settings come from reference information, so some values may be wrong. Only the G75 Pro has been tested on real hardware.`,
         'amber',
       ),
     );
   } else if (!detected && state.probes.length > 0) {
     notices.push(
       notice(
-        'The keyboard identity did not match a registered product string or wireless signature, so the G75 Pro profile is used as an unverified fallback.',
+        "We couldn't confirm which keyboard model this is, so the G75 Pro layout is shown as a guess. Values may not match your keyboard.",
         'amber',
       ),
     );
@@ -366,53 +328,48 @@ export function renderReport(state: UiState): string {
   const diagnosticsCard = card(
     `<div class="report-status-row">
       <div class="report-status-main">
-        <div class="report-status-text">Read-only diagnostics</div>
+        <div class="report-status-text">Read-only check report</div>
         ${statusChip(transportLabel, state.transport ? 'accent' : 'muted')}
         ${profileChip}
       </div>
       <div class="actions-row">
         ${button('Copy report', 'copy-report', 'secondary', '', !state.report)}
-        ${button('Download JSON', 'download-report', 'secondary', '', !state.report)}
+        ${button('Download report', 'download-report', 'secondary', '', !state.report)}
       </div>
     </div>
     <div class="report-model-line">
       <span class="dot ${detected ? 'green' : 'amber'}"></span>
-      <span>MCHOSE ${escapeHtml(model.displayName)}${detected ? '' : ' (fallback)'}</span>
+      <span>MCHOSE ${escapeHtml(model.displayName)}${detected ? '' : ' (guess)'}</span>
       <span>·</span>
       <span>${escapeHtml(detectionLabel(state.model.detection))}</span>
-      ${
-        state.model.signatureHex
-          ? `<span>·</span><span>Signature ${escapeHtml(state.model.signatureHex)}</span>`
-          : ''
-      }
     </div>
-    <div class="small-note">Every keyboard request is a fixed read-only request (wired feature reads or 2.4 GHz read commands). This tool has no write helpers, never reads keystrokes, and never retains macro names or macro events.</div>
+    <div class="small-note">This page only reads information from your keyboard. It can't change settings, never reads what you type, and never keeps macro names or key sequences.</div>
     ${notices.join('')}
     ${probeListHtml(state)}`,
   );
 
   const summaryCard = card(
     `${cardHeader(
-      'Snapshot summary',
-      'Decoded values included in the report — no raw blocks or macro contents.',
-      state.report ? statusChip(`${formatBytes(sharedReportByteLength(state.report))} JSON`, 'muted') : '',
+      'Summary',
+      'A simple summary of what was read. No full copies of keyboard data or macro contents are included.',
+      state.report ? statusChip('Ready', 'muted') : '',
     )}
     <div class="kv-grid">${summaryCells(state).join('')}</div>`,
   );
 
   const privacyCard = card(
     `${cardHeader(
-      'What the report contains',
-      'Optional sharing only — explicit consent is required before anything is sent.',
-      statusChip(`Schema v${REPORT_SCHEMA_VERSION} · ${formatBytes(MAX_REPORT_BODY_BYTES)} max`, 'muted'),
+      'What the shared report includes',
+      'Optional sharing only — nothing is sent unless you agree.',
+      statusChip('Small text report', 'muted'),
     )}
     <div class="privacy-box">
-      <div class="privacy-text"><strong>Purpose.</strong> Optional, manually triggered diagnostics so maintainers can check whether fixed read-only probes and decoding work for your browser, transport, and keyboard model. Nothing is shared automatically.</div>
-      <div class="privacy-text"><strong>Privacy.</strong> No serial numbers, keystrokes, macro names, macro events, or raw protocol dumps are collected. The optional collector uses your IP address transiently to rate-limit submissions and stores only a salted hash; infrastructure logs may still record IP addresses. Reports stay in your browser unless you explicitly consent and share.</div>
+      <div class="privacy-text"><strong>Why share it.</strong> You can choose to send a small report so the maintainers can see whether this page reads your keyboard correctly. It includes your browser and connection type and a summary of what was read. Nothing is sent automatically.</div>
+      <div class="privacy-text"><strong>Privacy.</strong> The report never includes serial numbers, what you type, macro names or steps, or full copies of your keyboard data. If you share it, the sharing service briefly sees your internet address to stop spam and stores only a scrambled one-way code. Its server logs may still record your internet address. Reports stay in your browser unless you choose to share.</div>
     </div>
     <div class="disclosure-columns">
       <div class="disclosure-group">
-        <div class="disclosure-title">Collected in the shared report</div>
+        <div class="disclosure-title">Included in the shared report</div>
         <ul class="disclosure-list">
           ${REPORT_COLLECTED_FIELDS.map(
             (group) =>
@@ -433,9 +390,9 @@ export function renderReport(state: UiState): string {
     `<div class="about-links">
       <a class="link" href="${escapeHtml(repositoryUrl())}" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
       <a class="link" href="${escapeHtml(latestReleaseUrl())}" target="_blank" rel="noopener noreferrer">Latest release</a>
-      <span class="small-note">Browser diagnostics v${escapeHtml(SITE_VERSION)} · Wired &amp; 2.4 GHz read-only · Bluetooth disabled</span>
+      <span class="small-note">Browser check v${escapeHtml(SITE_VERSION)} · USB-C and 2.4 GHz · Read-only · Bluetooth not supported</span>
     </div>
-    <div class="small-note">Scope boundary: only G75 Pro has physical hardware verification in this project. The other 17 registry entries are schema-derived and labeled unverified, including values decoded after matching one of those profiles.</div>`,
+    <div class="small-note">Only the G75 Pro has been tested with this tool on a real keyboard. The other 17 models are based on reference information and are marked as not yet tested, so values shown for them may be wrong.</div>`,
   );
 
   return `${diagnosticsCard}${summaryCard}${privacyCard}${shareCard(state)}${aboutCard}`;

@@ -87,12 +87,12 @@ export function getHid(): HidLike | null {
 }
 
 export function webHidUnavailableReason(): string | null {
-  if (typeof window === 'undefined') return 'This environment has no browser window.';
+  if (typeof window === 'undefined') return 'Open this page in a browser to connect to your keyboard.';
   if (!window.isSecureContext) {
-    return 'WebHID requires a secure context. Open this site over HTTPS or from localhost.';
+    return 'This page needs a secure connection (HTTPS or localhost) before it can connect to your keyboard.';
   }
   if (!getHid()) {
-    return 'This browser does not expose WebHID (navigator.hid). Use a desktop Chromium browser such as Chrome, Edge, or Opera.';
+    return "This browser can't connect to a keyboard. Use desktop Chrome, Edge, or Opera.";
   }
   return null;
 }
@@ -149,7 +149,7 @@ export function supportedDevices(devices: readonly HidDeviceLike[]): SupportedDe
 
 export async function requestSupportedDevice(): Promise<SupportedDevice | null> {
   const hid = getHid();
-  if (!hid) throw new Error(webHidUnavailableReason() ?? 'WebHID is unavailable.');
+  if (!hid) throw new Error(webHidUnavailableReason() ?? "This browser can't connect to a keyboard.");
   const selected = await hid.requestDevice({ filters: [...HID_FILTERS] });
   return supportedDevices(selected)[0] ?? null;
 }
