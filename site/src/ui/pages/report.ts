@@ -5,7 +5,7 @@ import {
   isSharedReportTooLarge,
 } from '../../lib/diagnostics';
 import { formatSleep } from '../../lib/models';
-import { configuredEndpoint, endpointHost } from '../../lib/share';
+import { configuredEndpoint } from '../../lib/share';
 import { latestReleaseUrl, repositoryUrl } from '../assets';
 import {
   button,
@@ -229,7 +229,6 @@ function shareCard(state: UiState): string {
     );
   }
 
-  const host = endpointHost(endpoint);
   const tooLarge = report ? isSharedReportTooLarge(report) : false;
   const submitting = state.shareState === 'submitting';
   const consentDisabled = !report || submitting;
@@ -263,12 +262,12 @@ function shareCard(state: UiState): string {
       statusChip(report ? 'Ready to share' : 'Not ready', 'muted'),
     )}
     <div class="privacy-box">
-      <div class="privacy-text"><strong>Where it goes:</strong> ${escapeHtml(host)}</div>
+      <div class="privacy-text"><strong>Where it goes:</strong> the report sharing service for this site.</div>
       <div class="privacy-text">Sharing sends the small summary described on this page. Nothing leaves this browser until you tick the box and press Share report. To stop spam, the sharing service briefly sees your internet address and stores only a scrambled one-way code. Its server logs may still record your internet address.</div>
     </div>
     <label class="consent-row">
       <input type="checkbox" id="share-consent" ${state.consent ? 'checked' : ''} ${consentDisabled ? 'disabled' : ''} />
-      <span>I understand what the report includes and agree to send it to <strong>${escapeHtml(host)}</strong>.</span>
+      <span>I understand what the report includes and agree to send it to this site's report sharing service.</span>
     </label>
     ${
       tooLarge && report

@@ -1,4 +1,3 @@
-import { endpointHost } from '../lib/share';
 import { repositoryUrl } from './assets';
 import { button, escapeHtml, statusChip } from './components';
 
@@ -132,7 +131,6 @@ export function renderPrivacyModal(options: {
 }): string {
   const { choice, acknowledged, endpoint } = options;
   const configured = endpoint !== null && endpoint.length > 0;
-  const host = configured ? endpointHost(endpoint) : '';
   const choiceChip =
     choice === 'off'
       ? statusChip('Sharing is off', 'muted')
@@ -148,7 +146,7 @@ export function renderPrivacyModal(options: {
   }
 
   const collectorCopy = configured
-    ? `If you choose to share, the report goes to <strong>${escapeHtml(host)}</strong> only after you tick the box and press Share report. To stop spam, the sharing service briefly sees your internet address and stores only a scrambled one-way code. Its server logs may still record your internet address.`
+    ? "If you choose to share, the report goes to this site's report sharing service only after you tick the box and press Share report. To stop spam, the sharing service briefly sees your internet address and stores only a scrambled one-way code. Its server logs may still record your internet address."
     : "This site doesn't have a sharing service set up, so reports stay in your browser tab. Nothing is sent anywhere.";
 
   const collectorTitle = configured ? 'Optional sharing' : 'Stays in your browser';

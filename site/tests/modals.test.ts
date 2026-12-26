@@ -129,7 +129,8 @@ describe('modal rendering', () => {
     });
     expect(html).toContain('Sharing is off');
     expect(html).toContain('Current choice: sharing is off in this browser.');
-    expect(html).toContain('diag.example.workers.dev');
+    expect(html).not.toContain('diag.example.workers.dev');
+    expect(html).toContain("this site's report sharing service");
     expect(html).toContain('internet address');
     expect(html).toContain('data-choice="off"');
     expect(html).toContain('data-choice="manual"');
