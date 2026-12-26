@@ -249,6 +249,12 @@ button,
   gap: 2px;
 }
 
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .nav-group-label {
   padding: 16px 12px 8px;
   font-size: 10px;
@@ -2535,6 +2541,12 @@ button[disabled] {
     overflow-x: auto;
     overflow-y: hidden;
     padding: 0 12px 10px;
+    gap: 4px;
+  }
+
+  .nav-group {
+    flex-direction: row;
+    align-items: center;
     gap: 4px;
   }
 
