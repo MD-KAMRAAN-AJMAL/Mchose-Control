@@ -153,8 +153,18 @@ export function effectModes(model: ModelSpec): number[] {
   return [...modes].sort((a, b) => a - b);
 }
 
-export function effectName(mode: number, model: ModelSpec): string {
-  if (mode === model.customLightMode) return 'Custom';
+/**
+ * Custom per-key lighting is selected either by the model's schema custom
+ * mode or by the protocol `lightType` flag (`1`). Live G75 Pro hardware has
+ * been observed reporting `lightType = 1` with `lightMode = 18` rather than
+ * the schema's custom mode `21`.
+ */
+export function isCustomEffect(mode: number, model: ModelSpec, lightType = 0): boolean {
+  return mode === model.customLightMode || lightType === 1;
+}
+
+export function effectName(mode: number, model: ModelSpec, lightType = 0): string {
+  if (isCustomEffect(mode, model, lightType)) return 'Custom';
   switch (mode) {
     case 0:
       return 'Off';
@@ -194,9 +204,9 @@ export function effectName(mode: number, model: ModelSpec): string {
   }
 }
 
-export function effectLabel(mode: number, model: ModelSpec): string {
-  if (mode === model.customLightMode) return 'Custom (Per-Key)';
-  return effectName(mode, model);
+export function effectLabel(mode: number, model: ModelSpec, lightType = 0): string {
+  if (isCustomEffect(mode, model, lightType)) return 'Custom (Per-Key)';
+  return effectName(mode, model, lightType);
 }
 
 export interface LightingCapabilities {
@@ -289,6 +299,10 @@ export function decodeBattery(block: Uint8Array): BatteryInfo {
 export interface PerformanceInfo {
   effectName: string;
   effectMode: number;
+  /** Raw `lightType` byte; `1` selects custom per-key lighting. */
+  lightType: number;
+  /** True when the keyboard reports custom per-key lighting. */
+  isCustom: boolean;
   brightness: number;
   brightnessLabel: string;
   lightingSpeed: number;
@@ -308,6 +322,8 @@ export function decodePerformance(block: Uint8Array, model: ModelSpec): Performa
   if (error) throw new Error(error);
 
   const mode = block[model.perfLightMode]!;
+  const lightType = block[model.perfLightType] ?? 0;
+  const isCustom = isCustomEffect(mode, model, lightType);
   const activeSlot = lightSlot(model, mode);
   const fallbackSlot = lightSlot(model, 1);
   const brightnessSlot = activeSlot ?? fallbackSlot;
@@ -342,8 +358,10 @@ export function decodePerformance(block: Uint8Array, model: ModelSpec): Performa
   const sleepRaw = block[model.perfSleep] ?? 0;
 
   return {
-    effectName: effectName(mode, model),
+    effectName: effectName(mode, model, lightType),
     effectMode: mode,
+    lightType,
+    isCustom,
     brightness,
     brightnessLabel: formatBrightness(model, brightness),
     lightingSpeed,

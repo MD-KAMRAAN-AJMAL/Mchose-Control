@@ -20,6 +20,7 @@ import {
   fromProductString,
   getDefaultModel,
   getModel,
+  isCustomEffect,
   lightSlot,
   lightingCapabilities,
   resolveWiredProduct,
@@ -31,7 +32,11 @@ import {
 } from '../src/lib/models';
 import { decodeKeyCodeShort } from '../src/lib/keycode';
 
-function perfBlock(model: ModelSpec, overrides: Partial<Record<'latency' | 'winLock' | 'sleep' | 'macSwitch', number>> = {}): Uint8Array {
+type PerfOverrides = Partial<
+  Record<'latency' | 'winLock' | 'sleep' | 'macSwitch' | 'lightMode' | 'lightType', number>
+>;
+
+function perfBlock(model: ModelSpec, overrides: PerfOverrides = {}): Uint8Array {
   const block = new Uint8Array(model.perfLen);
   if (model.perfPolling !== null) block[model.perfPolling] = 3;
   block[model.perfLatency] = overrides.latency ?? 0;
@@ -39,7 +44,8 @@ function perfBlock(model: ModelSpec, overrides: Partial<Record<'latency' | 'winL
   block[model.perfSleep] = overrides.sleep ?? 4;
   block[model.perfMacSwitch] = overrides.macSwitch ?? model.macSwitchOn;
   const slot = model.effectSlots.find((entry) => entry.mode === 15) ?? model.effectSlots[0]!;
-  block[model.perfLightMode] = slot.mode;
+  block[model.perfLightMode] = overrides.lightMode ?? slot.mode;
+  block[model.perfLightType] = overrides.lightType ?? 0;
   block[slot.brightness] = model.usesDiscreteBrightness ? 9 : 100;
   block[slot.brightness + 1] = 0x47; // speed 4 << 4 | multicolor nibble 7
   block[model.perfLen - 2] = 0x5a;
@@ -165,6 +171,13 @@ describe('lighting metadata and capabilities', () => {
     expect(supportsMode(G75, 6)).toBe(false);
     expect(effectName(15, G75)).toBe('Pinwheel');
     expect(effectLabel(21, G75)).toBe('Custom (Per-Key)');
+    expect(isCustomEffect(21, G75)).toBe(true);
+    expect(isCustomEffect(18, G75)).toBe(false);
+    // Live G75 Pro hardware reports lightType=1 with lightMode=18.
+    expect(isCustomEffect(18, G75, 1)).toBe(true);
+    expect(effectName(18, G75)).toBe('Unknown');
+    expect(effectName(18, G75, 1)).toBe('Custom');
+    expect(effectLabel(18, G75, 1)).toBe('Custom (Per-Key)');
     expect(lightingCapabilities(G75, 15)).toEqual({
       brightness: false,
       speed: false,
@@ -253,6 +266,22 @@ describe('block decoding', () => {
     expect(standard.macModeActive).toBe(false);
     expect(standard.winKeyLocked).toBeNull();
     expect(standard.sleepMinutes).toBeNull();
+  });
+
+  it('labels custom lighting from lightType even when the reported mode differs', () => {
+    const live = decodePerformance(perfBlock(G75, { lightMode: 18, lightType: 1 }), G75);
+    expect(live.effectMode).toBe(18);
+    expect(live.lightType).toBe(1);
+    expect(live.isCustom).toBe(true);
+    expect(live.effectName).toBe('Custom');
+
+    const plain = decodePerformance(perfBlock(G75, { lightMode: 18, lightType: 0 }), G75);
+    expect(plain.isCustom).toBe(false);
+    expect(plain.effectName).toBe('Unknown');
+
+    const schemaCustom = decodePerformance(perfBlock(G75, { lightMode: 21, lightType: 0 }), G75);
+    expect(schemaCustom.isCustom).toBe(true);
+    expect(schemaCustom.effectName).toBe('Custom');
   });
 
   it('decodes group-B and non-discrete models dynamically', () => {

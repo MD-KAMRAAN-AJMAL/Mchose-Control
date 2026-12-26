@@ -170,9 +170,11 @@ function connectedOverview(state: UiState): string {
       ${statCard(
         'Lighting',
         perf.effectName,
-        `Brightness ${formatBrightnessCompact(modelSpec, perf.brightness)} · ${
-          perf.lightingMulticolor ? 'Multi-color' : 'Single color'
-        } · Speed ${perf.lightingSpeed + 1}`,
+        perf.isCustom
+          ? `Brightness ${formatBrightnessCompact(modelSpec, perf.brightness)} · Per-key colors`
+          : `Brightness ${formatBrightnessCompact(modelSpec, perf.brightness)} · ${
+              perf.lightingMulticolor ? 'Multi-color' : 'Single color'
+            } · Speed ${perf.lightingSpeed + 1}`,
         'var(--accent)',
       )}
       ${statCard('Polling rate', perf.pollingRate, `Latency · ${perf.latency}`, 'var(--accent)')}

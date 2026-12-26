@@ -6,6 +6,7 @@ import {
   formatBrightnessCompact,
   lightingCapabilities,
   type ModelSpec,
+  type PerformanceInfo,
 } from '../../lib/models';
 import { renderKeyboard } from '../keyboard';
 import {
@@ -182,24 +183,30 @@ function effectPreview(mode: number, customMode: number): string {
   return `<svg viewBox="0 0 96 30" width="96" height="30" role="presentation" focusable="false">${body}</svg>`;
 }
 
+function customActive(perf: PerformanceInfo | null, model: ModelSpec): boolean {
+  if (!perf) return false;
+  return perf.isCustom || perf.effectMode === model.customLightMode;
+}
+
 function summaryLine(state: UiState): string {
   const model = state.model.model;
   const perf = state.snapshot.performance;
   const activeMode = perf?.effectMode ?? 15;
+  const isCustom = customActive(perf, model);
   const caps = lightingCapabilities(model, activeMode);
-  const name = perf?.effectName ?? effectLabel(activeMode, model);
+  const name = perf?.effectName ?? effectLabel(activeMode, model, perf?.lightType ?? 0);
   const brightness = formatBrightnessCompact(
     model,
     perf?.brightness ?? (model.usesDiscreteBrightness ? 9 : 50),
   );
   const synced = perf !== null;
   let text: string;
-  if (caps.multicolor) {
+  if (isCustom) {
+    text = `${name} · Brightness ${brightness} · Per-key colors`;
+  } else if (caps.multicolor) {
     text = `${name} · Brightness ${brightness} · ${
       perf?.lightingMulticolor ? 'Multi-color' : 'Single color'
     }`;
-  } else if (activeMode === model.customLightMode) {
-    text = `${name} · Brightness ${brightness} · Per-key colors`;
   } else if (activeMode === 0) {
     text = 'Off · backlight disabled';
   } else {
@@ -255,6 +262,7 @@ function motionCard(state: UiState): string {
   const caps = lightingCapabilities(model, activeMode);
   const activeSpeed = perf?.lightingSpeed ?? 2;
   const activeMulti = perf?.lightingMulticolor === true;
+  const isCustom = customActive(perf, model);
   const hint =
     caps.speed && caps.multicolor
       ? 'Animation speed (1–5) and color mode'
@@ -270,7 +278,7 @@ function motionCard(state: UiState): string {
         ${staticPill('Multi-Color', activeMulti)}
       </div>`
     : `<div class="info-row">${
-        activeMode === model.customLightMode
+        isCustom
           ? 'Set individual key colors in Per-key RGB below.'
           : 'Fixed color palette.'
       }</div>`;
@@ -304,7 +312,7 @@ function effectColorCard(state: UiState): string {
 function perKeyRgbCard(state: UiState): string {
   const model = state.model.model;
   const perf = state.snapshot.performance;
-  const activeMode = perf?.effectMode ?? 15;
+  const isCustom = customActive(perf, model);
   const selectedLabel =
     model.layout.find((key) => key.slot === state.selectedLedSlot)?.label ??
     `LED ${state.selectedLedSlot}`;
@@ -326,7 +334,7 @@ function perKeyRgbCard(state: UiState): string {
       statusChip(`${selectedLabel} · LED ${String(ledSlot).padStart(3, '0')}`, 'accent'),
     )}
     ${
-      activeMode !== model.customLightMode
+      !isCustom
         ? `<div class="soft-line"><span class="dot accent"></span><span>Painting a key switches the keyboard to Custom (Per-Key) mode.</span></div>`
         : ''
     }
@@ -361,11 +369,12 @@ export function renderLighting(state: UiState): string {
   const model: ModelSpec = state.model.model;
   const perf = state.snapshot.performance;
   const activeMode = perf?.effectMode ?? 15;
+  const isCustom = customActive(perf, model);
   const caps = lightingCapabilities(model, activeMode);
   const modes = effectModes(model);
   const tiles = modes
     .map((mode) => {
-      const selected = mode === activeMode;
+      const selected = isCustom ? mode === model.customLightMode : mode === activeMode;
       const label = effectLabel(mode, model);
       return `<div class="effect-tile${selected ? ' selected' : ''}" role="img" aria-label="${escapeAttr(`${label}${selected ? ' (current effect)' : ''}`)}">
         <div class="effect-stage">${effectPreview(mode, model.customLightMode)}</div>

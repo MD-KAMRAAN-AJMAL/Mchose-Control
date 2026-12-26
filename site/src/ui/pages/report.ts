@@ -146,7 +146,9 @@ function summaryCells(state: UiState): string[] {
     label: 'Lighting effect',
     value: perf ? perf.effectName : '—',
     detail: perf
-      ? `Brightness ${perf.brightnessLabel} · ${perf.lightingMulticolor ? 'Multi-color' : 'Single color'} · Speed ${perf.lightingSpeed + 1}`
+      ? perf.isCustom
+        ? `Brightness ${perf.brightnessLabel} · Per-key colors`
+        : `Brightness ${perf.brightnessLabel} · ${perf.lightingMulticolor ? 'Multi-color' : 'Single color'} · Speed ${perf.lightingSpeed + 1}`
       : synced
         ? 'Not decoded'
         : 'Sync to read',
