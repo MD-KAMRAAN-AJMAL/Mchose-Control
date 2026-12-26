@@ -124,22 +124,36 @@ window.MCHOSE_DIAGNOSTICS_CONFIG = {
 
 ### GitHub Pages
 
-The build is a static bundle in `site/dist`. When deploying to a GitHub Pages
-project site, set `BASE_PATH` to the repository name so assets and `config.js`
-resolve under the subpath:
+The build is a static bundle in `site/dist`. The included additive workflow
+`.github/workflows/deploy-site.yml` builds, tests, and publishes `site/dist`
+through GitHub Pages on pushes to `main` that touch `site/`, or when run
+manually with **workflow_dispatch**. In the repository settings, set
+**Pages → Build and deployment → Source** to **GitHub Actions**.
+
+The workflow picks the right base path automatically:
+
+- **User/organization site** (`<owner>/<owner>.github.io`): served at
+  `https://<owner>.github.io/`, with `BASE_PATH=/` (the build default). To publish
+  at **https://mchose-control.github.io/**, create or use the GitHub organization or
+  account `mchose-control`, create a repository named `mchose-control.github.io`
+  there, push this project's `main` branch to it, and enable Pages with GitHub
+  Actions as the source. A repository under `MD-KAMRAAN-AJMAL` cannot publish at
+  that address, and `mchose-control.github.io` cannot be added as a custom domain
+  from another account.
+- **Project site** (`<owner>/<repo>`): served at
+  `https://<owner>.github.io/<repo>/`, with `BASE_PATH=/<repo>/`. The workflow
+  detects this automatically; for a manual build use, for example:
 
 ```sh
 cd site
 BASE_PATH=/Mchose-Control/ npm run build
 ```
 
-The included additive workflow `.github/workflows/deploy-site.yml` builds, tests,
-and publishes `site/dist` through GitHub Pages on pushes to `main` that touch
-`site/`, or when run manually with **workflow_dispatch**. In the repository
-settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
-
-Any static host works too: upload the contents of `site/dist` and keep
-`config.js` alongside `index.html`.
+For a root-hosted build (including `mchose-control.github.io`), run `npm run build`
+with no `BASE_PATH` override. The workflow also sets `VITE_REPOSITORY_URL` from the
+actual GitHub repository so the Source and desktop-download links follow the repo if
+it is transferred or renamed. Any static host works too: upload the contents of
+`site/dist` and keep `config.js` alongside `index.html`.
 
 ### Browser security headers
 

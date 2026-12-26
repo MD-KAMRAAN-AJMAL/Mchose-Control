@@ -8,10 +8,13 @@ export function logoUrl(): string {
   return assetUrl('logo.png');
 }
 
+const DEFAULT_REPOSITORY_URL = 'https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control';
+
 export function repositoryUrl(): string {
-  return 'https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control';
+  const configured = import.meta.env.VITE_REPOSITORY_URL?.trim();
+  return (configured || DEFAULT_REPOSITORY_URL).replace(/\/+$/, '');
 }
 
 export function latestReleaseUrl(): string {
-  return 'https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest';
+  return `${repositoryUrl()}/releases/latest`;
 }

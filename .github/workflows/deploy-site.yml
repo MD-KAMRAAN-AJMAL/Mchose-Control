@@ -47,7 +47,10 @@ jobs:
         run: npm run build
         working-directory: site
         env:
-          BASE_PATH: /${{ github.event.repository.name }}/
+          # <owner>/<owner>.github.io sites are served at "/"; project sites
+          # are served under "/<repository-name>/".
+          BASE_PATH: ${{ github.event.repository.name == format('{0}.github.io', github.repository_owner) && '/' || format('/{0}/', github.event.repository.name) }}
+          VITE_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
 
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
 

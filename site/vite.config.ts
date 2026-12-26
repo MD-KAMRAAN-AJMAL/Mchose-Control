@@ -1,7 +1,8 @@
 import { defineConfig } from 'vite';
 
-// Set BASE_PATH (for example /Mchose-Control/) when deploying to a GitHub
-// Pages project site. Local development and root-hosted deployments use "/".
+// Set BASE_PATH when deploying to a GitHub Pages project site (for example
+// /Mchose-Control/). User/organization sites such as mchose-control.github.io,
+// local development, and other root-hosted deployments use "/".
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
   build: {
