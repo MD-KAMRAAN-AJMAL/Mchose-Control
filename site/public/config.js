@@ -4,5 +4,5 @@
 // Leave empty ("") to run in local-only mode. The Report page still shows
 // results and Copy/Download JSON, while sharing stays unavailable.
 window.MCHOSE_DIAGNOSTICS_CONFIG = {
-  endpoint: "",
+  endpoint: "https://mchose-diagnostics-collector.notajju.workers.dev",
 };
