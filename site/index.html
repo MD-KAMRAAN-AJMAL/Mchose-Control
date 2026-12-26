@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#EEF0F4" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta
+      name="description"
+      content="A read-only browser tool for MCHOSE keyboards connected by USB-C or the 2.4 GHz receiver. Check your keyboard's battery, lighting, keys, and settings without changing anything."
+    />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <title>MCHOSE Control · Keyboard Check</title>
+    <!-- Runtime configuration (no secrets). See README.md before deploying. -->
+    <script src="/config.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <noscript>
+      <p style="padding: 24px; font-family: system-ui, sans-serif">
+        MCHOSE Control keyboard check needs JavaScript enabled. It only reads
+        your keyboard after you allow access and never changes your settings.
+      </p>
+    </noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
