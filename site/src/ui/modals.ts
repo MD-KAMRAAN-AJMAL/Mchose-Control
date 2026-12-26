@@ -87,10 +87,10 @@ export function modalAfterUnsupported(prefs: PrivacyPrefs): ModalId | null {
   return prefs.acknowledged ? null : 'privacy';
 }
 
-function modalShell(id: ModalId, label: string, body: string): string {
+function modalShell(id: ModalId, label: string, body: string, closable = true): string {
   return `<div class="modal-backdrop" data-modal-backdrop="${id}">
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="${id}-modal-title" aria-describedby="${id}-modal-desc" tabindex="-1">
-      <button type="button" class="modal-close" data-action="dismiss-modal" aria-label="Close dialog">&times;</button>
+      ${closable ? '<button type="button" class="modal-close" data-action="dismiss-modal" aria-label="Close dialog">&times;</button>' : ''}
       <div class="modal-eyebrow">${escapeHtml(label)}</div>
       ${body}
     </section>
@@ -235,6 +235,7 @@ export function renderLightingConfirmModal(options: {
       ${button(restoring ? 'Restoring…' : 'No, restore previous', 'lighting-answer', 'secondary', 'data-answer="no"', restoring)}
       ${button('Yes, it changed', 'lighting-answer', 'primary', 'data-answer="yes"', restoring)}
     </div>`,
+    false,
   );
 }
 
@@ -271,7 +272,7 @@ export function renderLightingShareModal(options: {
         ? "No, it didn't change"
         : "Couldn't finish";
   const restoreRow =
-    test.restored
+    answer !== 'yes'
       ? `<div class="lighting-summary-row">
           <span class="lighting-summary-label">Previous effect</span>
           <span class="lighting-summary-value">${escapeHtml(test.restoreVerified ? 'Restored and confirmed' : 'Restore not confirmed')}</span>

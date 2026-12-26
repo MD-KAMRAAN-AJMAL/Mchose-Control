@@ -971,7 +971,7 @@ async function handleLightingAnswer(answer: Exclude<LightingModeAnswer, 'error'>
       toLightType: test.toLightType,
       readbackMatched: test.readbackMatched,
       answer: 'no',
-      restored: true,
+      restored: false,
       restoreVerified: false,
       elapsedMs: test.elapsedMs,
       error: message,
@@ -982,7 +982,7 @@ async function handleLightingAnswer(answer: Exclude<LightingModeAnswer, 'error'>
     state.lightingTest = {
       ...test,
       answer: 'no',
-      restored: true,
+      restored: false,
       restoreVerified: false,
       error: message,
       phase: 'share',
@@ -1051,7 +1051,12 @@ function dismissActiveModal(): void {
     renderImmediate();
     return;
   }
-  if (state.modal === 'lighting-confirm' || state.modal === 'lighting-share') {
+  if (state.modal === 'lighting-confirm') {
+    // The confirmation dialog has no close button; ignore Escape/backdrop
+    // clicks so a write can only end with an explicit Yes or No answer.
+    return;
+  }
+  if (state.modal === 'lighting-share') {
     if (state.lightingTest?.phase === 'restoring' || state.lightingShareState === 'submitting') {
       return;
     }

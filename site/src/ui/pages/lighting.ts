@@ -372,7 +372,13 @@ export function renderLighting(state: UiState): string {
   const isCustom = customActive(perf, model);
   const caps = lightingCapabilities(model, activeMode);
   const modes = effectModes(model);
-  const canSwitch = Boolean(state.device && state.rawPerformance && perf && !state.lightingSwitching);
+  const canSwitch = Boolean(
+    state.device &&
+      state.connection === 'connected' &&
+      state.rawPerformance &&
+      perf &&
+      !state.lightingSwitching,
+  );
   const tiles = modes
     .map((mode) => {
       const selected = isCustom ? mode === model.customLightMode : mode === activeMode;

@@ -96,6 +96,14 @@ describe('lighting page custom effect rendering', () => {
     expect(connectedHtml).toMatch(/data-action="set-light-mode" data-mode="3"[^>]*(?<!disabled)>/);
     expect(connectedHtml).not.toMatch(/data-action="set-light-mode" data-mode="3"[^>]*disabled/);
     expect(connectedHtml).toContain('We&#39;ll ask if it visibly changed.');
+
+    const syncingHtml = renderLighting(
+      baseLightingState(model, raw, {
+        device: {} as HidDeviceLike,
+        connection: 'syncing',
+      }),
+    );
+    expect(syncingHtml).toMatch(/data-action="set-light-mode"[^>]*disabled/);
   });
 
   it('shows the unverified restore hint and last lighting check summary', () => {

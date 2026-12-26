@@ -298,7 +298,7 @@ async function runLightingSwitch(
     originalPerf: original,
     updatedPerf: null,
     readbackMatched: false,
-    restored: true,
+    restored: restoreAttempt.matched,
     restoreVerified: restoreAttempt.matched,
     elapsedMs: elapsedSince(now, started),
     performance: decoded,
@@ -348,7 +348,7 @@ export async function restoreReceiverPerformance(
   const started = now();
   const attempt = await writeAndVerifyReceiverPerf(io, model, original, options);
   return {
-    restored: true,
+    restored: attempt.matched,
     restoreVerified: attempt.matched,
     performance: attempt.matched && attempt.readback ? decodePerformance(attempt.readback, model) : null,
     elapsedMs: elapsedSince(now, started),
@@ -368,7 +368,7 @@ export async function restoreWiredPerformance(
   const started = now();
   const attempt = await writeAndVerifyWiredPerf(io, model, original, options);
   return {
-    restored: true,
+    restored: attempt.matched,
     restoreVerified: attempt.matched,
     performance: attempt.matched && attempt.readback ? decodePerformance(attempt.readback, model) : null,
     elapsedMs: elapsedSince(now, started),

@@ -391,6 +391,51 @@ describe('receiver and wired lighting-mode transactions', () => {
     expect(result.error).toMatch(/restored and verified/);
   });
 
+  it('reports restored=false when the receiver restore write cannot be confirmed', async () => {
+    let clock = 0;
+    const model = getDefaultModel();
+    const initial = makePerfBlock(model, 1, 0);
+    const io = new FakeReceiverWriteIo(initial);
+    io.ignoreWriteUpdate = true;
+    const originalSend = io.sendPerformanceWritePacket.bind(io);
+    let packetCalls = 0;
+    io.sendPerformanceWritePacket = async (frame) => {
+      packetCalls += 1;
+      if (packetCalls > RECEIVER_PERFORMANCE_PACKETS) {
+        throw new Error('restore write failed');
+      }
+      return originalSend(frame);
+    };
+
+    const result = await applyReceiverLightingMode(io, model, 3, {
+      receiverTiming: { responseTimeoutMs: 100, retryWindowMs: 100, retryAttempts: 1, retryIdleMs: 10, retryTotalMs: 500 },
+      receiverWriteTiming: { writeGapMs: 0, settleMs: 0, ackAttempts: 1, ackWindowMs: 100, ackGapMs: 0 },
+      now: () => {
+        clock += 1;
+        return clock;
+      },
+      sleep: async () => {},
+    });
+
+    expect(result.status).toBe('failed');
+    expect(result.restored).toBe(false);
+    expect(result.restoreVerified).toBe(false);
+    expect(result.error).toMatch(/Restore could not be confirmed/);
+
+    const failedRestore = await restoreReceiverPerformance(io, model, initial, {
+      receiverTiming: { responseTimeoutMs: 100, retryWindowMs: 100, retryAttempts: 1, retryIdleMs: 10, retryTotalMs: 500 },
+      receiverWriteTiming: { writeGapMs: 0, settleMs: 0, ackAttempts: 1, ackWindowMs: 100, ackGapMs: 0 },
+      now: () => {
+        clock += 1;
+        return clock;
+      },
+      sleep: async () => {},
+    });
+    expect(failedRestore.restored).toBe(false);
+    expect(failedRestore.restoreVerified).toBe(false);
+    expect(failedRestore.error).toMatch(/restore write failed/);
+  });
+
   it('reports ACK failure clearly when writing receiver performance packets fails', async () => {
     let clock = 0;
     const io = new FakeReceiverWriteIo(makePerfBlock(getDefaultModel(), 1, 0));
@@ -434,5 +479,29 @@ describe('receiver and wired lighting-mode transactions', () => {
     expect(failed.restored).toBe(true);
     expect(failed.restoreVerified).toBe(true);
     expect(failed.error).toMatch(/restored and verified/);
+  });
+
+  it('reports restored=false when a wired restore write fails', async () => {
+    const model = getModel('G87_V2')!;
+    const io = new FakeWiredWriteIo(makePerfBlock(model, 1, 0));
+    io.ignoreWriteUpdate = true;
+    const originalSend = io.sendPerformanceWrite.bind(io);
+    let writes = 0;
+    io.sendPerformanceWrite = async (frame) => {
+      writes += 1;
+      if (writes > 1) throw new Error('wired restore failed');
+      return originalSend(frame);
+    };
+
+    const failed = await applyWiredLightingMode(io, model, 3, {
+      wiredWriteGapMs: 0,
+      wiredSettleMs: 0,
+      now: () => 0,
+      sleep: async () => {},
+    });
+    expect(failed.status).toBe('failed');
+    expect(failed.restored).toBe(false);
+    expect(failed.restoreVerified).toBe(false);
+    expect(failed.error).toMatch(/Restore could not be confirmed: wired restore failed/);
   });
 });

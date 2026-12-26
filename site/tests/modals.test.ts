@@ -168,6 +168,8 @@ describe('modal rendering', () => {
     expect(html).toContain('MCHOSE G75 V2 has not been tested on real hardware yet');
     expect(html).toContain('data-answer="no"');
     expect(html).toContain('data-answer="yes"');
+    // A pending write can only end with an explicit Yes or No answer.
+    expect(html).not.toContain('data-action="dismiss-modal"');
 
     const restoring = renderLightingConfirmModal({
       test: { ...test, phase: 'restoring' },
@@ -209,6 +211,18 @@ describe('modal rendering', () => {
     expect(configured).toContain('Nothing is sent unless you press Send report');
     expect(configured).toContain('data-action="send-lighting-report"');
     expect(configured).not.toContain('diag.example.workers.dev');
+
+    const restoreFailed = renderLightingShareModal({
+      test: { ...base, restored: false, restoreVerified: false, error: 'restore write failed' },
+      modelName: 'MCHOSE G75 V2',
+      choice: 'manual',
+      endpoint: 'https://diag.example.workers.dev',
+      shareState: 'idle',
+      shareMessage: '',
+      shareId: null,
+    });
+    expect(restoreFailed).toContain('Restore not confirmed');
+    expect(restoreFailed).toContain('restore write failed');
 
     const yesModal = renderLightingShareModal({
       test: { ...base, answer: 'yes', restored: false, restoreVerified: false },
