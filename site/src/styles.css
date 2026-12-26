@@ -329,7 +329,7 @@ button,
 
 .workspace-header {
   flex: none;
-  padding: 16px 28px 14px;
+  padding: 20px 28px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -341,44 +341,6 @@ button,
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-}
-
-.readonly-note {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  align-self: flex-start;
-  gap: 6px 8px;
-  padding: 5px 11px 5px 6px;
-  margin-bottom: 6px;
-  border-radius: 10px;
-  border: 1px solid var(--amber);
-  background: var(--amber-surface);
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--text);
-}
-
-.readonly-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: var(--panel);
-  box-shadow: var(--shadow-xs);
-  color: var(--amber);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
-.readonly-title {
-  font-weight: 600;
-  color: var(--text);
-}
-
-.readonly-copy {
-  color: var(--text);
 }
 
 .page-title {
@@ -418,6 +380,51 @@ button,
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.readonly-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--amber);
+  background: var(--amber-surface);
+  color: var(--text);
+}
+
+.readonly-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: var(--shadow-xs);
+  color: var(--amber);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.readonly-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.readonly-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.readonly-copy {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
 }
 
 .app-footer {
@@ -2556,15 +2563,6 @@ button[disabled] {
     padding: 16px 16px 12px;
     flex-wrap: wrap;
     align-items: flex-start;
-  }
-
-  .readonly-note {
-    align-items: flex-start;
-    border-radius: 10px;
-  }
-
-  .readonly-note .readonly-icon {
-    margin-top: 1px;
   }
 
   .header-controls {

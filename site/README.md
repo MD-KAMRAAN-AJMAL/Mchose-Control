@@ -31,9 +31,9 @@ commands.
   retained, displayed, or included in shared reports.
 - **No serial numbers, keystrokes, or raw dumps.** The shareable report contains
   only bounded probe metadata, model resolution, and decoded snapshot summaries.
-- **Read-only notice front and center.** A compact note above the page title on
-  every page states that this browser tool is strictly read-only, and the
-  first-load privacy dialog leads with the same message. On the Key Mapping, Lighting, Macros,
+- **Read-only notice front and center.** A notice at the top of every page states
+  that this browser tool is strictly read-only, and the first-load privacy dialog
+  leads with the same message. On the Key Mapping, Lighting, Macros,
   Performance, and Profiles pages, local-only highlights and layer/slot selection
   work for inspection, while write actions are rendered disabled with a visible
   read-only notice.

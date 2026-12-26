@@ -166,7 +166,7 @@ export function renderPrivacyModal(options: {
     <p class="modal-desc" id="privacy-modal-desc">Nothing is uploaded unless you choose to share it. You can turn sharing off below.</p>
     <div class="modal-callout modal-callout-amber">
       <div class="modal-callout-title">This browser tool is strictly read-only</div>
-      <div class="modal-callout-text">You can inspect your keyboard, but you can't change any settings. Use the desktop app to make changes.</div>
+      <div class="modal-callout-text">You can inspect your keyboard here. To change settings, use the desktop app.</div>
     </div>
     <div class="modal-points">
       <div class="modal-point">

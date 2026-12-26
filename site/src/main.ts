@@ -211,13 +211,6 @@ function headerHtml(): string {
 
   return `<header class="workspace-header">
     <div class="page-heading">
-      <div class="readonly-note" role="note" aria-label="Strictly read-only browser tool">
-        <span class="readonly-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
-        </span>
-        <span class="readonly-title">This browser tool is strictly read-only</span>
-        <span class="readonly-copy">It can read your keyboard, but it can't change it. Use the desktop app to edit settings.</span>
-      </div>
       <h1 class="page-title">${escapeHtml(meta.title)}</h1>
       <div class="page-description">${escapeHtml(meta.description)}</div>
     </div>
@@ -263,6 +256,18 @@ function footerHtml(): string {
   </footer>`;
 }
 
+function readOnlyNoticeHtml(): string {
+  return `<div class="readonly-notice" role="note" aria-label="Strictly read-only browser tool">
+    <span class="readonly-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
+    </span>
+    <span class="readonly-text">
+      <span class="readonly-title">This browser tool is strictly read-only</span>
+      <span class="readonly-copy">You can inspect your keyboard here. To change settings, use the desktop app.</span>
+    </span>
+  </div>`;
+}
+
 function modalHtml(): string {
   if (state.modal === 'unsupported') {
     return renderUnsupportedModal(state.webHidUnavailable ?? 'WebHID is unavailable in this browser.');
@@ -293,7 +298,7 @@ function renderNow(): void {
     <div class="workspace">
       ${headerHtml()}
       <main class="page-scroll" id="page-scroll">
-        <div class="page-root">${pageHtml()}</div>
+        <div class="page-root">${readOnlyNoticeHtml()}${pageHtml()}</div>
       </main>
       ${footerHtml()}
     </div>
