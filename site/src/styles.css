@@ -25,6 +25,8 @@
   --accent: #0a5ae6;
   --accent-bright: #0a5ae6;
   --accent-surface: #e8f0ff;
+  --accent-border: rgba(10, 90, 230, 0.16);
+  --accent-ink: #3b4a63;
   --green: #1f8a5b;
   --green-surface: #e2f5ec;
   --amber: #a86212;
@@ -344,41 +346,41 @@ button,
 }
 
 .readonly-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 10px;
-  margin-bottom: 4px;
-}
-
-.readonly-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--ink);
-  background: var(--ink);
-  box-shadow: var(--shadow-md);
-  color: var(--white);
+  flex-wrap: wrap;
+  align-self: flex-start;
+  gap: 6px 8px;
+  padding: 5px 11px 5px 6px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-surface);
   font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  flex: none;
+  line-height: 1.35;
+  color: var(--text);
 }
 
 .readonly-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow-xs);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  color: var(--white);
+}
+
+.readonly-title {
+  font-weight: 600;
+  color: var(--text);
 }
 
 .readonly-copy {
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text);
-  font-weight: 500;
+  color: var(--accent-ink);
 }
 
 .page-title {
@@ -2555,8 +2557,11 @@ button[disabled] {
 
   .readonly-note {
     align-items: flex-start;
-    flex-direction: column;
-    gap: 5px;
+    border-radius: 10px;
+  }
+
+  .readonly-note .readonly-icon {
+    margin-top: 1px;
   }
 
   .header-controls {
