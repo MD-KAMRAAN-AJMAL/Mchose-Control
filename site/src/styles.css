@@ -322,6 +322,16 @@ button,
   color: var(--accent);
 }
 
+.sidebar-download {
+  flex: none;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-download-btn {
+  width: 100%;
+}
+
 /* Workspace */
 
 .workspace {
@@ -2562,7 +2572,8 @@ button[disabled] {
     white-space: nowrap;
   }
 
-  .sidebar-links {
+  .sidebar-links,
+  .sidebar-download {
     display: none;
   }
 

@@ -23,7 +23,7 @@ import {
   type HidDeviceLike,
   type SupportedDevice,
 } from './lib/webhid';
-import { logoUrl } from './ui/assets';
+import { latestReleaseUrl, logoUrl } from './ui/assets';
 import { escapeAttr, escapeHtml } from './ui/components';
 import {
   initialModal,
@@ -199,6 +199,9 @@ function sidebarHtml(): string {
       </div>
     </div>
     <nav class="sidebar-nav" aria-label="Pages">${nav}</nav>
+    <div class="sidebar-download">
+      <a class="btn btn-primary sidebar-download-btn" href="${escapeHtml(latestReleaseUrl())}" target="_blank" rel="noopener noreferrer">Download desktop app</a>
+    </div>
   </aside>`;
 }
 
