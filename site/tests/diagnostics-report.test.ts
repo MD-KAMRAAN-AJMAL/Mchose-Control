@@ -162,6 +162,18 @@ describe('shared report schema validation', () => {
     expectReject((r) => (r.schemaVersion = 2), /schemaVersion/);
     expectReject((r) => (r.siteVersion = '1.0 beta'), /siteVersion/);
     expectReject((r) => (r.siteVersion = 'x'.repeat(21)), /siteVersion/);
+
+    const withProtoKey = JSON.parse(JSON.stringify(baseReport())) as Record<string, any>;
+    Object.defineProperty(withProtoKey, '__proto__', {
+      value: { status: 'passed' },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    expect(validateSharedReport(withProtoKey).ok).toBe(false);
+
+    const inherited = Object.create(baseReport()) as Record<string, unknown>;
+    expect(validateSharedReport(inherited).ok).toBe(false);
   });
 
   it('requires canonical ISO-8601 timestamps only', () => {

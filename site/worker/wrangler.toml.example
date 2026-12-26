@@ -1,7 +1,8 @@
 # Copy this file to `wrangler.toml` and fill in the real values. Never commit
-# the filled-in file (it is gitignored). No secrets belong in [vars]; the only
-# optional secret-like value is IP_HASH_SALT, which you may set with
-# `wrangler secret put IP_HASH_SALT` (it is read from `env`, not from [vars]).
+# the filled-in file (it is gitignored). No secrets belong in [vars]:
+# IP_HASH_SALT is required and must be set as a Worker secret with
+# `wrangler secret put IP_HASH_SALT`. The Worker refuses report requests (503)
+# when it is missing or blank.
 name = "mchose-diagnostics-collector"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
@@ -15,8 +16,8 @@ SITE_ORIGIN = "https://YOURNAME.github.io"
 # Maximum accepted reports per hashed IP per window (defaults: 8 per hour).
 # RATE_LIMIT_MAX = "8"
 # RATE_LIMIT_WINDOW_SECONDS = "3600"
-# Optional salt for the rate-limit IP hash (recommended; set as a secret).
-# IP_HASH_SALT = "replace-with-random-text"
+# IP_HASH_SALT is a required secret; set it with `wrangler secret put IP_HASH_SALT`
+# (for example a random 32-byte hex string). Do not put it in this file.
 
 [[d1_databases]]
 binding = "DB"

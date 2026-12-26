@@ -89,6 +89,17 @@ function memoryStore(seed: StoredReportInput[] = []): MemoryStore {
         (entry) => entry.ipHash === ipHash && entry.receivedAt >= sinceIso,
       ).length;
     },
+    async saveIfUnderLimit(entry, sinceIso, max) {
+      state.countCalls.push({ ipHash: entry.ipHash, sinceIso });
+      if (state.failCount) throw state.failCount;
+      const recent = state.saved.filter(
+        (saved) => saved.ipHash === entry.ipHash && saved.receivedAt >= sinceIso,
+      ).length;
+      if (recent >= max) return 'limited';
+      if (state.failSave) throw state.failSave;
+      state.saved.push(entry);
+      return 'saved';
+    },
   };
   return state;
 }
@@ -285,6 +296,26 @@ describe('worker report ingestion', () => {
     expect(store.countCalls).toEqual([
       { ipHash: 'opaque-ip-hash', sinceIso: '2026-12-25T11:00:00.000Z' },
     ]);
+  });
+
+  it('fails closed when IP_HASH_SALT is missing or blank', async () => {
+    for (const salt of [undefined, '', '   ']) {
+      const store = memoryStore();
+      const env: WorkerEnv = { ...ENV };
+      if (salt === undefined) delete env.IP_HASH_SALT;
+      else env.IP_HASH_SALT = salt;
+      const hashIp = vi.fn(async () => 'unused');
+      const response = await handleCollectorRequest(
+        reportRequest(),
+        env,
+        deps(store, { hashIp }),
+      );
+      expect(response.status).toBe(503);
+      expect((await bodyJson(response)).error).toBe('Collector is not configured.');
+      expect(hashIp).not.toHaveBeenCalled();
+      expect(store.countCalls).toHaveLength(0);
+      expect(store.saved).toHaveLength(0);
+    }
   });
 
   it('hashes the client IP with the configured salt when no hasher is injected', async () => {
@@ -493,7 +524,7 @@ describe('worker rate limiting', () => {
     const store = memoryStore(seeds);
     const blocked = await handleCollectorRequest(
       reportRequest(JSON.stringify(validReport()), { 'cf-connecting-ip': 'ip' }),
-      { SITE_ORIGIN: 'https://site.example' },
+      { SITE_ORIGIN: 'https://site.example', IP_HASH_SALT: 'unit-test-salt' },
       deps(store),
     );
     expect(blocked.status).toBe(429);
@@ -503,7 +534,7 @@ describe('worker rate limiting', () => {
     const fallbackStore = memoryStore([storedEntry('2026-12-25T11:30:00.000Z')]);
     const fallback = await handleCollectorRequest(
       reportRequest(JSON.stringify(validReport()), { 'cf-connecting-ip': 'ip' }),
-      { SITE_ORIGIN: 'https://site.example', RATE_LIMIT_MAX: 'not-a-number', RATE_LIMIT_WINDOW_SECONDS: 'NaN' },
+      { SITE_ORIGIN: 'https://site.example', IP_HASH_SALT: 'unit-test-salt', RATE_LIMIT_MAX: 'not-a-number', RATE_LIMIT_WINDOW_SECONDS: 'NaN' },
       deps(fallbackStore),
     );
     expect(fallback.status).toBe(201); // 1 recent < default max 8
@@ -513,7 +544,7 @@ describe('worker rate limiting', () => {
     const wideStore = memoryStore([storedEntry('2026-12-24T00:00:00.000Z')]);
     const wide = await handleCollectorRequest(
       reportRequest(JSON.stringify(validReport()), { 'cf-connecting-ip': 'ip' }),
-      { SITE_ORIGIN: 'https://site.example', RATE_LIMIT_MAX: '1', RATE_LIMIT_WINDOW_SECONDS: '99999999' },
+      { SITE_ORIGIN: 'https://site.example', IP_HASH_SALT: 'unit-test-salt', RATE_LIMIT_MAX: '1', RATE_LIMIT_WINDOW_SECONDS: '99999999' },
       deps(wideStore),
     );
     expect(wide.status).toBe(429);
@@ -521,11 +552,29 @@ describe('worker rate limiting', () => {
     expect(wideStore.countCalls[0]!.sinceIso).toBe('2026-12-18T12:00:00.000Z');
   });
 
-  it('derives a fallback client IP when proxy headers are absent', async () => {
+  it('uses only CF-Connecting-IP and ignores client-supplied X-Forwarded-For', async () => {
     const store = memoryStore();
-    const response = await handleCollectorRequest(reportRequest(), ENV, deps(store));
+    const response = await handleCollectorRequest(
+      reportRequest(JSON.stringify(validReport()), {
+        'x-forwarded-for': '203.0.113.55, 10.0.0.1',
+      }),
+      ENV,
+      deps(store),
+    );
     expect(response.status).toBe(201);
     expect(store.saved[0]!.ipHash).toBe('hash:unknown');
+
+    const store2 = memoryStore();
+    const withCf = await handleCollectorRequest(
+      reportRequest(JSON.stringify(validReport()), {
+        'cf-connecting-ip': '203.0.113.9',
+        'x-forwarded-for': '198.51.100.7',
+      }),
+      ENV,
+      deps(store2, { hashIp: async (ip: string) => `hash:${ip}` }),
+    );
+    expect(withCf.status).toBe(201);
+    expect(store2.saved[0]!.ipHash).toBe('hash:203.0.113.9');
   });
 });
 
@@ -535,7 +584,10 @@ describe('D1ReportStore', () => {
     values: unknown[];
   }
 
-  function fakeDb(result: Record<string, unknown> | null = null): { db: D1DatabaseLike; calls: Call[] } {
+  function fakeDb(
+    result: Record<string, unknown> | null = null,
+    changes = 1,
+  ): { db: D1DatabaseLike; calls: Call[] } {
     const calls: Call[] = [];
     const db: D1DatabaseLike = {
       prepare(query: string) {
@@ -550,7 +602,7 @@ describe('D1ReportStore', () => {
             return result as T | null;
           },
           async run() {
-            return { success: true };
+            return { success: true, meta: { changes } };
           },
         };
         return statement;
@@ -606,17 +658,85 @@ describe('D1ReportStore', () => {
     expect(await new D1ReportStore(db3).countRecentByIpHash('abc', '2026-12-25T11:00:00.000Z')).toBe(0);
   });
 
+  it('enforces the rate limit atomically in one conditional D1 insert', async () => {
+    const entry: StoredReportInput = {
+      id: 'rpt_limit',
+      receivedAt: NOW.toISOString(),
+      ipHash: 'a'.repeat(64),
+      report: validReport(),
+    };
+    const { db, calls } = fakeDb(null, 1);
+    const saved = await new D1ReportStore(db).saveIfUnderLimit(
+      entry,
+      '2026-12-25T11:00:00.000Z',
+      3,
+    );
+    expect(saved).toBe('saved');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.query).toMatch(/INSERT INTO reports/);
+    expect(calls[0]!.query).toMatch(/SELECT COUNT\(\*\) FROM reports/);
+    expect(calls[0]!.query).toMatch(/WHERE ip_hash = \? AND received_at >= \?/);
+    expect(calls[0]!.values).toEqual([
+      'rpt_limit',
+      NOW.toISOString(),
+      'a'.repeat(64),
+      1,
+      '1.0.0',
+      'passed',
+      'receiver',
+      'G75_Pro',
+      1,
+      JSON.stringify(entry.report),
+      'a'.repeat(64),
+      '2026-12-25T11:00:00.000Z',
+      3,
+    ]);
+
+    const { db: dbLimited, calls: limitedCalls } = fakeDb(null, 0);
+    const limited = await new D1ReportStore(dbLimited).saveIfUnderLimit(
+      entry,
+      '2026-12-25T11:00:00.000Z',
+      3,
+    );
+    expect(limited).toBe('limited');
+    expect(limitedCalls).toHaveLength(1);
+  });
+
   it('uses env.DB through the default dependency path in the handler', async () => {
-    const { db, calls } = fakeDb({ count: 0 });
+    const { db, calls } = fakeDb({ count: 0 }, 1);
     const response = await handleCollectorRequest(reportRequest(), { ...ENV, DB: db }, {
       now: () => NOW,
       randomId: () => 'rpt_db',
       hashIp: async () => 'hashed',
     });
     expect(response.status).toBe(201);
-    expect(calls).toHaveLength(2);
-    expect(calls[0]!.query).toMatch(/SELECT COUNT/);
-    expect(calls[1]!.query).toMatch(/INSERT INTO reports/);
-    expect(calls[1]!.values[0]).toBe('rpt_db');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.query).toMatch(/INSERT INTO reports/);
+    expect(calls[0]!.query).toMatch(/SELECT COUNT\(\*\) FROM reports/);
+    expect(calls[0]!.values).toEqual([
+      'rpt_db',
+      NOW.toISOString(),
+      'hashed',
+      1,
+      '1.0.0',
+      'passed',
+      'receiver',
+      'G75_Pro',
+      1,
+      JSON.stringify(validReport()),
+      'hashed',
+      '2026-12-25T11:00:00.000Z',
+      8,
+    ]);
+
+    const { db: dbLimited, calls: limitedCalls } = fakeDb({ count: 0 }, 0);
+    const limited = await handleCollectorRequest(reportRequest(), { ...ENV, DB: dbLimited }, {
+      now: () => NOW,
+      randomId: () => 'rpt_db_2',
+      hashIp: async () => 'hashed',
+    });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('3600');
+    expect(limitedCalls).toHaveLength(1);
   });
 });

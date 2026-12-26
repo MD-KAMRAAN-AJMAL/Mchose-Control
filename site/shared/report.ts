@@ -186,7 +186,7 @@ class Validator {
   ): boolean {
     let ok = true;
     for (const key of required) {
-      if (!(key in value)) {
+      if (!Object.hasOwn(value, key)) {
         this.fail(`${path}.${key}`, 'is required');
         ok = false;
       }
@@ -277,11 +277,12 @@ function validateProbe(v: Validator, raw: unknown, path: string): SharedProbeRes
   const attempts = v.int(obj.attempts, `${path}.attempts`, 0, 100);
   const elapsedMs = v.int(obj.elapsedMs, `${path}.elapsedMs`, 0, 600_000);
   let error: string | undefined;
-  if ('error' in obj && obj.error !== undefined) {
+  const hasError = Object.hasOwn(obj, 'error') && obj.error !== undefined;
+  if (hasError) {
     error = v.string(obj.error, `${path}.error`, 1, 300);
   }
 
-  if (status === 'fail' && !('error' in obj && obj.error !== undefined)) {
+  if (status === 'fail' && !hasError) {
     v.fail(`${path}.error`, 'is required when status is fail');
   }
 
@@ -296,7 +297,7 @@ function validateProbe(v: Validator, raw: unknown, path: string): SharedProbeRes
     attempts === undefined ||
     elapsedMs === undefined ||
     (status === 'fail' && error === undefined) ||
-    ('error' in obj && obj.error !== undefined && error === undefined)
+    (hasError && error === undefined)
   ) {
     return undefined;
   }

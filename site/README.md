@@ -115,7 +115,9 @@ window.MCHOSE_DIAGNOSTICS_CONFIG = {
 - **Empty `endpoint` (default):** local-only mode. Probing, Copy report, and
   Download JSON work, while the Share card explains that sharing is unavailable.
 - **Configured `endpoint`:** enables the explicit-consent Share button. Provide the
-  Worker base URL without `/v1/reports`; the client appends that path.
+  Worker base URL without `/v1/reports`; the client appends that path. The endpoint
+  must use `https://`; plain `http://` is accepted only for loopback hosts
+  (`localhost`, `127.0.0.1`, `[::1]`) so local Worker development still works.
 
 ## Deploying the static site
 
@@ -138,6 +140,21 @@ settings, set **Pages → Build and deployment → Source** to **GitHub Actions*
 Any static host works too: upload the contents of `site/dist` and keep
 `config.js` alongside `index.html`.
 
+### Browser security headers
+
+`index.html` includes a restrictive `Content-Security-Policy` meta tag
+(`script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`,
+and `connect-src` limited to the site itself, HTTPS collector endpoints, and
+loopback addresses for local development) plus `Referrer-Policy: no-referrer` via
+meta. The inline `style` attributes used by the UI require
+`style-src 'unsafe-inline'`.
+
+Meta-tag CSP cannot express `frame-ancestors`. GitHub Pages does not allow custom
+response headers; if you host `site/dist` behind a CDN or server that does, add
+headers for `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options:
+DENY`, `X-Content-Type-Options: nosniff`, and HSTS. Keep the static site and the
+optional collector on HTTPS.
+
 ## Optional diagnostics collector
 
 The optional collector is a minimal Cloudflare Worker backed by D1. It only stores
@@ -159,13 +176,19 @@ schema-validated reports that a user explicitly chose to submit.
 - Browser CORS is restricted to the configured site origin(s) (`SITE_ORIGIN` and
   optional comma-separated `ALLOWED_ORIGINS`). Allowed origins receive matching CORS
   headers; other origins receive `403`.
-- Rate limiting defaults to **8 accepted-submission attempts per hashed client IP per
-  hour**, configured by `RATE_LIMIT_MAX` and `RATE_LIMIT_WINDOW_SECONDS`. Rate-limited
+- Rate limiting defaults to **8 accepted reports per hashed client IP per hour**,
+  configured by `RATE_LIMIT_MAX` and `RATE_LIMIT_WINDOW_SECONDS`. The count and
+  insert run in one conditional D1 `INSERT ... SELECT ... WHERE` statement, so a
+  concurrent burst cannot pass the check before a write is visible. Rate-limited
   requests return `429` with `Retry-After: <window seconds>`.
-- The client IP is read from `CF-Connecting-IP` (falling back to the first
-  `X-Forwarded-For` address) and hashed with SHA-256 using `IP_HASH_SALT` for rate
-  limiting only. Raw IPs are never written to D1. Infrastructure logs may still
-  record connecting IP addresses.
+- The client IP is read **only** from `CF-Connecting-IP` (set and overwritten by
+  Cloudflare at the edge); client-supplied `X-Forwarded-For` and similar headers are
+  ignored so they cannot rotate rate-limit buckets. Requests without that header
+  share one `unknown` bucket. The address is hashed with SHA-256 using the required
+  `IP_HASH_SALT` Worker secret for rate limiting only. There is no built-in fallback
+  salt: if the secret is missing or blank, report submissions fail closed with
+  `503`. Raw IPs are never written to D1. Infrastructure logs may still record
+  connecting IP addresses.
 
 ### Deploy the Worker
 
@@ -186,10 +209,11 @@ cp wrangler.toml.example wrangler.toml
 # Apply the schema (remote D1)
 wrangler d1 execute mchose_diagnostics --remote --file=schema.sql
 
-# Recommended: set the IP hash salt as a Worker secret
-wrangler secret put IP_HASH_SALT
-
 wrangler deploy
+
+# Required: set the IP hash salt as a Worker secret (reports return 503 until set).
+# Use any long random value, for example: openssl rand -hex 32
+wrangler secret put IP_HASH_SALT
 ```
 
 `site/worker/wrangler.toml` and `.dev.vars` are gitignored; never commit real
@@ -202,6 +226,7 @@ cd site/worker
 wrangler d1 create mchose_diagnostics_local   # or reuse an existing D1 binding
 # configure wrangler.toml for local dev, then:
 wrangler d1 execute mchose_diagnostics --local --file=schema.sql
+# add a gitignored .dev.vars file containing: IP_HASH_SALT=local-dev-salt
 wrangler dev
 ```
 
@@ -243,11 +268,14 @@ hides the Share button; local Copy report and Download JSON remain available.
 - Macro table directory validation and privacy-preserving entry counts
 - Shared report schema validation/rejection and report construction
 - WebHID transport wrapper read guards and runner flow using fake transports
-- Share client error/consent/endpoint behavior
+- Share client error/consent/endpoint behavior (including HTTPS-only endpoints
+  outside loopback)
+- Static document security meta tags (CSP and referrer policy)
 - Browser-support and privacy dialog sequencing, preference persistence, safe
   storage fallback, and rendered disclosure copy
-- Worker handler: CORS, method/content-type/size limits, rate limiting, valid and
-  invalid report storage, and D1-backed storage behavior
+- Worker handler: CORS, method/content-type/size limits, fail-closed salt
+  requirement, spoof-resistant client-IP handling, atomic D1 rate limiting, valid
+  and invalid report storage, and D1-backed storage behavior
 
 These tests do not claim physical hardware validation; live hardware verification is
 documented separately in the repository root [`AGENTS.md`](../../AGENTS.md) and

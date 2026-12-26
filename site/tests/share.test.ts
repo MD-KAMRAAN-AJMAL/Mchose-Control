@@ -54,18 +54,24 @@ describe('runtime endpoint configuration', () => {
     expect(configuredEndpoint()).toBeNull();
   });
 
-  it('normalizes a configured http(s) collector endpoint', () => {
+  it('normalizes an https collector endpoint and loopback http endpoints only', () => {
     (globalThis as { window?: unknown }).window = {
       MCHOSE_DIAGNOSTICS_CONFIG: { endpoint: '  https://diag.example.workers.dev///  ' },
     };
     expect(configuredEndpoint()).toBe('https://diag.example.workers.dev');
-    (globalThis as { window?: unknown }).window = {
-      MCHOSE_DIAGNOSTICS_CONFIG: { endpoint: 'http://localhost:8787/api/' },
-    };
-    expect(configuredEndpoint()).toBe('http://localhost:8787/api');
+    for (const endpoint of [
+      'http://localhost:8787/api/',
+      'http://127.0.0.1:8787',
+      'http://[::1]:8787/',
+    ]) {
+      (globalThis as { window?: unknown }).window = {
+        MCHOSE_DIAGNOSTICS_CONFIG: { endpoint },
+      };
+      expect(configuredEndpoint()).toMatch(/^http:\/\//);
+    }
   });
 
-  it('rejects empty, malformed, non-http and credential-bearing endpoints', () => {
+  it('rejects empty, malformed, non-https non-loopback and credential-bearing endpoints', () => {
     const cases: unknown[] = [
       undefined,
       '',
@@ -73,6 +79,8 @@ describe('runtime endpoint configuration', () => {
       'not a url',
       'ftp://collector.example',
       'javascript:alert(1)',
+      'http://collector.example',
+      'http://192.168.1.20:8787',
       'https://user:pass@collector.example',
       'https://user@collector.example/path',
       42,

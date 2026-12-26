@@ -47,9 +47,17 @@ export interface StoredReportInput {
   report: SharedDiagnosticReport;
 }
 
+export type SaveOutcome = 'saved' | 'limited';
+
 export interface ReportStore {
   save(entry: StoredReportInput): Promise<void>;
   countRecentByIpHash(ipHash: string, sinceIso: string): Promise<number>;
+  /**
+   * Atomically persist `entry` only when fewer than `max` reports already
+   * exist for `entry.ipHash` since `sinceIso`. D1 performs the count and
+   * insert in one statement so concurrent requests cannot both pass the check.
+   */
+  saveIfUnderLimit(entry: StoredReportInput, sinceIso: string, max: number): Promise<SaveOutcome>;
 }
 
 export interface WorkerDeps {
@@ -99,6 +107,39 @@ export class D1ReportStore implements ReportStore {
       .bind(ipHash, sinceIso)
       .first<{ count?: number | string }>();
     return Number(row?.count ?? 0);
+  }
+
+  async saveIfUnderLimit(entry: StoredReportInput, sinceIso: string, max: number): Promise<SaveOutcome> {
+    const result = await this.db
+      .prepare(
+        `INSERT INTO reports (
+          id, received_at, ip_hash, schema_version, site_version, status,
+          transport, model_id, model_verified, payload_json
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE (
+          SELECT COUNT(*) FROM reports
+          WHERE ip_hash = ? AND received_at >= ?
+        ) < ?`,
+      )
+      .bind(
+        entry.id,
+        entry.receivedAt,
+        entry.ipHash,
+        entry.report.schemaVersion,
+        entry.report.siteVersion,
+        entry.report.status,
+        entry.report.transport,
+        entry.report.model.id,
+        entry.report.model.verified ? 1 : 0,
+        JSON.stringify(entry.report),
+        entry.ipHash,
+        sinceIso,
+        max,
+      )
+      .run();
+    const meta = (result as { meta?: { changes?: unknown } } | null | undefined)?.meta;
+    return Number(meta?.changes ?? 0) > 0 ? 'saved' : 'limited';
   }
 }
 
@@ -199,11 +240,11 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 function clientIp(request: Request): string {
-  return (
-    request.headers.get('cf-connecting-ip') ??
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-    'unknown'
-  );
+  // Cloudflare overwrites CF-Connecting-IP at the edge. Do not fall back to
+  // client-controlled forwarding headers such as X-Forwarded-For: callers
+  // could rotate them to land in a fresh rate-limit bucket on every request.
+  const cfIp = request.headers.get('cf-connecting-ip')?.trim();
+  return cfIp ? cfIp : 'unknown';
 }
 
 export async function handleCollectorRequest(
@@ -291,11 +332,15 @@ export async function handleCollectorRequest(
     return jsonResponse(503, { ok: false, error: 'Collector storage is not configured.' }, baseHeaders);
   }
 
+  const salt = env.IP_HASH_SALT;
+  if (typeof salt !== 'string' || salt.trim().length === 0) {
+    return jsonResponse(503, { ok: false, error: 'Collector is not configured.' }, baseHeaders);
+  }
+
   const now = deps.now ?? defaultNow;
   const current = now();
   const rateMax = parseBoundedInt(env.RATE_LIMIT_MAX, 8, 1, 1000);
   const windowSeconds = parseBoundedInt(env.RATE_LIMIT_WINDOW_SECONDS, 3600, 1, 604800);
-  const salt = env.IP_HASH_SALT && env.IP_HASH_SALT.length > 0 ? env.IP_HASH_SALT : 'mchose-diagnostics';
   let ipHash: string;
   try {
     ipHash = deps.hashIp
@@ -307,8 +352,19 @@ export async function handleCollectorRequest(
 
   try {
     const sinceIso = new Date(current.getTime() - windowSeconds * 1000).toISOString();
-    const recent = await store.countRecentByIpHash(ipHash, sinceIso);
-    if (recent >= rateMax) {
+    const id = (deps.randomId ?? defaultRandomId)();
+    const receivedAt = current.toISOString();
+    const outcome = await store.saveIfUnderLimit(
+      {
+        id,
+        receivedAt,
+        ipHash,
+        report: validated.report,
+      },
+      sinceIso,
+      rateMax,
+    );
+    if (outcome === 'limited') {
       const limitedHeaders = new Headers(baseHeaders);
       limitedHeaders.set('retry-after', String(windowSeconds));
       return jsonResponse(
@@ -317,15 +373,6 @@ export async function handleCollectorRequest(
         limitedHeaders,
       );
     }
-
-    const id = (deps.randomId ?? defaultRandomId)();
-    const receivedAt = current.toISOString();
-    await store.save({
-      id,
-      receivedAt,
-      ipHash,
-      report: validated.report,
-    });
     return jsonResponse(201, { ok: true, id, receivedAt }, baseHeaders);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unknown storage error';
