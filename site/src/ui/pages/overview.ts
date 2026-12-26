@@ -195,7 +195,7 @@ function connectedOverview(state: UiState): string {
       line = 'Could not read keyboard settings. Wake the keyboard and choose Sync Keyboard.';
       tone = 'amber';
     } else if (state.probes.length > 0) {
-      line = 'Keyboard synced partially. Review the probe results on the Report page.';
+      line = 'Some settings could not be read. Check the Report page for details.';
       tone = 'amber';
     }
     summaryHtml = `<div class="surface status-line"><span class="dot ${tone}"></span><span>${escapeHtml(line)}</span></div>`;

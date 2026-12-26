@@ -149,7 +149,7 @@ function resetShare(): void {
 
 function readyMessage(): string {
   if (state.connection === 'connecting') return 'Waiting for WebHID permission…';
-  if (state.connection === 'syncing') return 'Reading keyboard with fixed read-only requests…';
+  if (state.connection === 'syncing') return 'Reading your keyboard…';
   if (state.controlStatus === 'error' || state.controlStatus === 'warning') return state.message;
   if (state.webHidUnavailable && !state.device) {
     return 'Read-only preview — use Chrome, Edge, or Opera to connect.';
@@ -416,7 +416,7 @@ async function syncCurrentDevice(): Promise<void> {
   state.activeProbe = null;
   state.probes = [];
   state.report = null;
-  state.message = 'Reading keyboard with fixed read-only requests…';
+  state.message = 'Reading your keyboard…';
   resetShare();
   renderImmediate();
 
@@ -449,26 +449,21 @@ async function syncCurrentDevice(): Promise<void> {
     state.connection = 'connected';
     state.report = reportFromRun(result);
     const status = state.report.status;
-    const failed = result.probes.filter((probe) => probe.status === 'fail').length;
-    const skipped = result.probes.filter((probe) => probe.status === 'skipped').length;
 
     if (status === 'passed') {
       state.controlStatus = 'ok';
       state.message =
         result.transport === 'wired'
-          ? 'Keyboard synced over USB-C. All fixed read probes passed.'
-          : 'Keyboard synced over 2.4 GHz. All fixed read probes passed.';
+          ? 'Keyboard synced over USB-C. All settings were read successfully.'
+          : 'Keyboard synced over 2.4 GHz. All settings were read successfully.';
     } else if (status === 'partial') {
       state.controlStatus = 'warning';
-      state.message = `Keyboard synced with ${failed} failed probe${failed === 1 ? '' : 's'}${
-        skipped > 0 ? ` and ${skipped} skipped` : ''
-      }. Review the Report page.`;
+      state.message =
+        'Keyboard synced, but some settings could not be read. Check the Report page for details.';
     } else {
       state.controlStatus = 'error';
       state.message =
-        skipped > 0 && failed === 0
-          ? 'No reply from the keyboard. Wake it by pressing a key, then choose Sync Keyboard again.'
-          : `Keyboard sync failed${failed > 0 ? ` (${failed} probe${failed === 1 ? '' : 's'})` : ''}. Wake the keyboard and try Sync Keyboard again.`;
+        "Couldn't finish reading your keyboard. Press a key to wake it, then choose Sync Keyboard to try again.";
     }
     state.page = state.page;
   } catch (error) {
