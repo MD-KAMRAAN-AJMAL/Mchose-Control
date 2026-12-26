@@ -100,9 +100,9 @@ describe('modal rendering', () => {
       endpoint: null,
     });
     expect(html).toContain('Privacy &amp; data');
-    expect(html).toContain('Your keyboard data stays yours');
-    expect(html).toContain('Strictly read-only browser tool');
-    expect(html).toContain('Nothing on your keyboard can be changed from this page');
+    expect(html).toContain('What happens to your data');
+    expect(html).toContain('This browser tool is strictly read-only');
+    expect(html).toContain('You can inspect your keyboard');
     expect(html).toContain('Never collected');
     expect(html).toContain('Keystrokes, serial numbers, macro names or sequences');
     expect(html).toContain('Local-only right now');

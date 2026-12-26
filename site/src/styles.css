@@ -25,8 +25,6 @@
   --accent: #0a5ae6;
   --accent-bright: #0a5ae6;
   --accent-surface: #e8f0ff;
-  --accent-border: rgba(10, 90, 230, 0.16);
-  --accent-ink: #3b4a63;
   --green: #1f8a5b;
   --green-surface: #e2f5ec;
   --amber: #a86212;
@@ -354,8 +352,8 @@ button,
   padding: 5px 11px 5px 6px;
   margin-bottom: 6px;
   border-radius: 10px;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-surface);
+  border: 1px solid var(--amber);
+  background: var(--amber-surface);
   font-size: 12px;
   line-height: 1.35;
   color: var(--text);
@@ -367,7 +365,7 @@ button,
   border-radius: 6px;
   background: var(--panel);
   box-shadow: var(--shadow-xs);
-  color: var(--accent);
+  color: var(--amber);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -380,7 +378,7 @@ button,
 }
 
 .readonly-copy {
-  color: var(--accent-ink);
+  color: var(--text);
 }
 
 .page-title {
@@ -2421,6 +2419,11 @@ button[disabled] {
 
 .modal-callout-accent {
   background: var(--accent-surface);
+}
+
+.modal-callout-amber {
+  background: var(--amber-surface);
+  border-color: var(--amber);
 }
 
 .modal-callout-green {

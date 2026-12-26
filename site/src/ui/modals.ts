@@ -143,7 +143,7 @@ export function renderPrivacyModal(options: {
 
   let currentChoice: string;
   if (!acknowledged) {
-    currentChoice = 'No choice saved yet — nothing is shared automatically.';
+    currentChoice = 'No choice saved yet. Nothing is shared automatically.';
   } else if (choice === 'off') {
     currentChoice = 'Current choice: sharing is off on this browser.';
   } else {
@@ -151,8 +151,8 @@ export function renderPrivacyModal(options: {
   }
 
   const collectorCopy = configured
-    ? `This deployment can send a report to <strong>${escapeHtml(host)}</strong>, but only when you tick the consent box and press Share report. The collector sees your IP address briefly for rate limiting and stores only a salted hash; server logs may still record IP addresses.`
-    : 'This deployment has no collector configured, so reports stay in this browser tab. There is nowhere for your data to go.';
+    ? `Reports can be sent to <strong>${escapeHtml(host)}</strong>, but only after you tick the consent box and press Share report. The collector briefly sees your IP address for rate limiting and stores only a salted hash. Server logs may still record IP addresses.`
+    : 'This deployment has no collector configured, so reports stay in your browser tab. Nothing is sent anywhere.';
 
   const collectorTitle = configured ? 'Optional collector' : 'Local-only right now';
 
@@ -160,20 +160,20 @@ export function renderPrivacyModal(options: {
     'privacy',
     'Privacy & data',
     `<div class="modal-heading-row">
-      <h2 class="modal-title" id="privacy-modal-title">Your keyboard data stays yours</h2>
+      <h2 class="modal-title" id="privacy-modal-title">What happens to your data</h2>
       ${choiceChip}
     </div>
-    <p class="modal-desc" id="privacy-modal-desc">No account, no ads, no tracking, and no automatic uploads. Here is exactly how this tool handles your data — and you can switch sharing off completely below.</p>
-    <div class="modal-callout modal-callout-accent">
-      <div class="modal-callout-title">Strictly read-only browser tool</div>
-      <div class="modal-callout-text">Nothing on your keyboard can be changed from this page. You can inspect keys, lighting, macros, and settings, but remapping and edits are disabled here — use the desktop app to change them.</div>
+    <p class="modal-desc" id="privacy-modal-desc">Nothing is uploaded unless you choose to share it. You can turn sharing off below.</p>
+    <div class="modal-callout modal-callout-amber">
+      <div class="modal-callout-title">This browser tool is strictly read-only</div>
+      <div class="modal-callout-text">You can inspect your keyboard, but you can't change any settings. Use the desktop app to make changes.</div>
     </div>
     <div class="modal-points">
       <div class="modal-point">
         <span class="modal-point-dot green" aria-hidden="true"></span>
         <div>
-          <div class="modal-point-title">Read only when you ask</div>
-          <div class="modal-point-text">Keyboard status is read only after you click Connect and Sync. Opening this page reads nothing from your device.</div>
+          <div class="modal-point-title">Reads only when you ask</div>
+          <div class="modal-point-text">Nothing is read from your keyboard until you click Connect and Sync.</div>
         </div>
       </div>
       <div class="modal-point">
@@ -186,8 +186,8 @@ export function renderPrivacyModal(options: {
       <div class="modal-point">
         <span class="modal-point-dot accent" aria-hidden="true"></span>
         <div>
-          <div class="modal-point-title">Shared only with your consent</div>
-          <div class="modal-point-text">A small JSON diagnostic summary is sent only if you tick the consent box and press Share report. Choosing “Don't share my data” disables that completely.</div>
+          <div class="modal-point-title">Sharing is opt-in</div>
+          <div class="modal-point-text">A small JSON summary is sent only after you tick the consent box and press Share report. Pick “Don't share my data” to turn it off.</div>
         </div>
       </div>
     </div>
@@ -201,7 +201,7 @@ export function renderPrivacyModal(options: {
     </div>
     <div class="modal-fineprint">
       <span>${escapeHtml(currentChoice)}</span>
-      <span>Change this anytime from <strong>Privacy &amp; data</strong> in the footer. The request and collector code is <a class="link" href="${escapeHtml(repositoryUrl())}" target="_blank" rel="noopener noreferrer">open source</a>.</span>
+      <span>You can change this anytime from <strong>Privacy &amp; data</strong> in the footer. The code is <a class="link" href="${escapeHtml(repositoryUrl())}" target="_blank" rel="noopener noreferrer">open source</a>.</span>
       <button type="button" class="link-button" data-action="privacy-details">See exactly what a report contains</button>
     </div>`,
   );
