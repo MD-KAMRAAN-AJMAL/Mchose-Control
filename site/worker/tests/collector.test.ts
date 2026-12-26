@@ -15,7 +15,7 @@ const NOW = new Date('2026-12-25T12:00:00.000Z');
 
 function validReport(): SharedDiagnosticReport {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     siteVersion: '1.0.0',
     generatedAt: '2026-12-25T11:59:59.000Z',
     browser: { family: 'Chrome', major: '143' },
@@ -215,7 +215,7 @@ describe('worker health and routing', () => {
     expect(await bodyJson(response)).toEqual({
       ok: true,
       service: 'mchose-diagnostics-collector',
-      schemaVersion: 1,
+      schemaVersion: 2,
       storage: true,
     });
     expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
@@ -627,7 +627,7 @@ describe('D1ReportStore', () => {
       'rpt_9',
       NOW.toISOString(),
       'a'.repeat(64),
-      1,
+      2,
       '1.0.0',
       'passed',
       'receiver',
@@ -680,7 +680,7 @@ describe('D1ReportStore', () => {
       'rpt_limit',
       NOW.toISOString(),
       'a'.repeat(64),
-      1,
+      2,
       '1.0.0',
       'passed',
       'receiver',
@@ -717,7 +717,7 @@ describe('D1ReportStore', () => {
       'rpt_db',
       NOW.toISOString(),
       'hashed',
-      1,
+      2,
       '1.0.0',
       'passed',
       'receiver',
@@ -738,5 +738,39 @@ describe('D1ReportStore', () => {
     expect(limited.status).toBe(429);
     expect(limited.headers.get('retry-after')).toBe('3600');
     expect(limitedCalls).toHaveLength(1);
+  });
+
+  it('stores v2 lightingModeTest results and rejects v1 reports', async () => {
+    const store = memoryStore();
+    const withTest: SharedDiagnosticReport = {
+      ...validReport(),
+      lightingModeTest: {
+        fromMode: 18,
+        fromLightType: 1,
+        toMode: 3,
+        toLightType: 0,
+        readbackMatched: true,
+        answer: 'no',
+        restored: true,
+        restoreVerified: true,
+        elapsedMs: 1450,
+      },
+    };
+    const ok = await handleCollectorRequest(
+      reportRequest(JSON.stringify(withTest)),
+      ENV,
+      deps(store),
+    );
+    expect(ok.status).toBe(201);
+    expect(store.saved[0]!.report.lightingModeTest).toEqual(withTest.lightingModeTest);
+
+    const v1 = { ...validReport(), schemaVersion: 1 };
+    const rejected = await handleCollectorRequest(
+      reportRequest(JSON.stringify(v1)),
+      ENV,
+      deps(store),
+    );
+    expect(rejected.status).toBe(400);
+    expect((await bodyJson(rejected)).errors.join(' ')).toMatch(/schemaVersion/);
   });
 });

@@ -1,28 +1,36 @@
 # MCHOSE Control — WebHID Diagnostics
 
-A read-only browser companion to [MCHOSE Control](../../README.md). It mirrors the
-desktop app's Soft Studio layout and lets you inspect a wired or 2.4 GHz MCHOSE
-keyboard using **fixed read-only WebHID requests** — it never changes keyboard
-settings, never writes configuration, and never sends guessed or arbitrary
-commands.
+A browser companion to [MCHOSE Control](../../README.md). It mirrors the desktop
+app's Soft Studio layout and lets you inspect a wired or 2.4 GHz MCHOSE keyboard
+using **fixed allowlisted WebHID requests**, plus a **guarded lighting-effect
+switch** with readback verification and automatic restore when you answer **No**.
+Brightness, colors, key remapping, macros, and all other settings stay read-only.
 
 - Repository: <https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control>
 - Latest desktop release: <https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest>
 
 ## Scope and safety boundaries
 
-- **Read-only by construction.** The browser code contains no configuration-write
-  helpers. Every outgoing frame is validated against a fixed allowlist immediately
-  before transmission:
+- **Narrow write allowlist.** Read requests stay locked behind fixed read-only
+  allowlists. The only write allowed in the browser is writing the 128-byte
+  performance block (`command 0x04`) to switch lighting effect (modifying only
+  `lightType` and `lightMode`) or to restore the captured original block:
   - USB-C wired (`258A:010C`, usage page `FF00`): fixed feature-report read headers
     for battery (`0x87`), performance (`0x84`), lighting colors (`0x8a`), key layers
-    (`0x83` layers 0–2), per-key RGB (`0x86`), and the M HUB macro-count read (`0x82`).
-    Writes are not implemented.
+    (`0x83` layers 0–2), per-key RGB (`0x86`), and the M HUB macro-count read (`0x82`),
+    plus guarded performance-block writes (`0x04`, report ID `0x06`/`0x09`).
   - 2.4 GHz receiver (`41E4:2001`, usage page `FF02`, usage `0002`): fixed 19-byte
     read requests sent on output report `0x13` — model signature (`0x05`), battery
     (`0x4a`), performance (`0x44`), lighting colors (`0x49`), key layers (`0x41`
-    layers 0–2), per-key RGB (`0x42`), and the macro directory (`0x43` page 0).
-    Writes are not implemented.
+    layers 0–2), per-key RGB (`0x42`), and the macro directory (`0x43` page 0) —
+    plus guarded ACK'd performance-block writes (`0x04`, 10 packets).
+- **Lighting-effect check (Option A consent).** Switching an effect reads the live
+  performance block, writes only `lightType` and `lightMode`, verifies the full
+  readback, and asks **Did the lighting visibly change?** Answering **No** restores
+  and verifies the previous performance block. After **Yes**, **No**, or a failed
+  write/readback, a follow-up prompt offers **Send report** so you can explicitly
+  share that result. Nothing is uploaded automatically, and choosing **Don't share
+  my data** hides the Send button.
 - **No Bluetooth.** The desktop app disables Bluetooth configuration because BLE
   vendor replies drop most packets and can lag typing. This browser tool supports
   only USB-C wired and 2.4 GHz receiver transports.
@@ -30,13 +38,12 @@ commands.
   macros exist. Macro names, key sequences, timings, and raw table bytes are never
   retained, displayed, or included in shared reports.
 - **No serial numbers, keystrokes, or raw dumps.** The shareable report contains
-  only bounded probe metadata, model resolution, and decoded snapshot summaries.
-- **Read-only notice front and center.** A notice at the top of every page states
-  that this browser tool is strictly read-only, and the first-load privacy dialog
-  leads with the same message. On the Key Mapping, Lighting, Macros,
-  Performance, and Profiles pages, local-only highlights and layer/slot selection
-  work for inspection, while write actions are rendered disabled with a visible
-  read-only notice.
+  only bounded probe metadata, model resolution, decoded snapshot summaries, and
+  (when you test an effect) the compact lighting-effect check result.
+- **Clear boundary notice.** A notice at the top of every page states that only
+  lighting effects can be changed here and everything else is read-only. On the
+  Key Mapping, Macros, Performance, and Profiles pages (and brightness/color/RGB
+  controls on Lighting), write actions are rendered disabled.
 
 ### Hardware verification boundary
 
@@ -63,7 +70,7 @@ cd site
 npm install
 npm run dev        # Vite dev server on http://localhost:5173
 npm run typecheck  # App + Worker TypeScript checks
-npm test           # 115 Vitest tests across protocol, report, UI model logic and Worker
+npm test           # Vitest suite across protocol, lighting mode, report, UI, and Worker
 npm run build      # Production static build in site/dist
 npm run preview    # Preview the built static site
 ```
@@ -189,15 +196,24 @@ schema-validated reports that a user explicitly chose to submit.
 
 - `GET /health` — returns `{ ok, service, schemaVersion, storage }`
 - `POST /v1/reports` — JSON body (`Content-Type: application/json`) matching
-  `site/shared/report.ts` schema v1:
+  `site/shared/report.ts` schema v2:
   - Maximum body size: **16 KiB** (body read is bounded; oversized bodies return
     `413`)
   - Exact field allowlist; unknown or malformed fields return `400` with validation
     errors
   - Stored fields: generated report ID, received timestamp, salted IP hash, schema
     version, site version, overall status, transport, model ID, verified flag, and
-    the validated report JSON
+    the validated report JSON (including `lightType`/`isCustom`/`effectSupported`
+    and any optional `lightingModeTest` result)
   - Successful response: `201 { ok: true, id, receivedAt }`
+
+Existing D1 tables need no migration when upgrading from schema v1 to v2. Query
+lighting-effect check results directly with `json_extract`:
+
+```sh
+cd site/worker
+npx wrangler d1 execute mchose_diagnostics --remote --command "SELECT received_at, transport, model_id, model_verified, json_extract(payload_json, '$.lightingModeTest.fromMode') AS from_mode, json_extract(payload_json, '$.lightingModeTest.toMode') AS to_mode, json_extract(payload_json, '$.lightingModeTest.answer') AS answer, json_extract(payload_json, '$.lightingModeTest.restoreVerified') AS restored FROM reports WHERE json_extract(payload_json, '$.lightingModeTest') IS NOT NULL ORDER BY received_at DESC LIMIT 20;"
+```
 - Browser CORS is restricted to the configured site origin(s) (`SITE_ORIGIN` and
   optional comma-separated `ALLOWED_ORIGINS`). Allowed origins receive matching CORS
   headers; other origins receive `403`.
@@ -285,9 +301,12 @@ hides the Share button; local Copy report and Download JSON remain available.
 `npm test` runs Vitest suites for:
 
 - Receiver report `0x13` framing, checksum, packet parsing, assembling, conflicts,
-  retry/merge behavior, and read-request allowlist validation
+  retry/merge behavior, read-request allowlist validation, and guarded `0x04`
+  performance-block write framing/ACK retries
 - Wired feature-report framing, echo/stale validation, stable-read requirements,
-  and read-request allowlist validation
+  read-request allowlist validation, and guarded `0x04` performance-block writes
+- Guarded lighting-mode switching, mutation allowlist (`lightType`/`lightMode` only),
+  write-gap enforcement, readback-failure rollback, and restore verification
 - Model signature and product-string resolution, generated registry invariants,
   performance/battery/lighting decoders and capability tables
 - Macro table directory validation and privacy-preserving entry counts

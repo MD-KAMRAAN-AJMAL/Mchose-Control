@@ -10,6 +10,8 @@
 
 import type {
   ProbeId,
+  SharedDiagnosticReport,
+  SharedLightingModeTest,
   SharedProbeResult,
   TransportKind,
 } from '../../shared/report';
@@ -59,7 +61,6 @@ import {
   openHidDevice,
   type HidDeviceLike,
 } from './webhid';
-import type { SharedDiagnosticReport } from '../../shared/report';
 
 export interface RunProgress {
   transport: TransportKind;
@@ -79,6 +80,8 @@ export interface RunResult {
   model: ResolvedModel;
   probes: SharedProbeResult[];
   snapshot: DiagnosticsSnapshot;
+  /** In-memory copy of the validated performance block; never included in shared reports. */
+  rawPerformance: Uint8Array | null;
 }
 
 function cloneSnapshot(snapshot: DiagnosticsSnapshot): DiagnosticsSnapshot {
@@ -131,6 +134,7 @@ export async function runWiredDiagnostics(
   const reportId = model.model.reportId;
   const snapshot = emptySnapshot();
   const probes: ProbeResult[] = [];
+  let rawPerformance: Uint8Array | null = null;
   const state = { transport: 'wired' as const, model, probes, snapshot };
   let activeProbe: ProbeId | null = null;
 
@@ -228,6 +232,7 @@ export async function runWiredDiagnostics(
     'performance',
     (data) => {
       snapshot.performance = decodePerformance(data, m);
+      rawPerformance = data.slice();
     },
   );
   await readProbe(
@@ -262,7 +267,7 @@ export async function runWiredDiagnostics(
   );
 
   finish();
-  return { transport: 'wired', model, probes, snapshot };
+  return { transport: 'wired', model, probes, snapshot, rawPerformance };
 }
 
 function receiverBytesInPackets(result: ReceiverReadResult | null): number | null {
@@ -284,6 +289,7 @@ export async function runReceiverDiagnostics(
   let model = resolveWirelessSignature(null);
   const snapshot = emptySnapshot();
   const probes: ProbeResult[] = [];
+  let rawPerformance: Uint8Array | null = null;
   let activeProbe: ProbeId | null = null;
 
   const emit = (probe: ProbeId | null) => {
@@ -442,7 +448,7 @@ export async function runReceiverDiagnostics(
       );
     }
     finish();
-    return { transport: 'receiver', model, probes, snapshot };
+    return { transport: 'receiver', model, probes, snapshot, rawPerformance };
   }
 
   const m = model.model;
@@ -455,6 +461,7 @@ export async function runReceiverDiagnostics(
     undefined,
     (data) => {
       snapshot.performance = decodePerformance(data, m);
+      rawPerformance = data.slice();
     },
   );
   await readReceiverSection(
@@ -508,7 +515,7 @@ export async function runReceiverDiagnostics(
     },
   );
   finish();
-  return { transport: 'receiver', model, probes, snapshot };
+  return { transport: 'receiver', model, probes, snapshot, rawPerformance };
 }
 
 export async function runWiredDevice(
@@ -518,7 +525,11 @@ export async function runWiredDevice(
   await openHidDevice(device);
   const model = resolveWiredProduct(device.productName);
   const io = new WiredTransport(device);
-  return runWiredDiagnostics(io, model, options);
+  try {
+    return await runWiredDiagnostics(io, model, options);
+  } finally {
+    io.markDisconnected();
+  }
 }
 
 export async function runReceiverDevice(
@@ -527,17 +538,26 @@ export async function runReceiverDevice(
 ): Promise<RunResult> {
   await openHidDevice(device);
   const io = new ReceiverTransport(device);
-  return runReceiverDiagnostics(io, options);
+  try {
+    return await runReceiverDiagnostics(io, options);
+  } finally {
+    io.markDisconnected();
+  }
 }
 
 /** Convenience helper used by tests and the report page. */
-export function reportFromRun(result: RunResult, generatedAt?: string): SharedDiagnosticReport {
+export function reportFromRun(
+  result: RunResult,
+  generatedAt?: string,
+  lightingModeTest?: SharedLightingModeTest,
+): SharedDiagnosticReport {
   return buildSharedReport({
     transport: result.transport,
     model: result.model,
     probes: result.probes,
     snapshot: result.snapshot,
     ...(generatedAt ? { generatedAt } : {}),
+    ...(lightingModeTest ? { lightingModeTest } : {}),
   });
 }
 

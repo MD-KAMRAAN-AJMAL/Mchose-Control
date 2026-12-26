@@ -1,10 +1,12 @@
 /**
- * Read-only wired feature-report framing (report ID 0x06 / 0x09).
+ * Wired feature-report framing (report ID 0x06 / 0x09).
  *
- * Mirrors `read_vendor_block_with_header` in `src/protocol/keyboard.rs`:
- * 520-byte feature report = report ID byte + 519-byte payload, 160 ms settle,
- * two matching stable reads up to six attempts. Only fixed read headers built
- * here are accepted by the transport guard; this module has no write helpers.
+ * Mirrors `read_vendor_block_with_header` and `send_performance_block` in
+ * `src/protocol/keyboard.rs`: 520-byte feature report = report ID byte +
+ * 519-byte payload. Read requests stay locked behind `validateWiredReadRequest`.
+ * The only write helper in the browser project is the guarded performance-block
+ * write (`0x04`) used exclusively to switch lighting mode or restore the
+ * original captured performance block.
  */
 
 import type { ModelSpec } from '../models';
@@ -15,9 +17,13 @@ export const WIRED_FRAME_LEN = 520;
 export const WIRED_FEATURE_DATA_LEN = WIRED_FRAME_LEN - 1;
 export const WIRED_READ_SETTLE_MS = 160;
 export const WIRED_READ_ATTEMPTS = 6;
+export const WIRED_WRITE_GAP_MS = 1200;
+export const WIRED_WRITE_SETTLE_MS = 350;
+export const WIRED_PERFORMANCE_LEN = 128;
 
 export const WIRED_BATTERY_HEADER = [0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00] as const;
 export const WIRED_PERFORMANCE_HEADER = [0x84, 0x00, 0x00, 0x01, 0x00, 0x80, 0x00] as const;
+export const WIRED_PERFORMANCE_WRITE_HEADER = [0x04, 0x00, 0x00, 0x01, 0x00, 0x80, 0x00] as const;
 export const WIRED_LIGHTING_HEADER = [0x8a, 0x00, 0x00, 0x01, 0x00, 0x00, 0x02] as const;
 export const WIRED_RGB_HEADER = [0x86, 0x00, 0x00, 0x01, 0x00, 0x7a, 0x01] as const;
 /** M HUB `getMacro` read header (11 bytes). Only the first seven echo back. */
@@ -112,6 +118,59 @@ export function validateWiredReadRequest(reportId: number, data: Uint8Array): st
     if (data[index] !== 0) return 'Refusing non-zero padding in wired read request.';
   }
   return null;
+}
+
+/**
+ * Separate guard for the single supported write path: a 128-byte performance
+ * block write (`command 0x04`) with a valid `5a a5` trailer and zero padding.
+ */
+export function validateWiredPerformanceWriteRequest(
+  reportId: number,
+  data: Uint8Array,
+): string | null {
+  if (!ALLOWED_REPORT_IDS.has(reportId)) {
+    return `Unsupported wired report ID 0x${reportId.toString(16)}.`;
+  }
+  if (data.length !== WIRED_FEATURE_DATA_LEN) {
+    return `Wired performance write payload must be ${WIRED_FEATURE_DATA_LEN} bytes (got ${data.length}).`;
+  }
+  if (!bytesEqual(data.subarray(0, 7), WIRED_PERFORMANCE_WRITE_HEADER)) {
+    return 'Refusing wired write: only lighting-mode performance writes (0x04) are allowed.';
+  }
+  const blockEnd = 7 + WIRED_PERFORMANCE_LEN;
+  if (data[blockEnd - 2] !== 0x5a || data[blockEnd - 1] !== 0xa5) {
+    return 'Refusing wired performance write without the 5a a5 signature trailer.';
+  }
+  for (let index = blockEnd; index < data.length; index += 1) {
+    if (data[index] !== 0) {
+      return 'Refusing wired performance write with non-zero trailing padding.';
+    }
+  }
+  return null;
+}
+
+/** Build the 520-byte feature report for writing a 128-byte performance block. */
+export function buildWiredPerformanceWriteFrame(
+  reportId: number,
+  block: Uint8Array,
+): Uint8Array {
+  if (block.length !== WIRED_PERFORMANCE_LEN) {
+    throw new Error(
+      `Refusing to write unexpected performance block size ${block.length} (expected ${WIRED_PERFORMANCE_LEN}).`,
+    );
+  }
+  const frame = new Uint8Array(WIRED_FRAME_LEN);
+  frame[0] = reportId;
+  frame.set(WIRED_PERFORMANCE_WRITE_HEADER, 1);
+  frame.set(block, 8);
+  const error = validateWiredPerformanceWriteRequest(reportId, frame.subarray(1));
+  if (error) throw new Error(error);
+  return frame;
+}
+
+export interface WiredWriteIo extends WiredReadIo {
+  /** Send a guarded 520-byte performance-write frame (`command 0x04`). */
+  sendPerformanceWrite(frame: Uint8Array): Promise<void>;
 }
 
 /** Build the 520-byte feature report including report ID, as sent by the desktop app. */

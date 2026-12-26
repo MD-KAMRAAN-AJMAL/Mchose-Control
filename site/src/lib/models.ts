@@ -277,6 +277,53 @@ export function validatePerformanceBlock(
   return null;
 }
 
+export function validateLightingModeMutation(
+  original: Uint8Array,
+  updated: Uint8Array,
+  model: ModelSpec,
+  targetMode: number,
+): string | null {
+  const originalError = validatePerformanceBlock(original, model);
+  if (originalError) return originalError;
+  const updatedError = validatePerformanceBlock(updated, model);
+  if (updatedError) return updatedError;
+  if (!supportsMode(model, targetMode)) {
+    return `Lighting effect ${targetMode} is not supported by ${model.displayName}.`;
+  }
+  const expectedLightType = targetMode === model.customLightMode ? 1 : 0;
+  if (updated[model.perfLightType] !== expectedLightType) {
+    return 'Refusing lighting mode change with an unexpected light-type byte.';
+  }
+  if (updated[model.perfLightMode] !== targetMode) {
+    return 'Refusing lighting mode change with an unexpected light-mode byte.';
+  }
+  for (let index = 0; index < original.length; index += 1) {
+    if (index === model.perfLightType || index === model.perfLightMode) continue;
+    if (updated[index] !== original[index]) {
+      return 'Refusing lighting mode change that modifies other settings.';
+    }
+  }
+  return null;
+}
+
+export function applyLightingModeToBlock(
+  original: Uint8Array,
+  model: ModelSpec,
+  targetMode: number,
+): Uint8Array {
+  const originalError = validatePerformanceBlock(original, model);
+  if (originalError) throw new Error(originalError);
+  if (!supportsMode(model, targetMode)) {
+    throw new Error(`Lighting effect ${targetMode} is not supported by ${model.displayName}.`);
+  }
+  const updated = original.slice();
+  updated[model.perfLightType] = targetMode === model.customLightMode ? 1 : 0;
+  updated[model.perfLightMode] = targetMode;
+  const mutationError = validateLightingModeMutation(original, updated, model, targetMode);
+  if (mutationError) throw new Error(mutationError);
+  return updated;
+}
+
 export interface BatteryInfo {
   rawPercent: number;
   statusRaw: number;
@@ -303,6 +350,8 @@ export interface PerformanceInfo {
   lightType: number;
   /** True when the keyboard reports custom per-key lighting. */
   isCustom: boolean;
+  /** True when the model's schema includes the reported effect mode. */
+  effectSupported: boolean;
   brightness: number;
   brightnessLabel: string;
   lightingSpeed: number;
@@ -362,6 +411,7 @@ export function decodePerformance(block: Uint8Array, model: ModelSpec): Performa
     effectMode: mode,
     lightType,
     isCustom,
+    effectSupported: supportsMode(model, mode),
     brightness,
     brightnessLabel: formatBrightness(model, brightness),
     lightingSpeed,

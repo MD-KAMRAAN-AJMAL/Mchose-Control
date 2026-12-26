@@ -1,12 +1,27 @@
 import './styles.css';
 
-import type { SharedDiagnosticReport, TransportKind } from '../shared/report';
+import type {
+  LightingModeAnswer,
+  SharedDiagnosticReport,
+  SharedLightingModeTest,
+  TransportKind,
+} from '../shared/report';
 import {
+  buildSharedReport,
   emptySnapshot,
   isSharedReportTooLarge,
   serializeSharedReport,
 } from './lib/diagnostics';
-import { resolveWiredProduct, resolveWirelessSignature } from './lib/models';
+import { truncateError } from './lib/hex';
+import {
+  restoreDevicePerformance,
+  switchDeviceLightingMode,
+} from './lib/lightingMode';
+import {
+  effectLabel,
+  resolveWiredProduct,
+  resolveWirelessSignature,
+} from './lib/models';
 import {
   reportFromRun,
   runReceiverDevice,
@@ -29,6 +44,8 @@ import {
   initialModal,
   modalAfterUnsupported,
   readPrivacyPrefs,
+  renderLightingConfirmModal,
+  renderLightingShareModal,
   renderPrivacyModal,
   renderUnsupportedModal,
   writePrivacyPrefs,
@@ -103,11 +120,18 @@ let state: UiState = {
   deviceLabel: null,
   model: resolveWirelessSignature(null),
   snapshot: emptySnapshot(),
+  rawPerformance: null,
   probes: [],
   activeProbe: null,
   controlStatus: 'idle',
   message: '',
   report: null,
+  lightingSwitching: false,
+  lightingTest: null,
+  lastLightingModeTest: null,
+  lightingShareState: 'idle',
+  lightingShareMessage: '',
+  lightingShareId: null,
   selectedLayer: 0,
   selectedKeySlot: 9,
   selectedLedSlot: 9,
@@ -135,6 +159,9 @@ function isBusy(): boolean {
     busy ||
     state.connection === 'connecting' ||
     state.connection === 'syncing' ||
+    state.lightingSwitching ||
+    state.lightingTest?.phase === 'restoring' ||
+    state.lightingShareState === 'submitting' ||
     state.shareState === 'submitting'
   );
 }
@@ -146,17 +173,37 @@ function resetShare(): void {
   state.shareId = null;
 }
 
+function resetLightingShare(): void {
+  state.lightingShareState = 'idle';
+  state.lightingShareMessage = '';
+  state.lightingShareId = null;
+}
+
+function buildCurrentReport(lightingModeTest?: SharedLightingModeTest | null): SharedDiagnosticReport | null {
+  if (!state.transport || state.probes.length === 0) return null;
+  const test = lightingModeTest === undefined ? state.lastLightingModeTest : lightingModeTest;
+  return buildSharedReport({
+    transport: state.transport,
+    model: state.model,
+    probes: state.probes,
+    snapshot: state.snapshot,
+    ...(test ? { lightingModeTest: test } : {}),
+  });
+}
+
 function readyMessage(): string {
   if (state.connection === 'connecting') return 'Waiting for browser permission…';
   if (state.connection === 'syncing') return 'Reading your keyboard…';
+  if (state.lightingSwitching) return 'Switching lighting effect…';
+  if (state.lightingTest?.phase === 'restoring') return 'Restoring previous lighting effect…';
   if (state.controlStatus === 'error' || state.controlStatus === 'warning') return state.message;
   if (state.webHidUnavailable && !state.device) {
-    return 'Read-only preview — use Chrome, Edge, or Opera to connect.';
+    return 'Preview mode — use Chrome, Edge, or Opera to connect.';
   }
   if (state.device && hasSnapshotData(state.snapshot)) {
-    return state.message || 'Keyboard ready — this page only reads.';
+    return state.message || 'Keyboard ready — lighting effects can be switched here.';
   }
-  return state.message || 'Ready — this page only reads your keyboard.';
+  return state.message || 'Ready — only lighting effects can be changed here.';
 }
 
 function sidebarHtml(): string {
@@ -264,13 +311,13 @@ function footerHtml(): string {
 }
 
 function readOnlyNoticeHtml(): string {
-  return `<div class="readonly-notice" role="note" aria-label="Strictly read-only browser tool">
+  return `<div class="readonly-notice" role="note" aria-label="Lighting effects only">
     <span class="readonly-icon" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
     </span>
     <span class="readonly-text">
-      <span class="readonly-title">This browser tool is strictly read-only</span>
-      <span class="readonly-copy">You can inspect your keyboard here. To change settings, use the desktop app.</span>
+      <span class="readonly-title">Only lighting effects can be changed here</span>
+      <span class="readonly-copy">Everything else on this page is read-only. To change brightness, colors, keys, or macros, use the desktop app.</span>
     </span>
   </div>`;
 }
@@ -284,6 +331,24 @@ function modalHtml(): string {
       choice: state.sharingChoice,
       acknowledged: state.privacyAcknowledged,
       endpoint: configuredEndpoint(),
+    });
+  }
+  if (state.modal === 'lighting-confirm' && state.lightingTest) {
+    return renderLightingConfirmModal({
+      test: state.lightingTest,
+      modelName: `MCHOSE ${state.model.model.displayName}`,
+      verified: state.model.model.verified,
+    });
+  }
+  if (state.modal === 'lighting-share' && state.lightingTest) {
+    return renderLightingShareModal({
+      test: state.lightingTest,
+      modelName: `MCHOSE ${state.model.model.displayName}`,
+      choice: state.sharingChoice,
+      endpoint: configuredEndpoint(),
+      shareState: state.lightingShareState,
+      shareMessage: state.lightingShareMessage,
+      shareId: state.lightingShareId,
     });
   }
   return '';
@@ -361,21 +426,33 @@ function cleanupDevice(): void {
   state.connection = 'idle';
   state.model = resolveWirelessSignature(null);
   state.snapshot = emptySnapshot();
+  state.rawPerformance = null;
   state.probes = [];
   state.activeProbe = null;
   state.report = null;
+  state.lightingSwitching = false;
+  state.lightingTest = null;
+  state.lastLightingModeTest = null;
+  if (state.modal === 'lighting-confirm' || state.modal === 'lighting-share') state.modal = null;
   state.controlStatus = 'idle';
   resetShare();
+  resetLightingShare();
 }
 
 function resetSyncedState(model = state.model): void {
   state.model = model;
   state.snapshot = emptySnapshot();
+  state.rawPerformance = null;
   state.probes = [];
   state.activeProbe = null;
   state.report = null;
+  state.lightingSwitching = false;
+  state.lightingTest = null;
+  state.lastLightingModeTest = null;
+  if (state.modal === 'lighting-confirm' || state.modal === 'lighting-share') state.modal = null;
   state.message = '';
   resetShare();
+  resetLightingShare();
 }
 
 function bindDeviceEvents(device: HidDeviceLike): void {
@@ -459,6 +536,8 @@ async function syncCurrentDevice(): Promise<void> {
     state.model = result.model;
     state.probes = result.probes;
     state.snapshot = result.snapshot;
+    state.rawPerformance = result.rawPerformance;
+    state.lastLightingModeTest = null;
     state.activeProbe = null;
     state.connection = 'connected';
     state.report = reportFromRun(result);
@@ -693,6 +772,269 @@ function persistPrivacyChoice(choice: SharingChoice, acknowledged: boolean): voi
   writePrivacyPrefs({ choice, acknowledged });
 }
 
+async function handleSetLightMode(targetMode: number): Promise<void> {
+  const device = state.device;
+  const transport = state.transport;
+  const perf = state.snapshot.performance;
+  if (!device || !transport || !perf || !state.rawPerformance || isBusy()) return;
+
+  const model = state.model.model;
+  const currentSelected = perf.isCustom ? model.customLightMode : perf.effectMode;
+  if (targetMode === currentSelected) {
+    state.controlStatus = 'idle';
+    state.message = `${effectLabel(targetMode, model, perf.lightType)} is already active. Pick a different effect to test it.`;
+    renderImmediate();
+    return;
+  }
+
+  busy = true;
+  state.lightingSwitching = true;
+  state.controlStatus = 'busy';
+  state.message = `Switching lighting to ${effectLabel(targetMode, model)}…`;
+  resetLightingShare();
+  renderImmediate();
+
+  try {
+    const result = await switchDeviceLightingMode(device, transport, model, targetMode);
+    if (state.device !== device) return;
+
+    const fromLabel = effectLabel(result.fromMode, model, result.fromLightType);
+    const toLabel = effectLabel(result.toMode, model, result.toLightType);
+
+    if (result.status === 'unchanged') {
+      state.rawPerformance = result.originalPerf;
+      if (result.performance) state.snapshot.performance = result.performance;
+      state.controlStatus = 'idle';
+      state.message = `${fromLabel} is already active on the keyboard.`;
+      return;
+    }
+
+    if (result.status === 'applied' && result.updatedPerf) {
+      state.rawPerformance = result.updatedPerf;
+      if (result.performance) state.snapshot.performance = result.performance;
+      state.lightingTest = {
+        fromMode: result.fromMode,
+        fromLightType: result.fromLightType,
+        fromLabel,
+        toMode: result.toMode,
+        toLightType: result.toLightType,
+        toLabel,
+        originalPerf: result.originalPerf,
+        updatedPerf: result.updatedPerf,
+        readbackMatched: true,
+        elapsedMs: result.elapsedMs,
+        restored: false,
+        restoreVerified: false,
+        answer: null,
+        phase: 'confirm',
+      };
+      state.modal = 'lighting-confirm';
+      state.controlStatus = 'ok';
+      state.message = `Switched from ${fromLabel} to ${toLabel}. Confirm whether the lighting visibly changed.`;
+      return;
+    }
+
+    // Write or readback failed; record the failure and offer explicit reporting.
+    if (result.performance) state.snapshot.performance = result.performance;
+    if (result.restoreVerified) state.rawPerformance = result.originalPerf;
+    const error = result.error ?? "Couldn't switch the lighting effect.";
+    const record: SharedLightingModeTest = {
+      fromMode: result.fromMode,
+      fromLightType: result.fromLightType,
+      toMode: result.toMode,
+      toLightType: result.toLightType,
+      readbackMatched: false,
+      answer: 'error',
+      restored: result.restored,
+      restoreVerified: result.restoreVerified,
+      elapsedMs: result.elapsedMs,
+      error,
+    };
+    state.lastLightingModeTest = record;
+    state.report = buildCurrentReport(record);
+    resetShare();
+    state.lightingTest = {
+      fromMode: result.fromMode,
+      fromLightType: result.fromLightType,
+      fromLabel,
+      toMode: result.toMode,
+      toLightType: result.toLightType,
+      toLabel,
+      originalPerf: result.originalPerf,
+      updatedPerf: null,
+      readbackMatched: false,
+      elapsedMs: result.elapsedMs,
+      restored: result.restored,
+      restoreVerified: result.restoreVerified,
+      answer: 'error',
+      error,
+      phase: 'share',
+    };
+    state.modal = 'lighting-share';
+    state.controlStatus = 'warning';
+    state.message = error;
+  } catch (error) {
+    if (state.device !== device) return;
+    const message = errorMessage(error);
+    state.controlStatus = 'error';
+    state.message = `Couldn't switch the lighting effect: ${message}`;
+  } finally {
+    busy = false;
+    state.lightingSwitching = false;
+    renderImmediate();
+  }
+}
+
+async function handleLightingAnswer(answer: Exclude<LightingModeAnswer, 'error'>): Promise<void> {
+  const test = state.lightingTest;
+  const device = state.device;
+  const transport = state.transport;
+  if (!test || test.phase !== 'confirm' || !device || !transport || busy) return;
+
+  const model = state.model.model;
+  resetLightingShare();
+
+  if (answer === 'yes') {
+    const record: SharedLightingModeTest = {
+      fromMode: test.fromMode,
+      fromLightType: test.fromLightType,
+      toMode: test.toMode,
+      toLightType: test.toLightType,
+      readbackMatched: test.readbackMatched,
+      answer: 'yes',
+      restored: false,
+      restoreVerified: false,
+      elapsedMs: test.elapsedMs,
+    };
+    state.lastLightingModeTest = record;
+    state.report = buildCurrentReport(record);
+    resetShare();
+    state.lightingTest = { ...test, answer: 'yes', phase: 'share' };
+    state.modal = 'lighting-share';
+    state.controlStatus = 'ok';
+    state.message = `Switched to ${test.toLabel}.`;
+    renderImmediate();
+    return;
+  }
+
+  // Answer is "no": restore the captured original performance block first.
+  busy = true;
+  state.lightingTest = { ...test, answer: 'no', phase: 'restoring' };
+  state.controlStatus = 'busy';
+  state.message = `Restoring ${test.fromLabel}…`;
+  renderImmediate();
+
+  try {
+    const restore = await restoreDevicePerformance(device, transport, model, test.originalPerf);
+    if (state.device !== device) return;
+    if (restore.restoreVerified) {
+      state.rawPerformance = test.originalPerf;
+      if (restore.performance) state.snapshot.performance = restore.performance;
+    }
+    const totalElapsed = Math.min(600_000, test.elapsedMs + restore.elapsedMs);
+    const record: SharedLightingModeTest = {
+      fromMode: test.fromMode,
+      fromLightType: test.fromLightType,
+      toMode: test.toMode,
+      toLightType: test.toLightType,
+      readbackMatched: test.readbackMatched,
+      answer: 'no',
+      restored: restore.restored,
+      restoreVerified: restore.restoreVerified,
+      elapsedMs: totalElapsed,
+      ...(restore.error ? { error: restore.error } : {}),
+    };
+    state.lastLightingModeTest = record;
+    state.report = buildCurrentReport(record);
+    resetShare();
+    state.lightingTest = {
+      ...test,
+      answer: 'no',
+      restored: restore.restored,
+      restoreVerified: restore.restoreVerified,
+      elapsedMs: totalElapsed,
+      ...(restore.error ? { error: restore.error } : {}),
+      phase: 'share',
+    };
+    state.modal = 'lighting-share';
+    state.controlStatus = restore.restoreVerified ? 'warning' : 'error';
+    state.message = restore.restoreVerified
+      ? `${test.fromLabel} was restored and verified.`
+      : `Couldn't verify that ${test.fromLabel} was restored.`;
+  } catch (error) {
+    if (state.device !== device) return;
+    const message = truncateError(errorMessage(error), 300) || 'Could not restore previous lighting settings.';
+    const record: SharedLightingModeTest = {
+      fromMode: test.fromMode,
+      fromLightType: test.fromLightType,
+      toMode: test.toMode,
+      toLightType: test.toLightType,
+      readbackMatched: test.readbackMatched,
+      answer: 'no',
+      restored: true,
+      restoreVerified: false,
+      elapsedMs: test.elapsedMs,
+      error: message,
+    };
+    state.lastLightingModeTest = record;
+    state.report = buildCurrentReport(record);
+    resetShare();
+    state.lightingTest = {
+      ...test,
+      answer: 'no',
+      restored: true,
+      restoreVerified: false,
+      error: message,
+      phase: 'share',
+    };
+    state.modal = 'lighting-share';
+    state.controlStatus = 'error';
+    state.message = `Couldn't restore ${test.fromLabel}: ${message}`;
+  } finally {
+    busy = false;
+    renderImmediate();
+  }
+}
+
+async function sendLightingReport(): Promise<void> {
+  const endpoint = configuredEndpoint();
+  const report = state.report;
+  if (
+    state.sharingChoice === 'off' ||
+    !endpoint ||
+    !report ||
+    state.lightingShareState === 'submitting'
+  ) {
+    return;
+  }
+  if (isSharedReportTooLarge(report)) {
+    state.lightingShareState = 'error';
+    state.lightingShareMessage =
+      'This report is too large to share. Use Copy report or Download report instead.';
+    renderImmediate();
+    return;
+  }
+  state.lightingShareState = 'submitting';
+  state.lightingShareMessage = '';
+  state.message = 'Sending your report…';
+  renderImmediate();
+  try {
+    const result = await submitSharedReport(endpoint, report);
+    state.lightingShareState = 'success';
+    state.lightingShareId = result.id;
+    state.lightingShareMessage = `Thanks — your report was sent. Reference: ${result.id}.`;
+    state.shareState = 'success';
+    state.shareId = result.id;
+    state.shareMessage = state.lightingShareMessage;
+    state.message = state.lightingShareMessage;
+  } catch (error) {
+    state.lightingShareState = 'error';
+    state.lightingShareMessage = errorMessage(error);
+    state.message = state.lightingShareMessage;
+  }
+  renderImmediate();
+}
+
 function dismissActiveModal(): void {
   if (state.modal === 'unsupported') {
     state.modal = modalAfterUnsupported({
@@ -706,6 +1048,16 @@ function dismissActiveModal(): void {
     // Closing preserves the current choice (default: manual-only, never automatic).
     persistPrivacyChoice(state.sharingChoice, true);
     state.modal = null;
+    renderImmediate();
+    return;
+  }
+  if (state.modal === 'lighting-confirm' || state.modal === 'lighting-share') {
+    if (state.lightingTest?.phase === 'restoring' || state.lightingShareState === 'submitting') {
+      return;
+    }
+    state.modal = null;
+    state.lightingTest = null;
+    resetLightingShare();
     renderImmediate();
   }
 }
@@ -811,6 +1163,26 @@ function handleClick(event: MouseEvent): void {
       break;
     case 'share-report':
       void shareReport();
+      break;
+    case 'set-light-mode': {
+      const mode = Number(actionEl.dataset.mode);
+      if (!Number.isInteger(mode) || mode < 0 || mode > 255) break;
+      void handleSetLightMode(mode);
+      break;
+    }
+    case 'lighting-answer': {
+      const answer = actionEl.dataset.answer;
+      if (answer === 'yes' || answer === 'no') void handleLightingAnswer(answer);
+      break;
+    }
+    case 'send-lighting-report':
+      void sendLightingReport();
+      break;
+    case 'open-report-from-modal':
+      state.modal = null;
+      state.lightingTest = null;
+      resetLightingShare();
+      navigate('report');
       break;
     case 'open-share':
       openShareFlow();

@@ -1464,6 +1464,27 @@ button[disabled] {
   flex: none;
 }
 
+button.effect-tile {
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+}
+
+button.effect-tile:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--panel-hover);
+}
+
+button.effect-tile.selected:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+
+button.effect-tile:disabled {
+  cursor: default;
+  opacity: 0.78;
+}
+
 .effect-tile.selected {
   border-color: var(--accent);
   background: var(--accent-surface);
@@ -2473,6 +2494,36 @@ button[disabled] {
 .modal-callout-text strong {
   color: var(--text);
   font-weight: 600;
+}
+
+.lighting-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+
+.lighting-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.lighting-summary-label {
+  color: var(--muted);
+  flex: none;
+}
+
+.lighting-summary-value {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .modal-actions {

@@ -1,8 +1,10 @@
 /**
- * Read-only protocol helpers for the 2.4 GHz receiver (report ID 0x13).
+ * Protocol helpers for the 2.4 GHz receiver (report ID 0x13).
  *
- * Only fixed read requests are built here. There are intentionally no
- * configuration-write helpers in the browser project.
+ * Read requests remain locked behind `validateReceiverReadRequest`. The only
+ * write helper in the browser project is the guarded performance-block write
+ * (`0x04`) used exclusively to switch lighting mode or restore the original
+ * captured performance block.
  */
 
 import { byteHex, bytesEqual, hex2, toSpacedHex } from '../hex';
@@ -12,6 +14,11 @@ export const RECEIVER_REPORT_ID = 0x13;
 export const RECEIVER_REPORT_LEN = 19;
 export const RECEIVER_CHUNK_LEN = 14;
 export const RECEIVER_MACRO_TABLE_LEN = 512;
+
+export const RECEIVER_PERFORMANCE_WRITE_COMMAND = 0x04;
+export const RECEIVER_PERFORMANCE_LEN = 128;
+export const RECEIVER_PERFORMANCE_PACKETS = Math.ceil(RECEIVER_PERFORMANCE_LEN / RECEIVER_CHUNK_LEN);
+export const RECEIVER_PERFORMANCE_FINAL_LEN = RECEIVER_PERFORMANCE_LEN % RECEIVER_CHUNK_LEN || RECEIVER_CHUNK_LEN;
 
 export const RECEIVER_READ_COMMANDS = {
   signature: 0x05,
@@ -36,6 +43,23 @@ export interface ReceiverTiming {
   retryIdleMs: number;
   retryTotalMs: number;
 }
+
+export interface ReceiverWriteTiming {
+  writeGapMs: number;
+  settleMs: number;
+  ackAttempts: number;
+  ackWindowMs: number;
+  ackGapMs: number;
+}
+
+/** Mirrors `src/services/receiver.rs` dongle write/ACK timing constants. */
+export const RECEIVER_WRITE_TIMING: ReceiverWriteTiming = {
+  writeGapMs: 1200,
+  settleMs: 250,
+  ackAttempts: 6,
+  ackWindowMs: 600,
+  ackGapMs: 60,
+};
 
 /** Mirrors `src/services/receiver.rs` dongle timing constants. */
 export const RECEIVER_TIMING: ReceiverTiming = {
@@ -122,6 +146,161 @@ export function validateReceiverReadRequest(frame: Uint8Array): string | null {
     return 'Refusing receiver request with an invalid checksum.';
   }
   return null;
+}
+
+/**
+ * Validate a single 20-byte receiver performance-write frame (`command 0x04`).
+ * Mirrors the exact framing produced by `write_packets(0x04, 0, &perf)` in
+ * `src/protocol/receiver.rs`: 10 packets of 14 bytes ending in a 2-byte `5a a5`
+ * trailer, zero-padded, with the leading `0x13` included in the checksum.
+ */
+export function validateReceiverPerformanceWritePacket(frame: Uint8Array): string | null {
+  if (frame.length !== RECEIVER_REPORT_LEN + 1) {
+    return `Receiver write packet must be ${RECEIVER_REPORT_LEN + 1} bytes (got ${frame.length}).`;
+  }
+  if (frame[0] !== RECEIVER_REPORT_ID) {
+    return `Receiver write packet report ID must be 0x${hex2(RECEIVER_REPORT_ID)}.`;
+  }
+  if (frame[1] !== RECEIVER_PERFORMANCE_WRITE_COMMAND) {
+    return `Refusing receiver write command 0x${hex2(frame[1]!)}: only lighting-mode performance writes (0x04) are allowed.`;
+  }
+  if (frame[2] !== RECEIVER_PERFORMANCE_PACKETS) {
+    return `Refusing receiver performance write with unexpected packet count ${frame[2]}.`;
+  }
+  const sequence = frame[3]!;
+  if (sequence >= RECEIVER_PERFORMANCE_PACKETS) {
+    return `Refusing receiver performance write with invalid packet sequence ${sequence}.`;
+  }
+  const expectedLen =
+    sequence + 1 === RECEIVER_PERFORMANCE_PACKETS
+      ? RECEIVER_PERFORMANCE_FINAL_LEN
+      : RECEIVER_CHUNK_LEN;
+  if (frame[4] !== expectedLen) {
+    return `Refusing receiver performance write packet ${sequence} with unexpected length byte ${frame[4]}.`;
+  }
+  if (
+    sequence + 1 === RECEIVER_PERFORMANCE_PACKETS &&
+    (frame[5] !== 0x5a || frame[6] !== 0xa5)
+  ) {
+    return 'Refusing receiver performance write without the 5a a5 signature trailer.';
+  }
+  for (let index = 5 + expectedLen; index < RECEIVER_REPORT_LEN; index += 1) {
+    if (frame[index] !== 0) {
+      return 'Refusing receiver performance write packet with non-zero trailing padding.';
+    }
+  }
+  const expected = receiverChecksum(frame.subarray(0, RECEIVER_REPORT_LEN));
+  if (frame[RECEIVER_REPORT_LEN] !== expected) {
+    return 'Refusing receiver performance write packet with an invalid checksum.';
+  }
+  return null;
+}
+
+/**
+ * Build the 10 ACK'd 20-byte frames for writing a 128-byte performance block
+ * (`command 0x04`, layer 0).
+ */
+export function buildReceiverPerformanceWritePackets(payload: Uint8Array): Uint8Array[] {
+  if (payload.length !== RECEIVER_PERFORMANCE_LEN) {
+    throw new Error(
+      `Refusing to write unexpected performance block size ${payload.length} (expected ${RECEIVER_PERFORMANCE_LEN}).`,
+    );
+  }
+  if (
+    payload[RECEIVER_PERFORMANCE_LEN - 2] !== 0x5a ||
+    payload[RECEIVER_PERFORMANCE_LEN - 1] !== 0xa5
+  ) {
+    throw new Error('Refusing to write performance block without the 5a a5 signature trailer.');
+  }
+  const packets: Uint8Array[] = [];
+  for (let sequence = 0; sequence < RECEIVER_PERFORMANCE_PACKETS; sequence += 1) {
+    const start = sequence * RECEIVER_CHUNK_LEN;
+    const chunk = payload.subarray(start, Math.min(start + RECEIVER_CHUNK_LEN, payload.length));
+    const frame = new Uint8Array(RECEIVER_REPORT_LEN + 1);
+    frame[0] = RECEIVER_REPORT_ID;
+    frame[1] = RECEIVER_PERFORMANCE_WRITE_COMMAND;
+    frame[2] = RECEIVER_PERFORMANCE_PACKETS;
+    frame[3] = sequence;
+    frame[4] = chunk.length;
+    frame.set(chunk, 5);
+    frame[RECEIVER_REPORT_LEN] = receiverChecksum(frame.subarray(0, RECEIVER_REPORT_LEN));
+    const error = validateReceiverPerformanceWritePacket(frame);
+    if (error) throw new Error(error);
+    packets.push(frame);
+  }
+  return packets;
+}
+
+export interface ReceiverWriteIo extends ReceiverIo {
+  /** Send one guarded 20-byte performance-write frame (`command 0x04`). */
+  sendPerformanceWritePacket(frame: Uint8Array): Promise<void>;
+}
+
+/**
+ * Send a 128-byte performance block over the 2.4 GHz receiver with per-packet
+ * ACK verification, matching `write_receiver_packets` in `src/services/receiver.rs`.
+ */
+export async function writeReceiverPerformanceBlock(
+  io: ReceiverWriteIo,
+  payload: Uint8Array,
+  options: {
+    timing?: Partial<ReceiverWriteTiming>;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<void> {
+  const packets = buildReceiverPerformanceWritePackets(payload);
+  const timing: ReceiverWriteTiming = { ...RECEIVER_WRITE_TIMING, ...options.timing };
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? defaultSleep;
+  const totalPackets = packets.length;
+
+  for (let sequence = 0; sequence < totalPackets; sequence += 1) {
+    const packet = packets[sequence]!;
+    let acknowledged = false;
+    let lastError: string | null = null;
+
+    for (let attempt = 0; attempt < timing.ackAttempts; attempt += 1) {
+      io.resetInput?.();
+      try {
+        await io.sendPerformanceWritePacket(packet);
+      } catch (error) {
+        lastError = `send failed: ${error instanceof Error ? error.message : String(error)}`;
+        if (attempt + 1 < timing.ackAttempts) await sleep(timing.ackGapMs);
+        continue;
+      }
+
+      const deadline = now() + timing.ackWindowMs;
+      while (now() < deadline) {
+        const remaining = deadline - now();
+        const event = await io.nextFrame(Math.max(1, Math.min(250, remaining)));
+        if (event === null) continue;
+        let ack: ReceiverPacket;
+        try {
+          ack = parseReceiverPacket(rawFrameFromEvent(event), RECEIVER_PERFORMANCE_WRITE_COMMAND);
+        } catch {
+          continue;
+        }
+        if (ack.sequence === sequence && ack.count === totalPackets) {
+          acknowledged = true;
+          break;
+        }
+      }
+
+      if (acknowledged) break;
+      if (attempt + 1 < timing.ackAttempts) {
+        await sleep(timing.ackGapMs);
+      }
+    }
+
+    if (!acknowledged) {
+      throw new Error(
+        lastError
+          ? `No ACK for receiver 0x04 packet ${sequence} after ${timing.ackAttempts} attempts (${lastError}).`
+          : `No ACK for receiver 0x04 packet ${sequence} after ${timing.ackAttempts} attempts.`,
+      );
+    }
+  }
 }
 
 export interface ReceiverPacket {

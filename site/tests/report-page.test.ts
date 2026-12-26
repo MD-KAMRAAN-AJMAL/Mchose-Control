@@ -22,11 +22,18 @@ function reportState(): UiState {
     deviceLabel: 'Test receiver',
     model: resolveWirelessSignature(model.wirelessSignature),
     snapshot: emptySnapshot(),
+    rawPerformance: null,
     probes: [],
     activeProbe: null,
     controlStatus: 'idle',
     message: '',
     report: null,
+    lightingSwitching: false,
+    lightingTest: null,
+    lastLightingModeTest: null,
+    lightingShareState: 'idle',
+    lightingShareMessage: '',
+    lightingShareId: null,
     selectedLayer: 0,
     selectedKeySlot: 9,
     selectedLedSlot: 9,
@@ -50,7 +57,7 @@ describe('report sharing card', () => {
 
     const html = renderReport(reportState());
     const shareIndex = html.indexOf('Share this report');
-    const diagnosticsIndex = html.indexOf('Read-only check report');
+    const diagnosticsIndex = html.indexOf('Keyboard check report');
     expect(shareIndex).toBeGreaterThanOrEqual(0);
     expect(diagnosticsIndex).toBeGreaterThan(shareIndex);
   });
@@ -94,5 +101,24 @@ describe('report sharing card', () => {
     expect(html).not.toContain('diag.example.workers.dev');
     expect(html).toContain('the report sharing service for this site');
     expect(html).toContain("this site's report sharing service");
+  });
+
+  it('shows the lighting effect check summary cell when present', () => {
+    const state = reportState();
+    state.lastLightingModeTest = {
+      fromMode: 1,
+      fromLightType: 0,
+      toMode: 3,
+      toLightType: 0,
+      readbackMatched: true,
+      answer: 'no',
+      restored: true,
+      restoreVerified: true,
+      elapsedMs: 1400,
+    };
+    const html = renderReport(state);
+    expect(html).toContain('Lighting check');
+    expect(html).toContain('No · restored');
+    expect(html).toContain('Steady → Rainbow · readback matched');
   });
 });

@@ -163,7 +163,14 @@ export interface FooterSummary {
 }
 
 export function footerSummary(state: UiState): FooterSummary {
-  if (state.connection === 'connecting' || state.connection === 'syncing' || state.shareState === 'submitting') {
+  if (
+    state.connection === 'connecting' ||
+    state.connection === 'syncing' ||
+    state.lightingSwitching ||
+    state.lightingTest?.phase === 'restoring' ||
+    state.lightingShareState === 'submitting' ||
+    state.shareState === 'submitting'
+  ) {
     return { dotTone: 'accent', badge: 'In progress', badgeTone: 'accent' };
   }
   switch (state.controlStatus) {

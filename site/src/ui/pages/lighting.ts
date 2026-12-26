@@ -372,20 +372,63 @@ export function renderLighting(state: UiState): string {
   const isCustom = customActive(perf, model);
   const caps = lightingCapabilities(model, activeMode);
   const modes = effectModes(model);
+  const canSwitch = Boolean(state.device && state.rawPerformance && perf && !state.lightingSwitching);
   const tiles = modes
     .map((mode) => {
       const selected = isCustom ? mode === model.customLightMode : mode === activeMode;
       const label = effectLabel(mode, model);
-      return `<div class="effect-tile${selected ? ' selected' : ''}" role="img" aria-label="${escapeAttr(`${label}${selected ? ' (current effect)' : ''}`)}">
+      const ariaLabel = `${label}${selected ? ' (current effect)' : ''}`;
+      return `<button type="button" class="effect-tile${selected ? ' selected' : ''}" data-action="set-light-mode" data-mode="${mode}" aria-label="${escapeAttr(ariaLabel)}" aria-pressed="${selected}"${canSwitch ? '' : ' disabled'}>
         <div class="effect-stage">${effectPreview(mode, model.customLightMode)}</div>
         <div class="effect-label">${escapeHtml(label)}</div>
         ${selected ? '<span class="effect-check" aria-hidden="true"></span>' : ''}
-      </div>`;
+      </button>`;
     })
     .join('');
 
+  const lastTest = state.lastLightingModeTest;
+  const lastTestNote = lastTest
+    ? (() => {
+        const from = effectLabel(lastTest.fromMode, model, lastTest.fromLightType);
+        const to = effectLabel(lastTest.toMode, model, lastTest.toLightType);
+        if (lastTest.answer === 'yes') {
+          return notice(`Last effect check: ${from} → ${to} — you confirmed it visibly changed.`, 'green');
+        }
+        if (lastTest.answer === 'no') {
+          return notice(
+            lastTest.restoreVerified
+              ? `Last effect check: ${from} → ${to} — didn't visibly change; ${from} was restored and confirmed.`
+              : `Last effect check: ${from} → ${to} — didn't visibly change; restore could not be confirmed.`,
+            'amber',
+          );
+        }
+        return notice(
+          lastTest.restoreVerified
+            ? `Last effect check: ${from} → ${to} — couldn't finish; ${from} was restored and confirmed.`
+            : `Last effect check: ${from} → ${to} — couldn't finish.`,
+          'amber',
+        );
+      })()
+    : '';
+
+  const modeHint = state.lightingSwitching
+    ? 'Switching lighting effect and checking readback…'
+    : canSwitch
+      ? "Click an effect to switch it on your keyboard. We'll ask if it visibly changed."
+      : 'Connect and read your keyboard to switch lighting effects.';
+
+  const switchNotice =
+    canSwitch && !model.verified
+      ? notice(
+          `${model.displayName} has not been tested on real hardware yet. If an effect doesn't look right, answer No in the popup and we'll restore your previous effect.`,
+          'amber',
+        )
+      : '';
+
   const effectCard = card(
-    `${cardHeader('Lighting effect', 'Choose the effect you want to see', summaryLine(state))}
+    `${cardHeader('Lighting effect', modeHint, summaryLine(state))}
+    ${switchNotice}
+    ${lastTestNote}
     <div class="effect-grid">${tiles}</div>`,
   );
 

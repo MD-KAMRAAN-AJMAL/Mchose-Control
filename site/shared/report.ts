@@ -7,7 +7,7 @@
  */
 
 export const SITE_VERSION = '1.0.0';
-export const REPORT_SCHEMA_VERSION = 1;
+export const REPORT_SCHEMA_VERSION = 2;
 export const MAX_REPORT_BODY_BYTES = 16 * 1024;
 
 export const PROBE_IDS = [
@@ -81,9 +81,28 @@ export interface SharedBattery {
   full: boolean;
 }
 
+export const LIGHTING_MODE_ANSWERS = ['yes', 'no', 'error'] as const;
+export type LightingModeAnswer = (typeof LIGHTING_MODE_ANSWERS)[number];
+
+export interface SharedLightingModeTest {
+  fromMode: number;
+  fromLightType: number;
+  toMode: number;
+  toLightType: number;
+  readbackMatched: boolean;
+  answer: LightingModeAnswer;
+  restored: boolean;
+  restoreVerified: boolean;
+  elapsedMs: number;
+  error?: string;
+}
+
 export interface SharedPerformance {
   effectName: string;
   effectMode: number;
+  lightType: number;
+  isCustom: boolean;
+  effectSupported: boolean;
   brightness: number;
   brightnessLabel: string;
   lightingSpeed: number;
@@ -154,6 +173,7 @@ export interface SharedDiagnosticReport {
   model: SharedModelResolution;
   probes: SharedProbeResult[];
   snapshot: SharedSnapshot;
+  lightingModeTest?: SharedLightingModeTest;
 }
 
 export type ValidationResult =
@@ -351,6 +371,9 @@ function validateSnapshot(v: Validator, raw: unknown): SharedSnapshot | undefine
       v.exactKeys(p, 'snapshot.performance', [
         'effectName',
         'effectMode',
+        'lightType',
+        'isCustom',
+        'effectSupported',
         'brightness',
         'brightnessLabel',
         'lightingSpeed',
@@ -366,6 +389,9 @@ function validateSnapshot(v: Validator, raw: unknown): SharedSnapshot | undefine
       ]);
       const effectName = v.string(p.effectName, 'snapshot.performance.effectName', 1, 32);
       const effectMode = v.int(p.effectMode, 'snapshot.performance.effectMode', 0, 255);
+      const lightType = v.int(p.lightType, 'snapshot.performance.lightType', 0, 255);
+      const isCustom = v.bool(p.isCustom, 'snapshot.performance.isCustom');
+      const effectSupported = v.bool(p.effectSupported, 'snapshot.performance.effectSupported');
       const brightness = v.int(p.brightness, 'snapshot.performance.brightness', 0, 255);
       const brightnessLabel = v.string(p.brightnessLabel, 'snapshot.performance.brightnessLabel', 1, 16);
       const lightingSpeed = v.int(p.lightingSpeed, 'snapshot.performance.lightingSpeed', 0, 4);
@@ -383,6 +409,9 @@ function validateSnapshot(v: Validator, raw: unknown): SharedSnapshot | undefine
       if (
         effectName !== undefined &&
         effectMode !== undefined &&
+        lightType !== undefined &&
+        isCustom !== undefined &&
+        effectSupported !== undefined &&
         brightness !== undefined &&
         brightnessLabel !== undefined &&
         lightingSpeed !== undefined &&
@@ -399,6 +428,9 @@ function validateSnapshot(v: Validator, raw: unknown): SharedSnapshot | undefine
         performance = {
           effectName,
           effectMode,
+          lightType,
+          isCustom,
+          effectSupported,
           brightness,
           brightnessLabel,
           lightingSpeed,
@@ -528,6 +560,80 @@ function validateSnapshot(v: Validator, raw: unknown): SharedSnapshot | undefine
   return { battery, performance, lightingColors, keyLayers, rgb, macro };
 }
 
+function validateLightingModeTest(
+  v: Validator,
+  raw: unknown,
+): SharedLightingModeTest | undefined {
+  const path = 'lightingModeTest';
+  const obj = v.object(raw, path);
+  if (!obj) return undefined;
+  v.exactKeys(
+    obj,
+    path,
+    [
+      'fromMode',
+      'fromLightType',
+      'toMode',
+      'toLightType',
+      'readbackMatched',
+      'answer',
+      'restored',
+      'restoreVerified',
+      'elapsedMs',
+    ],
+    ['error'],
+  );
+
+  const fromMode = v.int(obj.fromMode, `${path}.fromMode`, 0, 255);
+  const fromLightType = v.int(obj.fromLightType, `${path}.fromLightType`, 0, 255);
+  const toMode = v.int(obj.toMode, `${path}.toMode`, 0, 255);
+  const toLightType = v.int(obj.toLightType, `${path}.toLightType`, 0, 1);
+  const readbackMatched = v.bool(obj.readbackMatched, `${path}.readbackMatched`);
+  const answer = v.oneOf(obj.answer, `${path}.answer`, LIGHTING_MODE_ANSWERS);
+  const restored = v.bool(obj.restored, `${path}.restored`);
+  const restoreVerified = v.bool(obj.restoreVerified, `${path}.restoreVerified`);
+  const elapsedMs = v.int(obj.elapsedMs, `${path}.elapsedMs`, 0, 600_000);
+  let error: string | undefined;
+  const hasError = Object.hasOwn(obj, 'error') && obj.error !== undefined;
+  if (hasError) {
+    error = v.string(obj.error, `${path}.error`, 1, 300);
+  }
+  if (answer === 'error' && !hasError) {
+    v.fail(`${path}.error`, 'is required when answer is error');
+  }
+  if (restoreVerified === true && restored === false) {
+    v.fail(`${path}.restoreVerified`, 'cannot be true when restored is false');
+  }
+  if (
+    fromMode === undefined ||
+    fromLightType === undefined ||
+    toMode === undefined ||
+    toLightType === undefined ||
+    readbackMatched === undefined ||
+    answer === undefined ||
+    restored === undefined ||
+    restoreVerified === undefined ||
+    elapsedMs === undefined ||
+    (answer === 'error' && error === undefined) ||
+    (hasError && error === undefined)
+  ) {
+    return undefined;
+  }
+  const result: SharedLightingModeTest = {
+    fromMode,
+    fromLightType,
+    toMode,
+    toLightType,
+    readbackMatched,
+    answer,
+    restored,
+    restoreVerified,
+    elapsedMs,
+  };
+  if (error !== undefined) result.error = error;
+  return result;
+}
+
 /**
  * Validate and normalize a candidate shared diagnostics report.
  * Unknown fields are rejected so the collector never stores more than the
@@ -538,18 +644,23 @@ export function validateSharedReport(raw: unknown): ValidationResult {
   const obj = v.object(raw, 'report');
   if (!obj) return { ok: false, errors: v.errors };
 
-  v.exactKeys(obj, 'report', [
-    'schemaVersion',
-    'siteVersion',
-    'generatedAt',
-    'browser',
-    'os',
-    'transport',
-    'status',
-    'model',
-    'probes',
-    'snapshot',
-  ]);
+  v.exactKeys(
+    obj,
+    'report',
+    [
+      'schemaVersion',
+      'siteVersion',
+      'generatedAt',
+      'browser',
+      'os',
+      'transport',
+      'status',
+      'model',
+      'probes',
+      'snapshot',
+    ],
+    ['lightingModeTest'],
+  );
 
   if (obj.schemaVersion !== REPORT_SCHEMA_VERSION) {
     v.fail('schemaVersion', `must equal ${REPORT_SCHEMA_VERSION}`);
@@ -669,6 +780,11 @@ export function validateSharedReport(raw: unknown): ValidationResult {
   }
 
   const snapshot = validateSnapshot(v, obj.snapshot);
+  const hasLightingModeTest =
+    Object.hasOwn(obj, 'lightingModeTest') && obj.lightingModeTest !== undefined;
+  const lightingModeTest = hasLightingModeTest
+    ? validateLightingModeTest(v, obj.lightingModeTest)
+    : undefined;
 
   if (
     v.errors.length > 0 ||
@@ -681,25 +797,29 @@ export function validateSharedReport(raw: unknown): ValidationResult {
     !model ||
     !probesValid ||
     probes.length === 0 ||
-    !snapshot
+    !snapshot ||
+    (hasLightingModeTest && !lightingModeTest)
   ) {
     return { ok: false, errors: v.errors.length > 0 ? v.errors : ['report is invalid'] };
   }
 
+  const report: SharedDiagnosticReport = {
+    schemaVersion: REPORT_SCHEMA_VERSION,
+    siteVersion,
+    generatedAt,
+    browser,
+    os,
+    transport,
+    status,
+    model,
+    probes,
+    snapshot,
+  };
+  if (lightingModeTest !== undefined) report.lightingModeTest = lightingModeTest;
+
   return {
     ok: true,
-    report: {
-      schemaVersion: REPORT_SCHEMA_VERSION,
-      siteVersion,
-      generatedAt,
-      browser,
-      os,
-      transport,
-      status,
-      model,
-      probes,
-      snapshot,
-    },
+    report,
   };
 }
 

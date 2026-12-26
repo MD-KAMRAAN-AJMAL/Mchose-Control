@@ -1,6 +1,8 @@
 import type {
+  LightingModeAnswer,
   ProbeId,
   SharedDiagnosticReport,
+  SharedLightingModeTest,
   SharedProbeResult,
   TransportKind,
 } from '../../shared/report';
@@ -22,6 +24,24 @@ export type ConnectionState = 'idle' | 'connecting' | 'connected' | 'syncing';
 export type ControlStatus = 'idle' | 'busy' | 'ok' | 'warning' | 'error';
 export type ShareState = 'idle' | 'submitting' | 'success' | 'error';
 
+export interface PendingLightingTest {
+  fromMode: number;
+  fromLightType: number;
+  fromLabel: string;
+  toMode: number;
+  toLightType: number;
+  toLabel: string;
+  originalPerf: Uint8Array;
+  updatedPerf: Uint8Array | null;
+  readbackMatched: boolean;
+  elapsedMs: number;
+  restored: boolean;
+  restoreVerified: boolean;
+  answer: LightingModeAnswer | null;
+  error?: string;
+  phase: 'confirm' | 'restoring' | 'share';
+}
+
 export interface UiState {
   page: PageId;
   connection: ConnectionState;
@@ -30,11 +50,19 @@ export interface UiState {
   deviceLabel: string | null;
   model: ResolvedModel;
   snapshot: DiagnosticsSnapshot;
+  /** In-memory validated performance block used for lighting-mode restore. */
+  rawPerformance: Uint8Array | null;
   probes: SharedProbeResult[];
   activeProbe: ProbeId | null;
   controlStatus: ControlStatus;
   message: string;
   report: SharedDiagnosticReport | null;
+  lightingSwitching: boolean;
+  lightingTest: PendingLightingTest | null;
+  lastLightingModeTest: SharedLightingModeTest | null;
+  lightingShareState: ShareState;
+  lightingShareMessage: string;
+  lightingShareId: string | null;
   selectedLayer: number;
   selectedKeySlot: number;
   selectedLedSlot: number;

@@ -19,6 +19,7 @@ import {
   type SharedColor,
   type SharedDiagnosticReport,
   type SharedKeyLayer,
+  type SharedLightingModeTest,
   type SharedPerformance,
   type SharedProbeResult,
   type SharedRgb,
@@ -54,6 +55,7 @@ export interface DiagnosticsInput {
   model: ResolvedModel;
   probes: SharedProbeResult[];
   snapshot: DiagnosticsSnapshot;
+  lightingModeTest?: SharedLightingModeTest;
   generatedAt?: string;
   browser?: { family: BrowserFamily; major: string | null };
   os?: OsFamily;
@@ -223,6 +225,9 @@ function toSharedSnapshot(snapshot: DiagnosticsSnapshot): SharedSnapshot {
     ? {
         effectName: snapshot.performance.effectName,
         effectMode: snapshot.performance.effectMode,
+        lightType: snapshot.performance.lightType,
+        isCustom: snapshot.performance.isCustom,
+        effectSupported: snapshot.performance.effectSupported,
         brightness: snapshot.performance.brightness,
         brightnessLabel: snapshot.performance.brightnessLabel,
         lightingSpeed: snapshot.performance.lightingSpeed,
@@ -295,6 +300,7 @@ export function buildSharedReport(input: DiagnosticsInput): SharedDiagnosticRepo
     },
     probes,
     snapshot: toSharedSnapshot(input.snapshot),
+    ...(input.lightingModeTest ? { lightingModeTest: input.lightingModeTest } : {}),
   };
   const validated = validateSharedReport(report);
   if (!validated.ok) {
@@ -350,11 +356,12 @@ export const REPORT_COLLECTED_FIELDS: ReadonlyArray<{ group: string; fields: str
     group: 'Summary of what was read',
     fields: [
       'battery: percentage, charging status, and whether it is full',
-      'settings: lighting effect, brightness, speed, colors, polling rate, response speed, Windows key lock, sleep time, and Mac or Windows mode',
+      'settings: lighting effect, lighting type, custom/recognized flags, brightness, speed, colors, polling rate, response speed, Windows key lock, sleep time, and Mac or Windows mode',
       'lighting colors: effect names and color values',
       'key actions: how many keys do something in each key group (Default, Fn, and Fn2) and which keys currently act as A',
       'key light colors: how many lights are on and a few of their colors',
       'macros: how many are saved (names and key sequences are never included)',
+      'lighting effect check (only if you try switching effects): previous and new effect numbers, lighting-type flags, whether the keyboard readback matched, your Yes or No answer, whether the previous effect was restored, timing, and a short error message if it failed',
     ],
   },
 ];
@@ -363,6 +370,6 @@ export const REPORT_NOT_COLLECTED: readonly string[] = [
   'Device serial numbers, USB connection paths, or unique hardware IDs',
   'What you type or any keyboard input',
   'Macro names, steps, timing, or full copies of macro data',
-  'Full copies of keyboard data or anything that could change settings',
+  'Full copies of keyboard data or settings changes beyond the lighting effect check',
   'Cookies, advertising IDs, or tracking across other sites',
 ];

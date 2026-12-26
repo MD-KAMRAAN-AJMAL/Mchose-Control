@@ -127,6 +127,9 @@ describe('shared report schema validation', () => {
       performance: {
         effectName: 'Off',
         effectMode: 0,
+        lightType: 0,
+        isCustom: false,
+        effectSupported: true,
         brightness: 0,
         brightnessLabel: '0%',
         lightingSpeed: 0,
@@ -159,7 +162,7 @@ describe('shared report schema validation', () => {
     }
     expectReject((r) => delete r.siteVersion, /report\.siteVersion.*required/);
     expectReject((r) => (r.extra = true), /report\.extra.*not an allowed field/);
-    expectReject((r) => (r.schemaVersion = 2), /schemaVersion/);
+    expectReject((r) => (r.schemaVersion = 1), /schemaVersion/);
     expectReject((r) => (r.siteVersion = '1.0 beta'), /siteVersion/);
     expectReject((r) => (r.siteVersion = 'x'.repeat(21)), /siteVersion/);
 
@@ -312,6 +315,9 @@ describe('shared report schema validation', () => {
       r.snapshot.performance = {
         effectName: 'Pinwheel',
         effectMode: 15,
+        lightType: 0,
+        isCustom: false,
+        effectSupported: true,
         brightness: 9,
         brightnessLabel: '9 / 9',
         lightingSpeed: 5,
@@ -330,6 +336,9 @@ describe('shared report schema validation', () => {
       r.snapshot.performance = {
         effectName: '',
         effectMode: 15,
+        lightType: 0,
+        isCustom: false,
+        effectSupported: true,
         brightness: 9,
         brightnessLabel: '9 / 9',
         lightingSpeed: 4,
@@ -348,6 +357,9 @@ describe('shared report schema validation', () => {
       r.snapshot.performance = {
         effectName: 'Pinwheel',
         effectMode: 15,
+        lightType: 0,
+        isCustom: false,
+        effectSupported: true,
         brightness: 9,
         brightnessLabel: '9 / 9',
         lightingSpeed: 4,
@@ -362,6 +374,139 @@ describe('shared report schema validation', () => {
         macModeActive: true,
       };
     }, /lightingMulticolor/);
+    expectReject((r) => {
+      r.snapshot.performance = {
+        effectName: 'Custom',
+        effectMode: 18,
+        lightType: 256,
+        isCustom: true,
+        effectSupported: false,
+        brightness: 5,
+        brightnessLabel: '5 / 9',
+        lightingSpeed: 2,
+        lightingMulticolor: false,
+        pollingRate: '1000 Hz',
+        latency: 'Standard',
+        latencyMode: 2,
+        winKeyLocked: false,
+        sleepRaw: 4,
+        sleepMinutes: 2,
+        macMode: 2,
+        macModeActive: true,
+      };
+    }, /lightType/);
+  });
+
+  it('validates optional lightingModeTest results', () => {
+    const yes = clone(baseReport());
+    yes.lightingModeTest = {
+      fromMode: 18,
+      fromLightType: 1,
+      toMode: 3,
+      toLightType: 0,
+      readbackMatched: true,
+      answer: 'yes',
+      restored: false,
+      restoreVerified: false,
+      elapsedMs: 420,
+    };
+    expect(validateSharedReport(yes).ok).toBe(true);
+
+    const no = clone(baseReport());
+    no.lightingModeTest = {
+      fromMode: 1,
+      fromLightType: 0,
+      toMode: 3,
+      toLightType: 0,
+      readbackMatched: true,
+      answer: 'no',
+      restored: true,
+      restoreVerified: true,
+      elapsedMs: 1850,
+    };
+    expect(validateSharedReport(no).ok).toBe(true);
+
+    const failed = clone(baseReport());
+    failed.lightingModeTest = {
+      fromMode: 1,
+      fromLightType: 0,
+      toMode: 3,
+      toLightType: 0,
+      readbackMatched: false,
+      answer: 'error',
+      restored: true,
+      restoreVerified: true,
+      elapsedMs: 900,
+      error: 'Readback differed.',
+    };
+    expect(validateSharedReport(failed).ok).toBe(true);
+
+    expectReject((r) => {
+      r.lightingModeTest = {
+        fromMode: 1,
+        fromLightType: 0,
+        toMode: 3,
+        toLightType: 0,
+        readbackMatched: false,
+        answer: 'error',
+        restored: true,
+        restoreVerified: true,
+        elapsedMs: 10,
+      };
+    }, /lightingModeTest\.error.*required/);
+    expectReject((r) => {
+      r.lightingModeTest = {
+        fromMode: 1,
+        fromLightType: 0,
+        toMode: 3,
+        toLightType: 0,
+        readbackMatched: true,
+        answer: 'no',
+        restored: false,
+        restoreVerified: true,
+        elapsedMs: 10,
+      };
+    }, /restoreVerified.*cannot be true/);
+    expectReject((r) => {
+      r.lightingModeTest = {
+        fromMode: 1,
+        fromLightType: 0,
+        toMode: 3,
+        toLightType: 2,
+        readbackMatched: true,
+        answer: 'yes',
+        restored: false,
+        restoreVerified: false,
+        elapsedMs: 10,
+      };
+    }, /toLightType/);
+    expectReject((r) => {
+      r.lightingModeTest = {
+        fromMode: 1,
+        fromLightType: 0,
+        toMode: 3,
+        toLightType: 0,
+        readbackMatched: true,
+        answer: 'maybe',
+        restored: false,
+        restoreVerified: false,
+        elapsedMs: 10,
+      };
+    }, /lightingModeTest\.answer/);
+    expectReject((r) => {
+      r.lightingModeTest = {
+        fromMode: 1,
+        fromLightType: 0,
+        toMode: 3,
+        toLightType: 0,
+        readbackMatched: true,
+        answer: 'yes',
+        restored: false,
+        restoreVerified: false,
+        elapsedMs: 10,
+        extra: true,
+      };
+    }, /lightingModeTest\.extra/);
   });
 });
 
@@ -455,6 +600,9 @@ describe('building reports from decoded snapshots', () => {
     expect(report.snapshot.performance).toMatchObject({
       effectName: 'Pinwheel',
       effectMode: 15,
+      lightType: 0,
+      isCustom: false,
+      effectSupported: true,
       brightness: 9,
       brightnessLabel: '9 / 9',
       pollingRate: '1000 Hz',

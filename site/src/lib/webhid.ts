@@ -1,22 +1,27 @@
 /**
- * Minimal WebHID transport wrapper for read-only MCHOSE diagnostics.
+ * WebHID transport wrapper for MCHOSE diagnostics.
  *
  * Only Chromium-based browsers expose `navigator.hid` in secure contexts
- * (HTTPS or localhost). This module contains no configuration-write helpers;
- * every outgoing request is validated by the fixed read-request guards in
- * `protocol/receiver.ts` and `protocol/wired.ts` immediately before sending.
+ * (HTTPS or localhost). Every read request is validated by the fixed
+ * read-request guards in `protocol/receiver.ts` and `protocol/wired.ts`.
+ * The only write method on each transport is the guarded performance-block
+ * write (`command 0x04`) used exclusively to switch lighting mode or restore
+ * the captured original performance block.
  */
 
 import {
   RECEIVER_REPORT_ID,
   RECEIVER_REPORT_LEN,
+  validateReceiverPerformanceWritePacket,
   validateReceiverReadRequest,
   type ReceiverInputFrame,
-  type ReceiverIo,
+  type ReceiverWriteIo,
 } from './protocol/receiver';
 import {
+  WIRED_FRAME_LEN,
+  validateWiredPerformanceWriteRequest,
   validateWiredReadRequest,
-  type WiredReadIo,
+  type WiredWriteIo,
 } from './protocol/wired';
 
 export const RECEIVER_IDS = { vendorId: 0x41e4, productId: 0x2001 } as const;
@@ -164,8 +169,8 @@ export function dataviewToBytes(view: DataView): Uint8Array {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
 }
 
-/** Receiver output-report transport implementing the read-only assembler IO. */
-export class ReceiverTransport implements ReceiverIo {
+/** Receiver output-report transport implementing read and guarded perf-write IO. */
+export class ReceiverTransport implements ReceiverWriteIo {
   private readonly device: HidDeviceLike;
   private readonly queue: ReceiverInputFrame[] = [];
   private waiter: ((event: ReceiverInputFrame | null) => void) | null = null;
@@ -234,6 +239,13 @@ export class ReceiverTransport implements ReceiverIo {
     await this.device.sendReport(RECEIVER_REPORT_ID, frame.slice(1));
   }
 
+  async sendPerformanceWritePacket(frame: Uint8Array): Promise<void> {
+    if (this.disconnected) throw new Error('Keyboard disconnected.');
+    const error = validateReceiverPerformanceWritePacket(frame);
+    if (error) throw new Error(error);
+    await this.device.sendReport(RECEIVER_REPORT_ID, frame.slice(1));
+  }
+
   nextFrame(timeoutMs: number): Promise<ReceiverInputFrame | null> {
     const queued = this.queue.shift();
     if (queued) return Promise.resolve(queued);
@@ -254,8 +266,8 @@ export class ReceiverTransport implements ReceiverIo {
   }
 }
 
-/** Wired feature-report transport implementing `readWiredBlock` IO. */
-export class WiredTransport implements WiredReadIo {
+/** Wired feature-report transport implementing read and guarded perf-write IO. */
+export class WiredTransport implements WiredWriteIo {
   private readonly device: HidDeviceLike;
   private reportId = 0x06;
   private disconnected = false;
@@ -277,6 +289,19 @@ export class WiredTransport implements WiredReadIo {
     if (error) throw new Error(error);
     this.reportId = reportId;
     // WebHID data excludes the report ID byte -> 519-byte feature payload.
+    await this.device.sendFeatureReport(reportId, data);
+  }
+
+  async sendPerformanceWrite(frame: Uint8Array): Promise<void> {
+    if (this.disconnected) throw new Error('Keyboard disconnected.');
+    if (frame.length !== WIRED_FRAME_LEN) {
+      throw new Error(`Invalid wired performance write frame (got ${frame.length} bytes).`);
+    }
+    const reportId = frame[0]!;
+    const data = frame.slice(1);
+    const error = validateWiredPerformanceWriteRequest(reportId, data);
+    if (error) throw new Error(error);
+    this.reportId = reportId;
     await this.device.sendFeatureReport(reportId, data);
   }
 

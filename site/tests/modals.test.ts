@@ -6,11 +6,14 @@ import {
   modalAfterUnsupported,
   parsePrivacyPrefs,
   readPrivacyPrefs,
+  renderLightingConfirmModal,
+  renderLightingShareModal,
   renderPrivacyModal,
   renderUnsupportedModal,
   writePrivacyPrefs,
   type PrefsStorage,
 } from '../src/ui/modals';
+import type { PendingLightingTest } from '../src/ui/types';
 
 function memoryStorage(initial: Record<string, string> = {}): PrefsStorage & {
   data: Record<string, string>;
@@ -101,8 +104,8 @@ describe('modal rendering', () => {
     });
     expect(html).toContain('Privacy &amp; data');
     expect(html).toContain('What happens to your data');
-    expect(html).toContain('This browser tool is strictly read-only');
-    expect(html).toContain('You can inspect your keyboard');
+    expect(html).toContain('Only lighting effects can be changed here');
+    expect(html).toContain('Everything else on this page is read-only');
     expect(html).toContain('Never collected');
     expect(html).toContain('Keystrokes, serial numbers, macro names or sequences');
     expect(html).toContain('Stays in your browser');
@@ -135,5 +138,113 @@ describe('modal rendering', () => {
     expect(html).toContain('data-choice="off"');
     expect(html).toContain('data-choice="manual"');
     expect(html).toContain('data-action="privacy-details"');
+  });
+
+  it('renders the lighting Yes/No confirmation modal with restore guidance', () => {
+    const test: PendingLightingTest = {
+      fromMode: 1,
+      fromLightType: 0,
+      fromLabel: 'Steady',
+      toMode: 3,
+      toLightType: 0,
+      toLabel: 'Rainbow',
+      originalPerf: new Uint8Array(128),
+      updatedPerf: new Uint8Array(128),
+      readbackMatched: true,
+      elapsedMs: 320,
+      restored: false,
+      restoreVerified: false,
+      answer: null,
+      phase: 'confirm',
+    };
+    const html = renderLightingConfirmModal({
+      test,
+      modelName: 'MCHOSE G75 V2',
+      verified: false,
+    });
+    expect(html).toContain('Did the lighting visibly change?');
+    expect(html).toContain('Steady');
+    expect(html).toContain('Rainbow');
+    expect(html).toContain('MCHOSE G75 V2 has not been tested on real hardware yet');
+    expect(html).toContain('data-answer="no"');
+    expect(html).toContain('data-answer="yes"');
+
+    const restoring = renderLightingConfirmModal({
+      test: { ...test, phase: 'restoring' },
+      modelName: 'MCHOSE G75 Pro',
+      verified: true,
+    });
+    expect(restoring).toContain('Restoring…');
+    expect(restoring).toMatch(/data-answer="yes"[^>]*disabled/);
+  });
+
+  it('renders Option A lighting share modals respecting sharing-off and endpoint state', () => {
+    const base: PendingLightingTest = {
+      fromMode: 18,
+      fromLightType: 1,
+      fromLabel: 'Custom key colors',
+      toMode: 3,
+      toLightType: 0,
+      toLabel: 'Rainbow',
+      originalPerf: new Uint8Array(128),
+      updatedPerf: null,
+      readbackMatched: true,
+      elapsedMs: 900,
+      restored: true,
+      restoreVerified: true,
+      answer: 'no',
+      phase: 'share',
+    };
+    const configured = renderLightingShareModal({
+      test: base,
+      modelName: 'MCHOSE G75 V2',
+      choice: 'manual',
+      endpoint: 'https://diag.example.workers.dev',
+      shareState: 'idle',
+      shareMessage: '',
+      shareId: null,
+    });
+    expect(configured).toContain('Send this failed result so we can fix MCHOSE G75 V2?');
+    expect(configured).toContain('Restored and confirmed');
+    expect(configured).toContain('Nothing is sent unless you press Send report');
+    expect(configured).toContain('data-action="send-lighting-report"');
+    expect(configured).not.toContain('diag.example.workers.dev');
+
+    const yesModal = renderLightingShareModal({
+      test: { ...base, answer: 'yes', restored: false, restoreVerified: false },
+      modelName: 'MCHOSE G75 V2',
+      choice: 'manual',
+      endpoint: 'https://diag.example.workers.dev',
+      shareState: 'idle',
+      shareMessage: '',
+      shareId: null,
+    });
+    expect(yesModal).toContain('Send this result so we can confirm MCHOSE G75 V2?');
+    expect(yesModal).toContain('Yes, it changed');
+    expect(yesModal).toContain('data-action="send-lighting-report"');
+
+    const offModal = renderLightingShareModal({
+      test: base,
+      modelName: 'MCHOSE G75 V2',
+      choice: 'off',
+      endpoint: 'https://diag.example.workers.dev',
+      shareState: 'idle',
+      shareMessage: '',
+      shareId: null,
+    });
+    expect(offModal).toContain('Sharing is off');
+    expect(offModal).not.toContain('data-action="send-lighting-report"');
+
+    const noEndpoint = renderLightingShareModal({
+      test: base,
+      modelName: 'MCHOSE G75 V2',
+      choice: 'manual',
+      endpoint: null,
+      shareState: 'idle',
+      shareMessage: '',
+      shareId: null,
+    });
+    expect(noEndpoint).toContain("Sharing isn't set up on this site");
+    expect(noEndpoint).not.toContain('data-action="send-lighting-report"');
   });
 });

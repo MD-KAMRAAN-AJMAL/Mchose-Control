@@ -1,5 +1,5 @@
 /**
- * Minimal Cloudflare Worker collector for MCHOSE read-only diagnostics.
+ * Minimal Cloudflare Worker collector for MCHOSE browser diagnostics.
  *
  * Security properties:
  *  - Only POST /v1/reports with application/json is accepted for writes.

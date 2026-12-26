@@ -4,7 +4,7 @@ import {
   REPORT_NOT_COLLECTED,
   isSharedReportTooLarge,
 } from '../../lib/diagnostics';
-import { formatSleep } from '../../lib/models';
+import { effectLabel, formatSleep } from '../../lib/models';
 import { configuredEndpoint } from '../../lib/share';
 import { latestReleaseUrl, repositoryUrl } from '../assets';
 import {
@@ -177,6 +177,27 @@ function summaryCells(state: UiState): string[] {
       : 'Read the keyboard to see this',
   });
 
+  const modeTest = state.report?.lightingModeTest ?? state.lastLightingModeTest;
+  if (modeTest) {
+    const from = effectLabel(modeTest.fromMode, model, modeTest.fromLightType);
+    const to = effectLabel(modeTest.toMode, model, modeTest.toLightType);
+    const value =
+      modeTest.answer === 'yes'
+        ? 'Changed (Yes)'
+        : modeTest.answer === 'no'
+          ? modeTest.restoreVerified
+            ? 'No · restored'
+            : 'No · restore unconfirmed'
+          : modeTest.restoreVerified
+            ? 'Failed · restored'
+            : 'Failed';
+    cells.push({
+      label: 'Lighting check',
+      value,
+      detail: `${from} → ${to} · readback ${modeTest.readbackMatched ? 'matched' : 'did not match'}`,
+    });
+  }
+
   return cells.map(
     (cell) => `<div class="kv-card">
       <div class="kv-label">${escapeHtml(cell.label)}</div>
@@ -328,7 +349,7 @@ export function renderReport(state: UiState): string {
   const diagnosticsCard = card(
     `<div class="report-status-row">
       <div class="report-status-main">
-        <div class="report-status-text">Read-only check report</div>
+        <div class="report-status-text">Keyboard check report</div>
         ${statusChip(transportLabel, state.transport ? 'accent' : 'muted')}
         ${profileChip}
       </div>
@@ -343,7 +364,7 @@ export function renderReport(state: UiState): string {
       <span>·</span>
       <span>${escapeHtml(detectionLabel(state.model.detection))}</span>
     </div>
-    <div class="small-note">This page only reads information from your keyboard. It can't change settings, never reads what you type, and never keeps macro names or key sequences.</div>
+    <div class="small-note">Only lighting effects can be changed from this page. Everything else is read-only — it never reads what you type and never keeps macro names or key sequences.</div>
     ${notices.join('')}
     ${probeListHtml(state)}`,
   );
@@ -390,7 +411,7 @@ export function renderReport(state: UiState): string {
     `<div class="about-links">
       <a class="link" href="${escapeHtml(repositoryUrl())}" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
       <a class="link" href="${escapeHtml(latestReleaseUrl())}" target="_blank" rel="noopener noreferrer">Latest release</a>
-      <span class="small-note">Browser check v${escapeHtml(SITE_VERSION)} · USB-C and 2.4 GHz · Read-only · Bluetooth not supported</span>
+      <span class="small-note">Browser check v${escapeHtml(SITE_VERSION)} · USB-C and 2.4 GHz · Lighting effect check · Bluetooth not supported</span>
     </div>
     <div class="small-note">Only the G75 Pro has been tested with this tool on a real keyboard. The other 17 models are based on reference information and are marked as not yet tested, so values shown for them may be wrong.</div>`,
   );
