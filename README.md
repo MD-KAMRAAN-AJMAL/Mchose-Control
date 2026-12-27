@@ -8,20 +8,23 @@
 
 Configure lighting, per-key RGB, key layers, macros, polling rate, sleep timeout, and local profiles over **USB-C wired** and the **2.4 GHz wireless receiver** — no Electron, no browser driver, no telemetry.
 
-**Looking for an open-source MCHOSE HUB alternative?** MCHOSE Control is a free, native **MCHOSE HUB replacement** for supported MCHOSE keyboards on macOS, Linux, and Windows.
+A free, open-source **MCHOSE HUB / M HUB alternative** for macOS, Linux, and Windows.
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Built with Rust](https://img.shields.io/badge/rust-edition%202024-orange.svg)
 ![UI: GPUI](https://img.shields.io/badge/ui-GPUI-1f6feb.svg)
 ![Platform: macOS | Linux | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)
+
+[Features](#features) · [Install](#installation) · [Supported devices](#supported-hardware) · [Build from source](#building-from-source) · [CLI](#cli--diagnostics) · [Contributing](#contributing)
 
 </div>
 
 ---
 
-## Screenshots
-
 ![MCHOSE Control Device overview](assets/screenshots/overview.png)
+
+<details>
+<summary><b>More screenshots</b> — Key Mapping, Lighting, Macros, Performance, Profiles</summary>
 
 | Key Mapping | Lighting |
 | :---: | :---: |
@@ -31,10 +34,9 @@ Configure lighting, per-key RGB, key layers, macros, polling rate, sleep timeout
 | :---: | :---: |
 | ![Macros](assets/screenshots/macros.png) | ![Performance](assets/screenshots/performance.png) |
 
-<details>
-<summary>More screenshots — Profiles</summary>
-
-![Profiles](assets/screenshots/profiles.png)
+| Profiles |
+| :---: |
+| ![Profiles](assets/screenshots/profiles.png) |
 
 </details>
 
@@ -42,68 +44,95 @@ Configure lighting, per-key RGB, key layers, macros, polling rate, sleep timeout
 
 ## Features
 
-- **Device overview** — live connection state, battery percentage and charging status, active lighting/polling/mode summary, and automatic device rescanning.
-- **Key mapping** — interactive physical layout across **Default**, **Fn**, and **Fn2** layers with categories for basic keys, shortcuts, media/system, mouse actions, macros, and special keys, plus a quick **Mac Cmd / Option** layout preset and layer restore/clear controls.
-- **Lighting & per-key RGB** — 16 built-in effects, brightness (`1–9` levels on G75 Pro; `0–100%` presets on schema-derived models), speed, single/multi-color mode, color swatches, and a 126-LED per-key RGB editor.
-- **Macros** — local macro library and sequence editor with key taps and waits, plus upload and trigger-key assignment over the 2.4 GHz receiver (512-byte table).
-- **Performance & power** — polling rate (where supported by the model), latency mode, Windows key lock, Mac/Windows operating mode (`macSwitch`), and wireless sleep timeout (`Never` through `30 min`).
-- **Local profiles** — save, duplicate, delete, and apply full keyboard snapshots stored locally on your computer (`MCHOSE Control/library.json`).
-- **Safety-first writes** — device transactions serialize access, read back changes for verification, and roll back to captured originals on failure.
+| | |
+| --- | --- |
+| **Device overview** | Live connection state, battery percentage and charging status, active lighting/polling/mode summary, automatic rescanning. |
+| **Key mapping** | Interactive physical layout across **Default**, **Fn**, and **Fn2** layers, with categories for basic keys, shortcuts, media/system keys, mouse actions, macros, and special keys. Includes a **Mac Cmd / Option** preset and layer restore/clear controls. |
+| **Lighting & per-key RGB** | 16 built-in effects, brightness, speed, single/multi-color mode, color swatches, and a 126-LED per-key RGB editor. |
+| **Macros** | Local macro library and sequence editor with key taps and waits, plus upload and trigger-key assignment over the 2.4 GHz receiver. |
+| **Performance & power** | Polling rate, latency mode, Windows key lock, Mac/Windows mode (`macSwitch`), and wireless sleep timeout (`Never` through `30 min`). |
+| **Local profiles** | Save, duplicate, delete, and apply full keyboard snapshots stored locally on your computer. |
+| **Safety-first writes** | Device transactions are serialized, verified by readback, and rolled back to captured originals on failure. |
 
 ---
 
-## Supported Hardware & Status
+## Supported Hardware
 
 ### Transports
 
 | Transport | USB / BLE ID | Status | Notes |
 | --- | --- | --- | --- |
-| **USB-C wired** | `258A:010C` (`FF00`) | Supported | Shared USB ID; model resolved from product string when present (falls back to G75 Pro otherwise). Wired macro/remap playback has not yet been live-verified. |
-| **2.4 GHz wireless** | `41E4:2001` (`FF02:0002`) | Supported | Model resolved from the wireless `0x05` signature read once awake. Live-verified on G75 Pro (reads, lighting, per-key RGB, Layer 0 remap, macros). |
-| **Bluetooth LE** | `3554:FA07` (`FF02:0002`) | Disabled | Temporarily disabled because BLE vendor read replies drop most packets, making syncs unreliable and lagging typing. Devices remain detected with a notice. |
+| **USB-C wired** | `258A:010C` (`FF00`) | Supported | Model resolved from the product string when present. Wired macro/remap playback is not yet live-verified. |
+| **2.4 GHz wireless** | `41E4:2001` (`FF02:0002`) | Supported | Model resolved from the wireless `0x05` signature once awake. Live-verified on G75 Pro. |
+| **Bluetooth LE** | `3554:FA07` (`FF02:0002`) | Disabled | Reads drop most packets and lag typing. Devices are still detected, with a notice in the app. |
 
-### Registered Models
+### Models
 
-The registry covers **18 MCHOSE keyboards** sharing the BY/wired feature-report (`0x06` / `0x09`) protocol family:
+The registry covers **18 MCHOSE keyboards** sharing the BY/wired feature-report (`0x06` / `0x09`) protocol family.
 
 | Status | Models |
 | --- | --- |
 | **Live-verified** | **G75 Pro** |
 | **Schema-derived (unverified)** | G75 V2, G87, G87 V2, G98, G98 Pro, G98 V2, GX87, GX87 V2, K87, K99, K99 V2, KX75, UT98, X75, X75 V2, Z75, Z75S |
 
-> **Verification boundary:** Only the **G75 Pro** has been tested on physical hardware in this repository. The other 17 entries are generated from reference schema data (`assets/models.json` and `assets/wireless_signatures.json`) and are clearly labeled as unverified in the UI. Hardware-test reports and PRs are welcome! See [`research/multi-model-support.md`](research/multi-model-support.md) for details.
+> Only the **G75 Pro** has been tested on physical hardware. The other 17 models are generated from reference schema data and labeled unverified in the app. Hardware-test reports and PRs are welcome — see [`research/multi-model-support.md`](research/multi-model-support.md).
 
-> **Out of scope:** Firmware updates, onboard device profile switching, and multi-device lighting sync.
+> **Layer 0 remaps & macros:** G75 Pro firmware ignores Layer 0 custom bindings and macros in Mac mode (`macSwitch != 0`). Applying a Layer 0 remap, macro assignment, or the Mac Cmd/Option preset automatically switches to Windows / Custom mode (`macSwitch = 0`), verifies the write, and restores the original layer on failure.
 
-> **Note on Layer 0 remaps & macros:** G75 Pro firmware ignores Layer 0 custom bindings and macros while in Mac mode (`macSwitch != 0`). Applying a Layer 0 remap, macro assignment, or the Mac Cmd/Option preset automatically switches to Windows / Custom mode (`macSwitch = 0`) and verifies it, restoring the original key layer if the mode switch fails.
+> **Out of scope:** Firmware updates, onboard profile switching, and multi-device lighting sync.
 
 ---
 
-## Installation & Building from Source
+## Installation
 
-MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](https://github.com/ruabmbua/hidapi-rs) for HID communication across macOS (`macos-shared-device`), Linux (`linux-static-hidraw`), and Windows (`windows-native`). Config storage, temp diagnostic paths, window shortcuts, and logo lookup are all platform-aware.
+Prebuilt downloads are on the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page.
 
-> **Platform verification:** macOS is built and tested locally on physical G75 Pro hardware. Windows ARM64 is validated in a Windows 11 ARM64 VM with a passed-through physical G75 Pro 2.4 GHz dongle (installer/portable CLI discovery, receiver battery/performance reads, GUI sync); Linux and physical x86_64 Windows runtime remain unverified here. CI builds macOS, Linux, and both Windows targets; only G75 Pro hardware is live-verified.
+### macOS (Apple Silicon)
 
-### Quick install
+Download [`mchose-control-macos-arm64.dmg`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-macos-arm64.dmg), open it, and drag **MCHOSE Control** into Applications.
 
-**macOS (Apple Silicon):** download [`mchose-control-macos-arm64.dmg`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-macos-arm64.dmg), open it, and drag **MCHOSE Control** into Applications. The app is signed but not notarized; if Gatekeeper blocks the first launch, use **System Settings → Privacy & Security → Open Anyway** (or right-click → Open on older macOS versions).
+Or with Homebrew:
 
-**Windows (x86_64):** download [`mchose-control-windows-x86_64-setup.exe`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-windows-x86_64-setup.exe) and run it. The installer creates Start Menu and optional desktop shortcuts and registers an uninstaller in **Settings → Apps**. A portable zip is also available on the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page.
+```sh
+brew tap MD-KAMRAAN-AJMAL/tap
+brew install --cask mchose-control
+```
 
-**Windows (ARM64):** on Snapdragon / Windows on ARM devices, download [`mchose-control-windows-arm64-setup.exe`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-windows-arm64-setup.exe), or use the portable `mchose-control-windows-arm64.zip` from the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page.
+The app is signed but not notarized. If Gatekeeper blocks the first launch, use **System Settings → Privacy & Security → Open Anyway**.
 
-> **Windows SmartScreen / Defender notice:** Release installers are Authenticode-signed when the repository's `WINDOWS_PFX_CERTIFICATE` and `WINDOWS_PFX_PASSWORD` secrets are configured; the certificate is not committed to this repository. Unsigned or newly published installers may trigger Microsoft Edge's "isn't commonly downloaded" warning or the blue "Windows protected your PC" SmartScreen dialog. Only bypass these prompts if you downloaded from this repository's official Releases page (you can inspect the source or build locally); click **More info → Run anyway** if you trust the download. A trusted code-signing certificate (EV for immediate SmartScreen reputation) is required to remove the warning entirely for all users. The Windows binaries statically link the MSVC runtime, so they do not require a separate Visual C++ Redistributable install, and launching the GUI app does not open a terminal window.
+### Windows
 
-**Linux desktop:**
+| Architecture | Download |
+| --- | --- |
+| x86_64 | [`mchose-control-windows-x86_64-setup.exe`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-windows-x86_64-setup.exe) |
+| ARM64 | [`mchose-control-windows-arm64-setup.exe`](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases/latest/download/mchose-control-windows-arm64-setup.exe) |
+
+Portable zips are available on the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page. With Scoop:
+
+```powershell
+scoop bucket add mchose-control https://github.com/MD-KAMRAAN-AJMAL/scoop-mchose-control
+scoop install mchose-control
+```
+
+<details>
+<summary><b>SmartScreen / Defender notice</b></summary>
+
+Installers are Authenticode-signed only when the repository's signing secrets are configured. Unsigned or newly published installers may trigger Edge's "isn't commonly downloaded" warning or the SmartScreen "Windows protected your PC" dialog. Only bypass these prompts for downloads from this repository's official Releases page; click **More info → Run anyway**. Removing the warning for all users requires a trusted code-signing certificate.
+
+Windows binaries statically link the MSVC runtime (no Visual C++ Redistributable needed) and launch without a console window.
+
+</details>
+
+### Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh
 ```
 
-The Linux installer downloads the latest release for your architecture (x86_64 or aarch64), installs it to `~/.local/bin`, adds **MCHOSE Control** to your desktop app menu with its icon, and installs the udev rules so the keyboard works without root (it may prompt for your `sudo` password). Replug your keyboard or receiver after installation, then launch **MCHOSE Control** from your app menu or run `mchose-control`.
+The script downloads the latest release for your architecture (x86_64 or aarch64), installs it to `~/.local/bin`, adds it to your app menu with the icon, and installs the udev rules so the keyboard works without root (it may prompt for `sudo`). Replug your keyboard or receiver after installing, then launch **MCHOSE Control** from your app menu or run `mchose-control`.
 
-Useful options:
+<details>
+<summary><b>Installer options & Arch Linux package</b></summary>
 
 ```sh
 # Install a specific release
@@ -117,25 +146,7 @@ curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/mai
 curl -fsSL https://raw.githubusercontent.com/MD-KAMRAAN-AJMAL/Mchose-Control/main/install.sh | sh -s -- --uninstall
 ```
 
-The installer source is [`install.sh`](install.sh).
-
-### Package managers
-
-macOS (Homebrew):
-
-```sh
-brew tap MD-KAMRAAN-AJMAL/tap
-brew install --cask mchose-control
-```
-
-Windows (Scoop):
-
-```powershell
-scoop bucket add mchose-control https://github.com/MD-KAMRAAN-AJMAL/scoop-mchose-control
-scoop install mchose-control
-```
-
-Arch Linux (build the package locally; requires `base-devel`):
+Arch Linux (requires `base-devel`):
 
 ```sh
 git clone https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control.git
@@ -143,38 +154,51 @@ cd Mchose-Control/packaging/aur
 makepkg -si
 ```
 
-An AUR package (`mchose-control-bin`, for `yay -S mchose-control-bin` / `paru -S mchose-control-bin`) will be published once AUR account registration reopens.
+An AUR package (`mchose-control-bin`) will be published once AUR registration reopens.
 
-### Prerequisites
+</details>
 
-- [Rust](https://rustup.rs/) (edition 2024 toolchain)
+---
+
+## Building from Source
+
+Requires [Rust](https://rustup.rs/) (edition 2024 toolchain). MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](https://github.com/ruabmbua/hidapi-rs) for HID communication.
+
+**Platform status:** macOS is tested locally on physical G75 Pro hardware. Windows ARM64 was validated in a Windows 11 ARM64 VM with a passed-through G75 Pro dongle. Linux and physical x86_64 Windows runtime are unverified here, though CI builds all targets.
 
 ### macOS
 
 Requires Xcode command line tools (with Metal support).
 
 ```sh
+git clone https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control.git
+cd Mchose-Control
 cargo run --release
 ```
 
-To build and sign the standalone `.app` bundle at `dist/MCHOSE Control.app`:
+Build and sign the standalone app bundle at `dist/MCHOSE Control.app`:
 
 ```sh
 ./scripts/bundle-macos.sh
 ```
 
-To also build the drag-to-Applications disk image at `dist/MCHOSE Control.dmg`:
+Build a drag-to-Applications disk image at `dist/MCHOSE Control.dmg`:
 
 ```sh
 ./packaging/macos/create-dmg.sh
 ```
 
-Grant **Input Monitoring** permission when prompted:
-**System Settings → Privacy & Security → Input Monitoring → MCHOSE Control**, then quit and reopen the app. The bundle script signs with your local `Apple Development` identity when available so macOS keeps permissions across rebuilds (otherwise it signs ad hoc).
+Grant **Input Monitoring** permission when prompted (**System Settings → Privacy & Security → Input Monitoring → MCHOSE Control**), then quit and reopen the app. The bundle script signs with your local `Apple Development` identity when available so permissions survive rebuilds.
 
-### Linux (manual install / build from source)
+### Linux
 
-If you used the one-line installer above, you're done. To install manually or build from source, install the Wayland/X11, font, and udev development packages for your distribution:
+```sh
+cargo build --release --locked
+./target/release/mchose-control
+```
+
+<details>
+<summary><b>Build dependencies</b></summary>
 
 Ubuntu / Debian:
 
@@ -216,7 +240,9 @@ sudo zypper install pkg-config fontconfig-devel freetype2-devel \
   xcb-util-renderutil-devel xcb-util-wm-devel
 ```
 
-Install the udev rules for non-root `/dev/hidraw*` access and replug your keyboard or receiver:
+</details>
+
+Install udev rules for non-root `/dev/hidraw*` access, then replug your keyboard or receiver:
 
 ```sh
 sudo install -Dm644 packaging/linux/99-mchose-control.rules \
@@ -224,22 +250,7 @@ sudo install -Dm644 packaging/linux/99-mchose-control.rules \
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-Log out and back in if the device still reports a permission error, then unplug
-and reconnect the keyboard or receiver. The rule grants access to the active
-desktop user; running MCHOSE Control with `sudo` is not required. On systems
-without `udev` or `TAG+="uaccess"` support, use the distribution's equivalent
-device permission mechanism.
-
-Build and run:
-
-```sh
-cargo build --release --locked
-./target/release/mchose-control
-```
-
-Prebuilt Linux archives are published for x86_64 and aarch64 (64-bit ARM).
-Extract the archive, install its `99-mchose-control.rules` file as shown above,
-and run `mchose-control` from the extracted directory.
+If the device still reports a permission error, log out and back in. Do not run the app with `sudo`.
 
 ### Windows
 
@@ -247,29 +258,33 @@ Install the MSVC build tools and Windows SDK, then:
 
 ```sh
 cargo build --release --locked --target x86_64-pc-windows-msvc
-# or for Windows on ARM64:
 cargo build --release --locked --target aarch64-pc-windows-msvc
-.\target\x86_64-pc-windows-msvc\release\mchose-control.exe
 ```
 
-[`.cargo/config.toml`](.cargo/config.toml) enables `+crt-static` for both Windows targets, so release binaries are self-contained and do not depend on `VCRUNTIME140.dll`. Release builds use the Windows GUI subsystem (no console window); CLI diagnostics launched from a terminal attach back to the parent console so `mchose-control.exe --list-devices` still prints output.
+[`.cargo/config.toml`](.cargo/config.toml) statically links the MSVC runtime. Release builds use the GUI subsystem (no console window), while CLI flags attach to a parent console so diagnostics still print.
 
-Vendor HID collections (`FF00`/`FF02`) are accessible normally, and the 2.4 GHz receiver uses `HidDevice::write` so Windows-native hidapi does not size output reports from the receiver's zero `FeatureReportByteLength`. Windows restricts direct access to standard boot-keyboard collections (`0001:0006`), so optional CLI key-capture diagnostics cannot read physical keypresses on Windows.
+<details>
+<summary><b>Build the Inno Setup installer</b></summary>
 
-The Windows installers are built with Inno Setup 6.3+ (ARM64 installers require 6.3+). After staging the release files in `release/mchose-control-windows-x86_64` or `release/mchose-control-windows-arm64` as in CI, run:
+Built with Inno Setup 6.3+ (ARM64 requires 6.3+). Stage files in `release/mchose-control-windows-x86_64` or `release/mchose-control-windows-arm64` as in CI, then run:
 
 ```powershell
 .\packaging\windows\build-installer.ps1
 .\packaging\windows\build-installer.ps1 -Arch arm64
 ```
 
-CI signs the staged executable and installer with `signtool.exe` via [`packaging/windows/sign.ps1`](packaging/windows/sign.ps1) when `WINDOWS_PFX_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_PFX_PASSWORD` secrets are configured; without those secrets signing is skipped.
+CI signs the executable and installer via [`packaging/windows/sign.ps1`](packaging/windows/sign.ps1) when `WINDOWS_PFX_CERTIFICATE` and `WINDOWS_PFX_PASSWORD` are configured.
+
+</details>
 
 ---
 
 ## CLI & Diagnostics
 
-Headless flags print results to stdout and write reports into your OS temporary directory (`std::env::temp_dir()`).
+Headless flags print to stdout and write reports into your OS temporary directory (`std::env::temp_dir()`).
+
+<details>
+<summary><b>All diagnostic flags</b></summary>
 
 | Flag | Mode | Description |
 | --- | --- | --- |
@@ -287,13 +302,13 @@ Headless flags print results to stdout and write reports into your OS temporary 
 | `--test-receiver-key-slot` | Guarded write | Temporary Layer 0 A→B remap test + capture + restore |
 | `--test-receiver-macro-playback` | Guarded write | Temporary probe macro upload/assign test + capture + restore |
 
-Example:
+</details>
 
 ```sh
 cargo run -- --list-devices
 ```
 
-On macOS, launch a probe through the signed bundle so it inherits Input Monitoring permission:
+On macOS, launch probes through the signed bundle so they inherit Input Monitoring permission:
 
 ```sh
 open -n -a "dist/MCHOSE Control.app" --args --probe-wired
@@ -311,7 +326,33 @@ MCHOSE Control makes **no network requests** and collects **no telemetry**. Loca
 
 ---
 
-## Project Layout
+## Contributing
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets
+cargo test --locked
+```
+
+If you change `assets/models.json` or `assets/wireless_signatures.json`, regenerate the model data — never hand-edit `src/model_data.rs`:
+
+```sh
+python3 scripts/generate_models.py
+```
+
+Keep `G75_PRO_KEYS` intact in `src/ui/keyboard_layout.rs` (the generator reads its labels and modifier flags).
+
+**Ways to contribute:**
+
+- **Test unverified models** — run the read-only probes on any of the 17 schema-derived keyboards and share the output.
+- **Test Linux / Windows** — confirm runtime HID discovery, reads, and writes on physical hardware.
+- **Per-key RGB mapping** — help map physical keys to the 126-LED index table.
+- **Protocol documentation** — share findings from live captures.
+
+Please read [`AGENTS.md`](AGENTS.md) and [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) before changing protocol code, hardware tests, or UI components.
+
+<details>
+<summary><b>Project layout</b></summary>
 
 ```text
 src/
@@ -332,57 +373,28 @@ scripts/               # macOS bundle script, model generator, logo generator
 research/              # Protocol notes and multi-model evidence docs
 ```
 
----
-
-## Development & Contributing
-
-```sh
-cargo fmt --check
-cargo clippy --all-targets
-cargo test --locked
-```
-
-### Regenerating model data
-
-Never hand-edit `src/model_data.rs`. After updating `assets/models.json` or `assets/wireless_signatures.json`, regenerate it with:
-
-```sh
-python3 scripts/generate_models.py
-```
-
-Keep `G75_PRO_KEYS` intact in `src/ui/keyboard_layout.rs` (the generator reads its tuned labels and modifier flags).
-
-### Ways to contribute
-
-- **Test unverified models:** run the read-only probes (`--list-devices`, `--probe-receiver-signature`, `--probe-receiver-link`, `--probe-wired`) on any of the 17 schema-derived keyboards and report the output.
-- **Test Linux / Windows:** confirm runtime HID discovery, reads, and writes on physical hardware.
-- **Per-key RGB mapping:** help map physical key positions to the 126-LED index table.
-- **Protocol documentation:** share findings from live captures (without committing large binary dumps).
-
-Please read [`AGENTS.md`](AGENTS.md) and [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) before modifying protocol code, hardware tests, or UI components.
+</details>
 
 ---
 
 ## FAQ
 
 **Is MCHOSE Control the same as MCHOSE HUB?**
-No. MCHOSE Control is an independent, open-source **MCHOSE HUB alternative** (also known as M HUB). It is not affiliated with, endorsed by, or sponsored by MCHOSE.
+No. It is an independent, open-source **MCHOSE HUB / M HUB alternative** and is not affiliated with, endorsed by, or sponsored by MCHOSE.
 
-**Can I use MCHOSE Control instead of MCHOSE HUB?**
-For the supported features — lighting effects, per-key RGB, key remapping, macros, and performance settings — yes. Firmware updates, onboard profile switching, and multi-device lighting sync are out of scope.
+**Can I use it instead of MCHOSE HUB?**
+For supported features — lighting, per-key RGB, remapping, macros, and performance settings — yes. Firmware updates, onboard profile switching, and multi-device lighting sync are out of scope.
 
-**Which MCHOSE keyboards does it support?**
-The G75 Pro is live-verified; 17 more models (G75 V2, G87, G87 V2, G98, G98 Pro, G98 V2, GX87, GX87 V2, K87, K99, K99 V2, KX75, UT98, X75, X75 V2, Z75, Z75S) are schema-derived and labeled unverified in the app. See [Supported Hardware & Status](#supported-hardware--status).
+**Which keyboards are supported?**
+The G75 Pro is live-verified; 17 more models are schema-derived and labeled unverified in the app. See [Supported Hardware](#supported-hardware).
 
 **Does it work on macOS, Linux, and Windows?**
-Yes — MCHOSE Control is a native desktop app for all three platforms, with prebuilt installers for macOS (DMG), Windows (EXE, x86_64 and ARM64), and Linux (install script, x86_64 and aarch64).
+Yes — native builds and prebuilt packages exist for all three platforms.
 
 ---
 
-## Disclaimer
+## Disclaimer & License
 
 MCHOSE Control is an unofficial, independent open-source project and is **not affiliated with, endorsed by, or sponsored by MCHOSE**. Hardware writes are guarded with readback and rollback wherever supported, but you use this software at your own risk.
-
-## License
 
 Licensed under the [MIT License](LICENSE).
