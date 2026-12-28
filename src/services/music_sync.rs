@@ -10,6 +10,7 @@
 //! The `0x06` per-key RGB config path must not be used for streaming: on wired
 //! G75 Pro firmware every `0x06` RGB write blanks the LEDs for ~0.2-0.3 s.
 
+use std::path::PathBuf;
 use std::sync::{
     Arc, Condvar, Mutex, OnceLock, Weak,
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -21,13 +22,15 @@ use capture_system_or_process_audio::{
     DefaultDeviceMode, DitherMode, Format, Layout, OutputConverterConfig, PartialReason,
     PermissionPolicy, SampleType, Stop,
 };
+use serde::{Deserialize, Serialize};
 
 use super::audio::{
     MusicAnalyzer, MusicStyle, MusicSyncOptions, MusicVisualizer, SAMPLE_RATE, decode_f32_le_mono,
 };
 use super::keyboard::{DEVICE_TRANSACTION, validate_performance_block};
+use super::local_library::app_config_dir;
 use crate::{
-    device::{has_wired_device, open_wired_device},
+    device::{has_wired_device, invalidate_wired_cache, open_wired_device},
     model,
     protocol::{PERFORMANCE_READ, read_vendor_block, send_music_frame, send_performance_block},
 };
@@ -45,6 +48,100 @@ const READ_TIMEOUT: Duration = Duration::from_millis(15);
 const FRAME_INTERVAL: Duration = Duration::from_millis(40);
 const SETTLE_DELAY: Duration = Duration::from_millis(350);
 const STALLED_SILENCE_AFTER: Duration = Duration::from_millis(120);
+const RETRY_REOPEN_DELAY: Duration = Duration::from_millis(50);
+const BACKUP_FILE_NAME: &str = "music-sync-backup.json";
+
+/// Crash-recovery copy of the performance block captured before Music Sync
+/// enters the music overlay mode, so an abruptly terminated session can still
+/// restore the user's original lighting on the next start.
+#[derive(Serialize, Deserialize)]
+struct MusicSyncBackup {
+    model_id: String,
+    raw_performance: Vec<u8>,
+}
+
+fn music_sync_backup_path() -> Result<PathBuf, String> {
+    Ok(app_config_dir()?.join(BACKUP_FILE_NAME))
+}
+
+fn load_music_sync_backup(model_id: &str, perf_len: usize) -> Option<Vec<u8>> {
+    let path = music_sync_backup_path().ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    let backup: MusicSyncBackup = serde_json::from_slice(&bytes).ok()?;
+    if backup.model_id != model_id
+        || backup.raw_performance.len() != perf_len
+        || validate_performance_block(&backup.raw_performance).is_err()
+    {
+        return None;
+    }
+    Some(backup.raw_performance)
+}
+
+fn save_music_sync_backup(model_id: &str, perf: &[u8]) -> Result<(), String> {
+    let path = music_sync_backup_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "could not create backup directory {}: {error}",
+                parent.display()
+            )
+        })?;
+    }
+    let backup = MusicSyncBackup {
+        model_id: model_id.to_string(),
+        raw_performance: perf.to_vec(),
+    };
+    let bytes = serde_json::to_vec_pretty(&backup)
+        .map_err(|error| format!("could not encode backup: {error}"))?;
+    let tmp_path = path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, &bytes)
+        .map_err(|error| format!("could not write backup {}: {error}", tmp_path.display()))?;
+    #[cfg(target_os = "windows")]
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    std::fs::rename(&tmp_path, &path)
+        .map_err(|error| format!("could not save backup {}: {error}", path.display()))
+}
+
+fn clear_music_sync_backup() {
+    if let Ok(path) = music_sync_backup_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn is_music_overlay_mode(perf: &[u8], light_type: usize, light_mode: usize) -> bool {
+    perf.get(light_type) == Some(&MUSIC_OVERLAY_LIGHT_TYPE)
+        && perf.get(light_mode) == Some(&MUSIC_OVERLAY_LIGHT_MODE)
+}
+
+struct WiredHandle {
+    device: hidapi::HidDevice,
+    _api: hidapi::HidApi,
+    label: String,
+}
+
+impl WiredHandle {
+    fn open() -> Result<Self, String> {
+        // Drop any cached UI handle first so only this Music Sync handle is
+        // open to the vendor feature interface while streaming.
+        invalidate_wired_cache();
+        let (api, device, label) = open_wired_device()
+            .map_err(|error| format!("Music Sync could not open the wired keyboard: {error}"))?;
+        Ok(Self {
+            device,
+            _api: api,
+            label,
+        })
+    }
+
+    fn reopen(&mut self) -> Result<(), String> {
+        let (api, device, _) = open_wired_device()?;
+        self.device = device;
+        self._api = api;
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MusicSyncProgressSnapshot {
@@ -395,8 +492,8 @@ fn run_music_sync(shared: &SharedState) -> Result<MusicSyncSummary, String> {
     let _transaction = DEVICE_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, label) = open_wired_device()
-        .map_err(|error| format!("Music Sync could not open the wired keyboard: {error}"))?;
+    let mut handle = WiredHandle::open()?;
+    let label = handle.label.clone();
     let cancel = &shared.cancel;
     let progress = &shared.progress;
     let options = &shared.live_options;
@@ -413,12 +510,24 @@ fn run_music_sync(shared: &SharedState) -> Result<MusicSyncSummary, String> {
     let light_mode = model.perf_light_mode;
 
     // 1. Back up and validate the original performance block (lighting mode)
-    // before any write. The 0x08 overlay does not modify the per-key RGB block.
-    let original_perf = read_vendor_block(&device, PERFORMANCE_READ, perf_len)
+    // before any write. If a previous session was killed mid-stream and left
+    // the keyboard in the music overlay mode, prefer the persisted pre-session
+    // backup as the real original lighting so stopping restores it cleanly.
+    // The 0x08 overlay does not modify the per-key RGB block.
+    let current_perf = read_vendor_block(&handle.device, PERFORMANCE_READ, perf_len)
         .map_err(|error| format!("Music Sync could not back up the performance block: {error}"))?;
-    validate_performance_block(&original_perf).map_err(|error| {
+    validate_performance_block(&current_perf).map_err(|error| {
         format!("Music Sync refusing to stream: {error} Original lighting was not changed.")
     })?;
+    let original_perf = if is_music_overlay_mode(&current_perf, light_type, light_mode)
+        && let Some(saved) = load_music_sync_backup(model.id, perf_len)
+        && saved != current_perf
+        && !is_music_overlay_mode(&saved, light_type, light_mode)
+    {
+        saved
+    } else {
+        current_perf
+    };
 
     // 2. Open the OS output loopback with a mono F32 48 kHz output stage.
     let target_format = Format::new(
@@ -473,44 +582,54 @@ fn run_music_sync(shared: &SharedState) -> Result<MusicSyncSummary, String> {
     streaming_perf[light_type] = MUSIC_OVERLAY_LIGHT_TYPE;
     streaming_perf[light_mode] = MUSIC_OVERLAY_LIGHT_MODE;
     let perf_changed = streaming_perf != original_perf;
-    if perf_changed {
-        let write = send_performance_block(&device, &streaming_perf);
-        if write.is_ok() {
-            std::thread::sleep(SETTLE_DELAY);
-        }
-        let readback = write.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, perf_len));
-        let verified = matches!(&readback, Ok(value) if value == &streaming_perf);
-        if !verified {
-            stop_capture(&mut manager);
-            let restore = restore_performance(&device, perf_len, &original_perf);
-            let restore_note = match restore {
-                Ok(()) => "Original performance restored and verified.".to_string(),
-                Err(error) => format!("Original performance restore FAILED: {error}"),
-            };
-            return Err(format!(
-                "Music Sync could not verify the 0x08 music overlay mode; no frames were sent. {restore_note}"
-            ));
-        }
+    if perf_changed && let Err(error) = save_music_sync_backup(model.id, &original_perf) {
+        stop_capture(&mut manager);
+        return Err(format!(
+            "Music Sync could not save a recovery backup of the original performance block: {error}. No lighting writes were sent."
+        ));
+    }
+    if perf_changed
+        && let Err(error) = write_performance_verified(&mut handle, perf_len, &streaming_perf)
+    {
+        stop_capture(&mut manager);
+        let restore = restore_performance(&mut handle, perf_len, &original_perf);
+        let restore_note = match restore {
+            Ok(()) => {
+                clear_music_sync_backup();
+                "Original performance restored and verified.".to_string()
+            }
+            Err(error) => format!("Original performance restore FAILED: {error}"),
+        };
+        return Err(format!(
+            "Music Sync could not enter the 0x08 music overlay mode ({error}); no frames were sent. {restore_note}"
+        ));
     }
 
     progress.capturing.store(true, Ordering::SeqCst);
 
     // 4. Stream audio-reactive frames at ~25 fps until stop is requested.
-    let stream_result = stream_loop(&device, &mut manager, options, cancel, progress, led_count);
+    let stream_result = stream_loop(
+        &mut handle,
+        &mut manager,
+        options,
+        cancel,
+        progress,
+        led_count,
+    );
 
     progress.capturing.store(false, Ordering::SeqCst);
     stop_capture(&mut manager);
 
-    // 5. Always restore the original performance block and verify readback.
-    let restore_perf = if perf_changed {
-        restore_performance(&device, perf_len, &original_perf)
-    } else {
-        Ok(())
-    };
+    // 5. Always restore the original performance block and verify readback,
+    // even when the block was already in the overlay mode on entry.
+    let restore_perf = restore_performance(&mut handle, perf_len, &original_perf);
     let restore_verified = restore_perf.is_ok();
+    if restore_verified {
+        clear_music_sync_backup();
+    }
     let restore_notes = match &restore_perf {
         Ok(()) if perf_changed => "Original performance block restored and verified.".to_string(),
-        Ok(()) => "Performance block already matched the original.".to_string(),
+        Ok(()) => "Performance block confirmed unchanged and verified.".to_string(),
         Err(error) => format!("Original performance restore FAILED: {error}"),
     };
 
@@ -528,10 +647,10 @@ fn run_music_sync(shared: &SharedState) -> Result<MusicSyncSummary, String> {
             "Music Sync stopped, but restoring the keyboard lighting needs attention. {restore_notes}"
         )),
         Err(error) if restore_verified => Err(format!(
-            "Music Sync stopped with an error: {error} {restore_notes}"
+            "Music Sync stopped with an error: {error}. {restore_notes}"
         )),
         Err(error) => Err(format!(
-            "Music Sync stopped with an error: {error} Restore also needs attention. {restore_notes}"
+            "Music Sync stopped with an error: {error}. Restore also needs attention. {restore_notes}"
         )),
     }
 }
@@ -562,7 +681,7 @@ fn planar_to_interleaved(planar: &[u8], led_count: usize) -> Vec<u8> {
 }
 
 fn stream_loop(
-    device: &hidapi::HidDevice,
+    handle: &mut WiredHandle,
     manager: &mut CaptureManager,
     options: &LiveOptions,
     cancel: &AtomicBool,
@@ -578,6 +697,7 @@ fn stream_loop(
     let mut last_frame_at: Option<Instant> = None;
     let mut frames_sent = 0u64;
     let mut first_error: Option<String> = None;
+    let mut reopen_recoveries = 0u32;
 
     loop {
         if cancel.load(Ordering::SeqCst) {
@@ -644,9 +764,35 @@ fn stream_loop(
         progress.update_level(analysis.level);
         let planar = visualizer.render(&analysis, current_options, led_count, now_ms);
         let frame = planar_to_interleaved(&planar, led_count);
-        if let Err(error) = send_music_frame(device, &frame) {
-            first_error = Some(format!("0x08 music frame streaming write failed: {error}"));
-            break;
+        if let Err(error) = send_music_frame(&handle.device, &frame) {
+            // A transient IOKit/USB stall can leave the open handle returning
+            // kIOReturnNotResponding (0xE00002ED). Reopen the wired interface
+            // once and resend the same frame before aborting the session.
+            let mut recovery_error = String::new();
+            let mut recovered = false;
+            if reopen_recoveries < 3 {
+                reopen_recoveries += 1;
+                std::thread::sleep(RETRY_REOPEN_DELAY);
+                match handle.reopen() {
+                    Ok(()) => match send_music_frame(&handle.device, &frame) {
+                        Ok(()) => recovered = true,
+                        Err(retry_error) => {
+                            recovery_error = format!("retry after reopen failed: {retry_error}");
+                        }
+                    },
+                    Err(open_error) => {
+                        recovery_error = format!("device reopen failed: {open_error}");
+                    }
+                }
+            }
+            if !recovered {
+                first_error = Some(if recovery_error.is_empty() {
+                    format!("0x08 music frame streaming write failed: {error}")
+                } else {
+                    format!("0x08 music frame streaming write failed: {error} ({recovery_error})")
+                });
+                break;
+            }
         }
         frames_sent += 1;
         progress.frames_sent.store(frames_sent, Ordering::Relaxed);
@@ -674,48 +820,58 @@ fn stop_capture(manager: &mut CaptureManager) {
     let _ = manager.wait_cleanup(Duration::from_millis(500));
 }
 
-fn restore_performance(
-    device: &hidapi::HidDevice,
+/// Write a performance block and verify readback, retrying once after a
+/// settle delay and reopening the HID interface if the first attempt fails.
+fn write_performance_verified(
+    handle: &mut WiredHandle,
     perf_len: usize,
-    original: &[u8],
-) -> Result<(), String> {
-    restore_with_retries("performance", || {
-        send_performance_block(device, original)?;
-        std::thread::sleep(SETTLE_DELAY);
-        let readback = read_vendor_block(device, PERFORMANCE_READ, perf_len)?;
-        if readback == original {
-            Ok(())
-        } else {
-            Err(format!(
-                "performance readback differed from the captured block ({} differing bytes)",
-                readback
-                    .iter()
-                    .zip(original.iter())
-                    .filter(|(a, b)| a != b)
-                    .count()
-            ))
-        }
-    })
-}
-
-fn restore_with_retries(
-    label: &str,
-    mut attempt_fn: impl FnMut() -> Result<(), String>,
+    target: &[u8],
 ) -> Result<(), String> {
     let mut last_error = String::new();
     for attempt in 0..2 {
-        match attempt_fn() {
+        let attempt_result = (|| -> Result<(), String> {
+            send_performance_block(&handle.device, target)?;
+            std::thread::sleep(SETTLE_DELAY);
+            let readback = read_vendor_block(&handle.device, PERFORMANCE_READ, perf_len)?;
+            if readback == target {
+                Ok(())
+            } else {
+                Err(format!(
+                    "performance readback differed from the expected block ({} differing bytes)",
+                    readback
+                        .iter()
+                        .zip(target.iter())
+                        .filter(|(a, b)| a != b)
+                        .count()
+                ))
+            }
+        })();
+        match attempt_result {
             Ok(()) => return Ok(()),
             Err(error) => {
                 last_error = error;
                 if attempt == 0 {
-                    // Let a busy firmware settle before one guarded retry.
+                    // Let a busy firmware settle, then reopen the interface
+                    // before one guarded retry.
                     std::thread::sleep(Duration::from_millis(250));
+                    if let Err(reopen_error) = handle.reopen() {
+                        last_error = format!("{last_error}; device reopen failed: {reopen_error}");
+                        break;
+                    }
                 }
             }
         }
     }
-    Err(format!("{label} restore failed after retry: {last_error}"))
+    Err(last_error)
+}
+
+fn restore_performance(
+    handle: &mut WiredHandle,
+    perf_len: usize,
+    original: &[u8],
+) -> Result<(), String> {
+    write_performance_verified(handle, perf_len, original)
+        .map_err(|error| format!("performance restore failed after retry: {error}"))
 }
 
 fn map_capture_open_error(error: CapabilityError) -> String {
@@ -845,7 +1001,7 @@ fn format_summary(summary: &MusicSyncSummary) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::planar_to_interleaved;
+    use super::{is_music_overlay_mode, planar_to_interleaved};
 
     #[test]
     fn planar_to_interleaved_reorders_rgb_planes() {
@@ -859,5 +1015,19 @@ mod tests {
         let frame = planar_to_interleaved(&[1, 2], 2);
         assert_eq!(frame.len(), 6);
         assert_eq!(frame, vec![0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn detects_music_overlay_mode_at_g75_light_offsets() {
+        let mut perf = vec![0u8; 128];
+        perf[9] = 1;
+        perf[10] = 21;
+        assert!(!is_music_overlay_mode(&perf, 9, 10));
+        perf[9] = 0;
+        perf[10] = 11;
+        assert!(is_music_overlay_mode(&perf, 9, 10));
+        perf[9] = 1;
+        assert!(!is_music_overlay_mode(&perf, 9, 10));
+        assert!(!is_music_overlay_mode(&perf[..10], 9, 10));
     }
 }

@@ -10,5 +10,6 @@ pub(crate) use receiver::{
     send_hid_output_report, with_receiver,
 };
 pub(crate) use transport::{
-    has_wired_device, open_wired_device, set_wired_present, with_wired_device,
+    has_wired_device, invalidate_wired_cache, open_wired_device, set_wired_present,
+    with_wired_device,
 };

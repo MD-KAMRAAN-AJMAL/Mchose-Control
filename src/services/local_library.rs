@@ -40,37 +40,35 @@ pub(crate) struct LocalProfile {
     pub(crate) raw_rgb: Vec<u8>,
 }
 
-fn library_path() -> Result<PathBuf, String> {
+pub(crate) fn app_config_dir() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     let root = std::env::var_os("HOME")
         .map(PathBuf::from)
         .map(|home| home.join("Library/Application Support"))
-        .ok_or_else(|| "HOME is not set; cannot locate the local profile library.".to_string())?;
+        .ok_or_else(|| "HOME is not set; cannot locate the app config directory.".to_string())?;
 
     #[cfg(target_os = "windows")]
     let root = std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .ok_or_else(|| {
-            "APPDATA is not set; cannot locate the local profile library.".to_string()
-        })?;
+        .ok_or_else(|| "APPDATA is not set; cannot locate the app config directory.".to_string())?;
 
     #[cfg(target_os = "linux")]
     let root = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .ok_or_else(|| {
-            "No config directory is available for the local profile library.".to_string()
-        })?;
+        .ok_or_else(|| "No config directory is available for the app config.".to_string())?;
 
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let root = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .ok_or_else(|| {
-            "No config directory is available for the local profile library.".to_string()
-        })?;
+        .ok_or_else(|| "No config directory is available for the app config.".to_string())?;
 
-    Ok(root.join("MCHOSE Control").join("library.json"))
+    Ok(root.join("MCHOSE Control"))
+}
+
+fn library_path() -> Result<PathBuf, String> {
+    Ok(app_config_dir()?.join("library.json"))
 }
 
 impl LocalLibrary {

@@ -112,7 +112,13 @@ wired G75 Pro:
   bytes. Performance block must select `lightType=0` / `lightMode=11` (indices 9/10 on
   G75 Pro) and is verified before streaming. The `0x06` per-key RGB table is not modified
   by `0x08`; Music Sync backs up/restores only the performance block (original lighting
-  mode) and verifies readback.
+  mode) and verifies readback. Before changing the block it persists the pre-session
+  backup to `music-sync-backup.json` in the app config directory, so a crashed or
+  force-quit session can still restore the original lighting on the next start. Stopping
+  always writes and verifies the original block even if it already matched on entry.
+  Transient IOKit/USB failures such as `0xE00002ED` (`kIOReturnNotResponding`) during
+  `0x08` frames or performance writes trigger one bounded reopen-and-retry; repeated
+  failure aborts the session and reports restore status explicitly.
 - Audio path: `capture-system-or-process-audio` captures the OS default output loopback
   as mono `F32` 48 kHz; `services/audio.rs` runs a 2048-point Hann FFT with 16 log bands,
   adaptive normalization, beat detection, and Equalizer/Pulse/Wave renderers; frames are
