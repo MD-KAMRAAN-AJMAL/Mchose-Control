@@ -140,9 +140,13 @@ widths wider than ~520 px without a `min_w` fallback.
 - **Lighting (`lighting.rs`)**: effect chooser grid of uniform preview tiles (selected tile
   = cobalt border + tint + check dot); a controls card with brightness (`1–9` levels on G75
   Pro; `0–100%` presets on unverified schema-derived models),
-  speed (5 steps), color mode and effect color swatches; a per-key card with brush swatches,
+  speed (5 steps), color mode and effect color swatches; a **Music Sync** card (wired-only
+  warning when no USB-C keyboard is connected, status chip, Style / Sensitivity /
+  Brightness pill groups, Start/Stop control, live frame counter + input level/peak bar,
+  and a status notice); then a per-key card with brush swatches,
   paint-on-click toggle, Paint selected / Fill all / Clear all actions, and the keyboard
-  canvas. Only show effect color when the effect supports it.
+  canvas. Only show effect color when the effect supports it. Music Sync is wired USB-C
+  only; do not offer it over wireless/Bluetooth.
 - **Macros (`macros.rs`)**: two-column workspace — left: macro list cards (name, step count,
   delay, sequence summary, Copy/Remove), right: selected macro editor (name, default delay
   presets, step list with per-step delay/remove, add-key step controls) plus an assignment
@@ -168,6 +172,11 @@ widths wider than ~520 px without a `min_w` fallback.
 - Label local-only edits (macro/profile drafts in `LocalLibrary`) separately from writes to
   the keyboard.
 - Do not send HID work from the render thread. All writes go through `run_control_action`.
+- Music Sync owns the wired keyboard transaction while active or restoring. Guard
+  competing hardware actions with `Dashboard::music_sync_active()` /
+  `guard_music_sync_action(cx)`, show the shell status chip/footer priority while
+  streaming or restoring, and never trigger a rescan/sync that overwrites the live
+  streaming state until the session has restored and verified originals.
 - Give repeated list items stable, unique GPUI IDs (`(prefix, index)` tuples).
 
 ## GPUI conventions

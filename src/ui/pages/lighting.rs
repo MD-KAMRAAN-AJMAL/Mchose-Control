@@ -904,6 +904,225 @@ impl Dashboard {
         })
         .into_any_element();
 
+        // ── Music Sync (wired-only host-driven per-key streaming) ────────────
+        let music_sync_running = self.music_sync.is_some();
+        let music_sync_stopping = self.music_sync_stopping;
+        let wired = self.wired_connected();
+        let music_options = self.music_sync_options;
+        let music_progress = self.music_sync_progress;
+        let music_status_chip = if music_sync_stopping {
+            Self::status_chip("Restoring original lighting", AMBER, AMBER_SURFACE)
+        } else if music_sync_running {
+            if music_progress.capturing {
+                Self::status_chip("Streaming", GREEN, GREEN_SURFACE)
+            } else {
+                Self::status_chip("Starting", ACCENT_BRIGHT, ACCENT_SURFACE)
+            }
+        } else if !wired {
+            Self::status_chip("Wired only", MUTED, PANEL_2)
+        } else {
+            Self::status_chip("Ready · USB-C", GREEN, GREEN_SURFACE)
+        }
+        .into_any_element();
+
+        let mut music_style_buttons = Vec::new();
+        for style in crate::services::MusicStyle::ALL {
+            music_style_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
+                ("music-style", style.index()),
+                style.label(),
+                music_options.style == style,
+                move |this, cx| {
+                    let mut next = this.music_sync_options;
+                    next.style = style;
+                    this.set_music_sync_options(next, cx);
+                },
+                cx,
+            )));
+        }
+        let mut music_sensitivity_buttons = Vec::new();
+        for (value, label) in [(0u8, "Low"), (1, "Medium"), (2, "High")] {
+            music_sensitivity_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
+                ("music-sensitivity", usize::from(value)),
+                label,
+                music_options.sensitivity == value,
+                move |this, cx| {
+                    let mut next = this.music_sync_options;
+                    next.sensitivity = value;
+                    this.set_music_sync_options(next, cx);
+                },
+                cx,
+            )));
+        }
+        let mut music_brightness_buttons = Vec::new();
+        for (value, label) in [(25u8, "25%"), (50, "50%"), (75, "75%"), (100, "100%")] {
+            music_brightness_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
+                ("music-brightness", usize::from(value)),
+                label,
+                music_options.brightness_pct == value,
+                move |this, cx| {
+                    let mut next = this.music_sync_options;
+                    next.brightness_pct = value;
+                    this.set_music_sync_options(next, cx);
+                },
+                cx,
+            )));
+        }
+        let music_control = if music_sync_running {
+            Self::danger_button(
+                ("music-sync", 0),
+                if music_sync_stopping {
+                    "Stopping…"
+                } else {
+                    "Stop Music Sync"
+                },
+                |this, cx| this.stop_music_sync_action(cx),
+                cx,
+            )
+        } else {
+            Self::primary_button(
+                ("music-sync", 1),
+                "Start Music Sync",
+                |this, cx| this.start_music_sync_action(cx),
+                cx,
+            )
+        };
+        let music_progress_row = music_sync_running.then(|| {
+            let level_pct = (music_progress.level * 100.0).round() as u32;
+            let peak_pct = (music_progress.peak_level * 100.0).round() as u32;
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(div().text_xs().text_color(gpui::rgb(MUTED)).child(
+                            if music_progress.capturing {
+                                format!("{} frames streamed · ~25 fps", music_progress.frames_sent)
+                            } else {
+                                "Preparing audio capture and music overlay mode…".into()
+                            },
+                        ))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(gpui::rgb(TEXT))
+                                .child(format!(
+                                    "Input level {level_pct:>3}% · peak {peak_pct:>3}%"
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(gpui::rgb(BORDER))
+                        .when(music_progress.level > 0.0, |track| {
+                            track.child(
+                                div()
+                                    .h(px(6.))
+                                    .rounded_full()
+                                    .bg(gpui::rgb(ACCENT))
+                                    .w(gpui::relative(music_progress.level.clamp(0.0, 1.0))),
+                            )
+                        }),
+                )
+        });
+        let music_message_color = match self.music_sync_status {
+            OperationStatus::Error => (RED, RED_SURFACE),
+            OperationStatus::Warning => (AMBER, AMBER_SURFACE),
+            OperationStatus::Ok => (GREEN, GREEN_SURFACE),
+            OperationStatus::Busy => (ACCENT_BRIGHT, ACCENT_SURFACE),
+            OperationStatus::Idle => (MUTED, PANEL_2),
+        };
+        let music_sync_card = Self::card()
+            .child(Self::card_header(
+                "Music Sync",
+                "Audio-reactive per-key lighting · wired USB-C only",
+                Some(music_status_chip),
+            ))
+            .when(!wired, |card| {
+                card.child(Self::notice(
+                    crate::services::MUSIC_SYNC_WIRED_ONLY_MESSAGE,
+                    AMBER,
+                    AMBER_SURFACE,
+                ))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(Self::section_label("STYLE"))
+                    .child(div().flex().gap_1().children(music_style_buttons)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(Self::section_label("SENSITIVITY"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .children(music_sensitivity_buttons),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(Self::section_label("BRIGHTNESS"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .children(music_brightness_buttons),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(music_control)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .text_xs()
+                            .text_color(gpui::rgb(MUTED))
+                            .child("Streams system output audio to the G75 Pro's per-key LEDs at about 25 fps over the wired 0x08 real-time channel. The original lighting mode is restored and verified on Stop, window close, and app quit."),
+                    ),
+            )
+            .when_some(music_progress_row, |card, row| card.child(row))
+            .when(!self.music_sync_message.is_empty(), |card| {
+                card.child(Self::notice(
+                    self.music_sync_message.clone(),
+                    music_message_color.0,
+                    music_message_color.1,
+                ))
+            });
+
         div()
             .w_full()
             .flex()
@@ -1036,6 +1255,8 @@ impl Dashboard {
                         ),
                 )
             })
+            // ── Music Sync ───────────────────────────────────────────────────
+            .child(music_sync_card)
             // ── Per-key RGB ──────────────────────────────────────────────────
             .child(
                 Self::card()

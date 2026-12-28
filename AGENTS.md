@@ -40,7 +40,8 @@ Core features implemented for the supported family: device discovery and
 active-model resolution, snapshot/readout, performance settings, lighting
 effects/brightness/speed/colors, per-key RGB, three key layers and remapping,
 local macros and receiver macro upload/assignment, local profile snapshots,
-guarded diagnostic CLI tests, and a native macOS app bundle. **Multi-model
+guarded diagnostic CLI tests, wired G75 Pro Music Sync over the `0x08` real-time
+overlay, and a native macOS app bundle. **Multi-model
 caveat:** all operations resolve the active model's generated layout, block
 lengths and performance offsets and use the same guarded transactional write
 paths, but only G75 Pro has live evidence.
@@ -74,10 +75,8 @@ reliability and to use the 2.4 GHz receiver or USB-C. Do not re-enable BLE witho
 reliable, low-interference read strategy verified live. The historical Bluetooth
 verification results below were real before this disable decision.
 
-**Music Sync streaming removed 2026-12-28 (wired G75 Pro firmware limitation):**
-host-driven audio-reactive per-key Music Sync was implemented and live-tested, then
-removed after physical visibility testing on the wired G75 Pro showed that every
-`0x06` per-key RGB write blanks the LEDs for roughly 0.2–0.3 s. Cadence tests recorded
+**Wired G75 Pro `0x06` LED blanking (live 2026-12-28 — still true):** every `0x06`
+per-key RGB config write blanks the LEDs for roughly 0.2–0.3 s. Cadence tests recorded
 with the user's phone showed:
 - 33 ms (30 fps) and 200 ms write intervals: the keyboard stayed dark for the whole
   streaming window and only displayed the final frame once writes stopped.
@@ -87,14 +86,50 @@ with the user's phone showed:
 - Readback of streamed frames still matched, so the firmware accepts the writes while
   suspending LED output during config writes (consistent with persist/commit work).
 
+Do **not** stream live lighting over `0x06`. A first Music Sync implementation was
+removed for this reason in commit `98ab555`.
+
+**Music Sync restored over the `0x08` real-time music overlay (live-verified
+2026-12-28):** the same firmware exposes a separate `0x08` feature-report command that
+renders per-key frames without the `0x06` blanking/persistence behavior. On the physical
+wired G75 Pro:
+- `--probe-wired-perf` confirmed the live performance block uses our model offsets:
+  `block[9] = 0x01` (lightType) and `block[10] = 0x15` (21 = Custom mode), while
+  `block[32]/block[33]` were both `0x00`. (The third-party `oglenyaboss/mchose-g75`
+  scripts select `lightMode=11` via their `cfg[38]/cfg[39]`; on this board that maps to
+  `block[32]/block[33]`, which did not match the live block. Our implementation uses
+  `model.perf_light_type`/`model.perf_light_mode` = 9/10.)
+- `--test-wired-music-channel` backed up the 128-byte performance block, set
+  `block[9]=0` / `block[10]=11` (verified readback), streamed 366 `0x08` frames at 25 fps
+  for 16 s (~8 s red/blue 2 Hz strobe, then ~8 s single-LED white dot), and restored and
+  verified the original performance block byte-for-byte. 25 fps send pacing had max
+  20 ms lag. The user physically confirmed **red/blue pulsing followed by white keys**
+  and normal lighting returned afterward — the `0x08` channel is visibly live and
+  non-blanking. The moving single-LED white dot lit two physical keys, so the
+  126-LED index ↔ physical key mapping is still not 1:1/spatially verified.
+- Frame format: feature report ID `0x06`, 520-byte report, payload `[0x08, 0x00, 0x00,
+  0x01, 0x00, 0x7A, 0x01]` + 126 **interleaved** RGB triples + zero padding to 519
+  bytes. Performance block must select `lightType=0` / `lightMode=11` (indices 9/10 on
+  G75 Pro) and is verified before streaming. The `0x06` per-key RGB table is not modified
+  by `0x08`; Music Sync backs up/restores only the performance block (original lighting
+  mode) and verifies readback.
+- Audio path: `capture-system-or-process-audio` captures the OS default output loopback
+  as mono `F32` 48 kHz; `services/audio.rs` runs a 2048-point Hann FFT with 16 log bands,
+  adaptive normalization, beat detection, and Spectrum/Pulse/Wave renderers; frames are
+  paced at ~25 fps (measured ~22 fps under load in the CLI diagnostic). macOS requires
+  **System Audio Recording** permission and the `NSAudioCaptureUsageDescription` Info.plist
+  key added by `scripts/bundle-macos.sh`.
+- `--test-wired-music-sync 8` live-verified system-audio capture (peak level 100% with
+  system sounds playing), 179 frames streamed, and performance-block restore verified.
+- Scope guard: Music Sync is enabled only for the wired **G75 Pro** profile (the only
+  model with live `0x08` evidence). Non-G75 active models are refused before any lighting
+  write. No Linux/Windows audio-capture runtime test has been run here.
+
 The wired G75 Pro HID descriptor exposes only feature report `0x05` (5 bytes) and
 `0x06` (519 bytes) on the `FF00` interface — no output report or dedicated live LED
 channel. The official web bundle's music code (`setMusicKeyColors`, commands
 221/223/220) targets Qhw devices, and the wired G75 Pro does not expose the `0x4D`
-Qhw channel. Do not re-add host-driven per-key streaming over `0x06` unless a firmware
-path that updates lighting without blanking has been physically verified. Music Sync's
-UI, CLI diagnostic, audio-capture dependency, and streaming write helper were reverted
-(commit `7214ada`).
+Qhw channel. Music Sync uses the verified `0x08` feature-report overlay instead.
 
 **Resolved 2026-12-18 (earlier, before Bluetooth was disabled):** guarded reversible hardware tests on the physical G75 Pro
 confirmed that Layer 0 remaps and macro assignment/playback work over **both the 2.4 GHz
@@ -192,7 +227,9 @@ number here.
 
 On macOS, HID vendor access requires **System Settings → Privacy & Security → Input
 Monitoring** permission for MCHOSE Control. If access is denied, remove/re-add the app
-for that permission.
+for that permission. Music Sync's system-output audio capture additionally requires
+**System Audio Recording** permission; `scripts/bundle-macos.sh` writes the
+`NSAudioCaptureUsageDescription` Info.plist key so macOS can prompt for it.
 
 ### CLI flags (`src/app.rs`)
 
@@ -202,6 +239,9 @@ Each flag runs a headless diagnostic and writes a result file under `/tmp`.
 | --- | --- | --- |
 | `--list-devices` | Enumerate external HID devices and matched transport status | stdout |
 | `--probe-wired` | Read-only wired probe of battery, performance, lighting colors, 3 key layers, RGB | `/tmp/mchose-control-probe-result.txt` |
+| `--probe-wired-perf` | Read-only wired performance block hex dump + candidate offset readout | `/tmp/mchose-control-wired-perf.txt` |
+| `--test-wired-music-channel` | Guarded G75 Pro `0x08` visibility test (backup perf, set lightType=0/lightMode=11, stream strobe/dot, restore/verify) | `/tmp/mchose-control-music-channel-test.txt` |
+| `--test-wired-music-sync [seconds]` | Guarded wired Music Sync diagnostic over `0x08` (capture system audio, stream, restore/verify perf) | `/tmp/mchose-control-music-sync-test.txt` |
 | `--probe-mhub` | Read-only Qhw (report `0x4D`) probe; not usable on attached wired device | `/tmp/mchose-control-mhub-probe.txt` |
 | `--test-brightness` | Guarded wired brightness change + full readback + restore | `/tmp/mchose-control-brightness-test.txt` |
 | `--test-rgb` | Guarded wired single-LED RGB change + readback + restore | `/tmp/mchose-control-rgb-test.txt` |
@@ -260,11 +300,13 @@ Notes:
 | `src/device/bluetooth.rs` | BLE discovery/open (`3554:FA07`, `FF02:0002`) and keyboard inputs (operations disabled at the open gate). |
 | `src/device/discovery.rs` | Device summaries for UI/`--list-devices`; matches known IDs, reports permission/transport status and detected model name when known. |
 | `src/protocol/mod.rs` | Exports protocol helpers. |
-| `src/protocol/keyboard.rs` | Model-aware wired feature-report framing: report ID `0x06`/`0x09`, 519-byte payloads in 520-byte feature reports, model lengths for performance/lighting/key/RGB blocks, lighting tail/`5a a5`, write throttle, macro chunks. |
+| `src/protocol/keyboard.rs` | Model-aware wired feature-report framing: report ID `0x06`/`0x09`, 519-byte payloads in 520-byte feature reports, model lengths for performance/lighting/key/RGB blocks, lighting tail/`5a a5`, write throttle, macro chunks, and the unthrottled `0x08` real-time music frame writer. |
 | `src/protocol/receiver.rs` | Wireless/BLE 19-byte report `0x13` framing, checksum, read requests, write packet builder, parser, macro key-record codec. |
 | `src/protocol/macro_table.rs` | 512-byte macro-table encode/decode (directory + names + 4-byte events). |
 | `src/protocol/mhub.rs` | Separate M HUB Qhw channel report `0x4D` probe helpers. |
 | `src/services/keyboard.rs` | Wired + shared service: snapshot creation/validation, wired read/write blocks using active-model lengths/offsets, performance/lighting/RGB/key/profile/macro operations, wired guarded CLI tests, dispatch to receiver path when no wired device. |
+| `src/services/audio.rs` | Host-side Music Sync audio analysis/visualization: mono F32 48 kHz decode, 2048-point Hann FFT, 16 log bands, adaptive level/beat detection, Spectrum/Pulse/Wave per-key renderers. |
+| `src/services/music_sync.rs` | Wired G75 Pro Music Sync session: system-output loopback capture (`capture-system-or-process-audio`), 25 fps `0x08` frame streaming, performance-block backup/restore/verify, session lifecycle and guarded CLI diagnostic. |
 | `src/services/receiver.rs` | All wireless (dongle + disabled BLE) operations using active-model lengths/offsets: reads/writes/transactions, model signature resolution, macro assignment, profile apply, key-layer reads, capture and temporary test harnesses. |
 | `src/services/local_library.rs` | Local `library.json` persistence (macros + profile snapshots) per platform config dir. |
 | `src/services/mod.rs` | Service exports. |
@@ -375,6 +417,13 @@ this G75 Pro). The multi-model framing follows MchoseHub's per-model schema
   per-key RGB write makes the keyboard go dark for ~0.2–0.3 s before the new frame
   becomes visible. Writes at ≤200 ms intervals keep the keyboard continuously dark.
   This rules out host-driven music-visualizer streaming over `0x06`; see §1.
+- **Real-time music overlay `0x08` (G75 Pro, live-verified 2026-12-28):** payload
+  `[0x08, 0x00, 0x00, 0x01, 0x00, 0x7A, 0x01]` + 126 interleaved RGB triples, zero-padded
+  to 519 bytes, sent in feature report `0x06` without the normal 1.2 s config throttle.
+  Requires performance block `perf_light_type = 0` / `perf_light_mode = 11` (G75 Pro
+  offsets 9/10) and is verified before streaming. Visible at 25 fps with no LED
+  blanking; restores original performance block afterward. Do not use for other models
+  without physical verification.
 
 Observed/used read/write block headers and sizes:
 
@@ -497,7 +546,8 @@ unless noted. Non-G75 Pro values are schema-derived and unverified.
   `model.validate_performance_block()` (length, `5a a5` trailer, brightness range):
   - G75 Pro offsets: `perf_polling = Some(1)` (1=250 Hz, 2=500 Hz, 3=1000 Hz);
     `perf_latency = 3` (0 speed/low-latency, 2 standard); `perf_light_type = 9` (1 =
-    Custom effect); `perf_light_mode = 10` (0..21; 21 = custom per-key);
+    Custom effect; 0 = music overlay); `perf_light_mode = 10` (0..21; 21 = custom
+    per-key; 11 = `0x08` music overlay, live-verified 2026-12-28);
     `perf_win_lock = 15` (0/1); `perf_sleep = 24` (minutes × 2, 0 = never);
     `perf_mac_switch = 27` (`mac_switch_on = 2` on G75 Pro; 0 = Windows/Custom).
   - Other models move these fields per schema: group-B models have
@@ -993,10 +1043,12 @@ Current high-level gaps:
   Re-verify on hardware after changing these paths.
 - Per-key RGB key↔LED mapping unverified (M-1): UI uses key-layer slot numbers as LED
   indices; 126 LEDs vs 96–126 key records.
-- **Host-driven Music Sync / live per-key streaming:** not supported on wired G75 Pro;
-  every RGB config write blanks the LEDs for ~0.2–0.3 s, so rapid frames are invisible
-  (see §1). Removed 2026-12-28; built-in lighting effects and per-key RGB edits are
-  unaffected.
+- **Music Sync:** wired G75 Pro only, streaming over the live-verified `0x08` overlay at
+  ~25 fps with system-output audio capture (macOS runtime verified; other OS runtimes
+  unverified). Refused on non-G75 models until their own `0x08` behavior is physically
+  verified. Never use `0x06` RGB streaming; it blanks the LEDs for ~0.2–0.3 s (see §1).
+  A single-LED white-dot test lit two physical keys, so audio-reactive output is visible
+  but exact per-key spatial mapping of the 126 LED indices remains unverified.
 - Layer restore uses generated per-model defaults: Layer 0 `default_code`, Layer 1
   `default_fn_code`, and Layer 2 is explicitly “Clear Fn2 Layer” (clears it).
 - Wired device selection uses the shared `258A:010C` ID plus best-effort product-string

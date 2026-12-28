@@ -13,7 +13,7 @@ fn active_model() -> &'static ModelSpec {
     model::active()
 }
 
-static DEVICE_TRANSACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static DEVICE_TRANSACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(crate) struct KeyboardService;
 
@@ -529,6 +529,12 @@ impl KeyboardService {
     }
     pub(crate) fn probe_mhub_commands() -> Result<String, String> {
         probe_mhub_commands()
+    }
+    pub(crate) fn wired_perf_probe() -> Result<String, String> {
+        wired_perf_probe()
+    }
+    pub(crate) fn music_channel_visibility_test() -> Result<String, String> {
+        music_channel_visibility_test()
     }
     pub(crate) fn brightness_write_test() -> Result<String, String> {
         brightness_write_test()
@@ -1980,6 +1986,216 @@ fn probe_mhub_commands() -> Result<String, String> {
             Err(error) => output.push(format!("{name} (0x{command:04X}): {error}")),
         }
     }
+    Ok(output.join("\n"))
+}
+
+fn wired_perf_probe() -> Result<String, String> {
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, label) = open_wired_device()?;
+    let model = active_model();
+    let perf = read_vendor_block(&device, PERFORMANCE_READ, model.perf_len)?;
+    let mut output = vec![
+        label,
+        format!(
+            "Model profile: {} ({}).",
+            model.display_name,
+            if model.verified {
+                "hardware-verified"
+            } else {
+                "schema-derived, unverified"
+            }
+        ),
+        "Read-only performance block dump; no configuration writes sent.".into(),
+        format!("Raw {} bytes:\n{}", perf.len(), hex_rows(&perf)),
+        format!(
+            "Generated offsets: light_type[{}]={:02X} light_mode[{}]={:02X} polling[{}]={:02X} latency[{}]={:02X} win_lock[{}]={:02X} sleep[{}]={:02X} mac_switch[{}]={:02X}",
+            model.perf_light_type,
+            perf[model.perf_light_type],
+            model.perf_light_mode,
+            perf[model.perf_light_mode],
+            model.perf_polling.unwrap_or(1),
+            perf[model.perf_polling.unwrap_or(1)],
+            model.perf_latency,
+            perf[model.perf_latency],
+            model.perf_win_lock,
+            perf[model.perf_win_lock],
+            model.perf_sleep,
+            perf[model.perf_sleep],
+            model.perf_mac_switch,
+            perf[model.perf_mac_switch],
+        ),
+        format!(
+            "Alternate offsets: block[9]={:02X} block[10]={:02X} block[32]={:02X} block[33]={:02X}",
+            perf[9], perf[10], perf[32], perf[33]
+        ),
+    ];
+    let fields = decode_perf_fields(&perf, model);
+    output.push(format!(
+        "Decoded via active model: effect={} brightness={} speed={} multi={} polling={} latency={} win_lock={:?} sleep_raw={} mac_mode={}",
+        fields.effect_name,
+        fields.brightness,
+        fields.lighting_speed,
+        fields.lighting_multicolor,
+        fields.polling_rate,
+        fields.latency,
+        fields.win_key_locked,
+        fields.sleep_raw,
+        fields.mac_mode,
+    ));
+    Ok(output.join("\n"))
+}
+
+fn hex_rows(bytes: &[u8]) -> String {
+    bytes
+        .chunks(16)
+        .enumerate()
+        .map(|(row, chunk)| {
+            let hex = chunk
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{:04X}: {hex}", row * 16)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn music_channel_visibility_test() -> Result<String, String> {
+    use std::{
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+    let _transaction = DEVICE_TRANSACTION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (_api, device, label) = open_wired_device()?;
+    let model = active_model();
+    if model.id != "G75_Pro" {
+        return Err(format!(
+            "Wired 0x08 music-channel test is only enabled for the verified G75 Pro profile (active: {}).",
+            model.display_name
+        ));
+    }
+    let perf_len = model.perf_len;
+    let led_count = model.led_count;
+    let original_perf = read_vendor_block(&device, PERFORMANCE_READ, perf_len)?;
+    validate_performance_block(&original_perf)?;
+    let mut output = vec![
+        label,
+        format!(
+            "Original performance block: block[9]={:02X} block[10]={:02X} block[32]={:02X} block[33]={:02X}",
+            original_perf[9], original_perf[10], original_perf[32], original_perf[33]
+        ),
+        "Guarded test: back up performance block, enter music overlay mode (lightType=0/lightMode=11 at active-model offsets), stream 0x08 frames at 25 fps for ~16 s (red/blue strobe, then moving dot), restore and verify original block.".into(),
+    ];
+    // Derive expected bytes from the active G75 Pro profile (validated against
+    // the read-only performance dump before this test is trusted live).
+    let light_type = model.perf_light_type;
+    let light_mode = model.perf_light_mode;
+    let mut changed = original_perf.clone();
+    changed[light_type] = 0;
+    changed[light_mode] = 11;
+
+    let mut touched = false;
+    let op: Result<(), String> = (|| {
+        touched = true;
+        modify_verified_block(
+            &device,
+            PERFORMANCE_READ,
+            perf_len,
+            validate_performance_block,
+            |block| {
+                *block = changed.clone();
+                Ok(())
+            },
+            send_performance_block,
+            "music overlay performance mode",
+        )?;
+        output.push(format!(
+            "Music mode readback verified: lightType[{}]={} lightMode[{}]={}",
+            light_type, changed[light_type], light_mode, changed[light_mode]
+        ));
+
+        let fps = 25u64;
+        let frame_interval = Duration::from_millis(1000 / fps);
+        let started = Instant::now();
+        let mut frames = 0u64;
+        let mut max_lag_ms = 0u128;
+        while started.elapsed() < Duration::from_secs(16) {
+            let frame_started = Instant::now();
+            let frame_index = frames as usize;
+            let mut frame = vec![0u8; led_count * 3];
+            if started.elapsed() < Duration::from_secs(8) {
+                // 2 Hz red/blue strobe.
+                let on = (frame_index / (fps as usize / 4)).is_multiple_of(2);
+                let (r, g, b) = if on { (255, 0, 0) } else { (0, 0, 255) };
+                for led in 0..led_count {
+                    frame[led * 3] = r;
+                    frame[led * 3 + 1] = g;
+                    frame[led * 3 + 2] = b;
+                }
+            } else {
+                // Moving dot: 5 passes/second.
+                let pos =
+                    (frame_index % (fps as usize / 5)) * led_count / (fps as usize / 5).max(1);
+                let target = pos.min(led_count - 1);
+                frame[target * 3] = 255;
+                frame[target * 3 + 1] = 255;
+                frame[target * 3 + 2] = 255;
+            }
+            crate::protocol::send_music_frame(&device, &frame)?;
+            let lag_ms = frame_started.elapsed().as_millis();
+            max_lag_ms = max_lag_ms.max(lag_ms);
+            frames += 1;
+            let next = frame_started + frame_interval;
+            if let Some(remaining) = next.checked_duration_since(Instant::now()) {
+                sleep(remaining);
+            }
+        }
+        output.push(format!(
+            "Streamed {frames} 0x08 frames in {:.2} s (max send lag {max_lag_ms} ms).",
+            started.elapsed().as_secs_f64()
+        ));
+        Ok(())
+    })();
+
+    // Always attempt restore and verify, even if streaming failed.
+    let mut restore_error = None;
+    if touched {
+        let restore = modify_verified_block(
+            &device,
+            PERFORMANCE_READ,
+            perf_len,
+            validate_performance_block,
+            |block| {
+                *block = original_perf.clone();
+                Ok(())
+            },
+            send_performance_block,
+            "performance restore",
+        );
+        match restore {
+            Ok(_) => output
+                .push("Original performance block restored and verified byte-for-byte.".into()),
+            Err(error) => {
+                output.push(format!("RESTORE NOT CONFIRMED: {error}"));
+                restore_error = Some(error);
+            }
+        }
+    }
+    if let Err(error) = op {
+        output.push(format!("Test failed: {error}"));
+        return Err(output.join("\n"));
+    }
+    if let Some(error) = restore_error {
+        return Err(format!("{}\nRestore failure: {error}", output.join("\n")));
+    }
+    output.push(
+        "Confirm visually: ~8 s red/blue strobe, then ~8 s moving white dot, then normal lighting restored.".into(),
+    );
     Ok(output.join("\n"))
 }
 

@@ -152,6 +152,34 @@ pub(crate) fn send_rgb_block(device: &hidapi::HidDevice, block: &[u8]) -> Result
     send_config_payload(device, &payload, "per-key RGB")
 }
 
+/// Stream one per-key RGB frame over the wired `0x08` real-time music overlay
+/// channel: `[0x08, 0x00, 0x00, 0x01, 0x00, 0x7a, 0x01] + 126 RGB triples`.
+///
+/// Unlike the `0x06` DIY table this path bypasses the 1.2 s persistence
+/// throttle. It is only meaningful while the performance block selects the
+/// music overlay mode (`lightType=0`, `lightMode=11`); callers must hold the
+/// wired device transaction, capture the original performance block and
+/// restore/verify it on every exit path.
+pub(crate) fn send_music_frame(device: &hidapi::HidDevice, rgb_frame: &[u8]) -> Result<(), String> {
+    let model = model::active();
+    if rgb_frame.len() != model.led_count * 3 {
+        return Err(format!(
+            "refusing to write unexpected 0x08 frame size {}",
+            rgb_frame.len()
+        ));
+    }
+    let report_id = report_id();
+    let mut report = vec![0u8; 520];
+    report[0] = report_id;
+    let mut payload = vec![0x08, 0x00, 0x00, 0x01, 0x00, 0x7a, 0x01];
+    payload.extend_from_slice(rgb_frame);
+    payload.resize(519, 0);
+    report[1..].copy_from_slice(&payload);
+    device
+        .send_feature_report(&report)
+        .map_err(|error| format!("0x08 music frame write failed: {error}"))
+}
+
 /// Write wired macro table chunks (`command 0x05`, 512-byte chunks) per M HUB `setMacro`.
 pub(crate) fn send_macro_block(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), String> {
     let mut padded = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
