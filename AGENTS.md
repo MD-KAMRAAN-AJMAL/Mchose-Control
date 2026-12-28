@@ -38,8 +38,7 @@ Transports supported:
 
 Core features implemented for the supported family: device discovery and
 active-model resolution, snapshot/readout, performance settings, lighting
-effects/brightness/speed/colors, per-key RGB, wired-only host-driven Music Sync
-(audio-reactive per-key lighting), three key layers and remapping,
+effects/brightness/speed/colors, per-key RGB, three key layers and remapping,
 local macros and receiver macro upload/assignment, local profile snapshots,
 guarded diagnostic CLI tests, and a native macOS app bundle. **Multi-model
 caveat:** all operations resolve the active model's generated layout, block
@@ -75,36 +74,27 @@ reliability and to use the 2.4 GHz receiver or USB-C. Do not re-enable BLE witho
 reliable, low-interference read strategy verified live. The historical Bluetooth
 verification results below were real before this disable decision.
 
-**Music Sync 2026-12-28 (wired G75 Pro live-verified):** host-driven,
-audio-reactive per-key lighting implemented in `src/services/audio.rs` +
-`src/services/music_sync.rs` and surfaced as a Music Sync card on the Lighting
-page. It is **wired USB-C only**: the UI and service refuse with
-`MUSIC_SYNC_WIRED_ONLY_MESSAGE` when `has_wired_device()` is false and never use
-wireless/Bluetooth paths. Audio comes from system output loopback via
-`capture-system-or-process-audio 1.4.2` (requested as mono F32 48 kHz; on macOS
-this requires **Screen & System Audio Recording** permission and the bundle's
-`NSAudioCaptureUsageDescription`). A host FFT/beat analyzer drives Spectrum,
-Pulse, or Wave RGB frames streamed at ~30 fps through the verified wired
-`send_rgb_block_streaming` (`0x06` feature report). A session opens audio capture
-**before** any lighting write, then holds `DEVICE_TRANSACTION` for the worker's
-lifetime, backs up and validates the original performance + per-key RGB blocks,
-forces `perf_light_type = 1` and `perf_light_mode = model.custom_light_mode`,
-and restores both blocks with readback verification (two attempts) on stop,
-stream error, app quit, or window close. Quit/close paths call
-`stop_active_music_sync_blocking()` synchronously inside GPUI `on_app_quit`,
-`QuitApp`, `window.on_window_should_close`, and `CloseAppWindow` callbacks
-(GPUI polls quit futures for only 100 ms; blocking must happen in the callback).
-The UI guards competing hardware actions while Music Sync is running or
-restoring, supports live style/sensitivity/brightness updates, and polls
-progress every 150 ms. **Live evidence:** guarded
-`--test-wired-music-sync 5` with `afplay` output streamed 128 frames in 5.09 s
-(25.1 fps), peak input 100%, and verified original per-key RGB + performance
-restored; a debug GUI session streamed at ~30 fps and the app-quit path logged
-restored/verified originals. Stop-button click and window-close hook were not
-physically clicked (macOS Accessibility automation unavailable in this
-environment; both call the same guarded session stop). Wired-only refusal with
-no wired keyboard attached and Windows/Linux audio-capture runtime are not yet
-live-tested.
+**Music Sync streaming removed 2026-12-28 (wired G75 Pro firmware limitation):**
+host-driven audio-reactive per-key Music Sync was implemented and live-tested, then
+removed after physical visibility testing on the wired G75 Pro showed that every
+`0x06` per-key RGB write blanks the LEDs for roughly 0.2–0.3 s. Cadence tests recorded
+with the user's phone showed:
+- 33 ms (30 fps) and 200 ms write intervals: the keyboard stayed dark for the whole
+  streaming window and only displayed the final frame once writes stopped.
+- 700 ms and 1300 ms intervals: each write blanked the keyboard ~0.2 s, then the new
+  color appeared until the next write.
+- Single guarded writes and built-in lighting effects render visibly once settled.
+- Readback of streamed frames still matched, so the firmware accepts the writes while
+  suspending LED output during config writes (consistent with persist/commit work).
+
+The wired G75 Pro HID descriptor exposes only feature report `0x05` (5 bytes) and
+`0x06` (519 bytes) on the `FF00` interface — no output report or dedicated live LED
+channel. The official web bundle's music code (`setMusicKeyColors`, commands
+221/223/220) targets Qhw devices, and the wired G75 Pro does not expose the `0x4D`
+Qhw channel. Do not re-add host-driven per-key streaming over `0x06` unless a firmware
+path that updates lighting without blanking has been physically verified. Music Sync's
+UI, CLI diagnostic, audio-capture dependency, and streaming write helper were reverted
+(commit `7214ada`).
 
 **Resolved 2026-12-18 (earlier, before Bluetooth was disabled):** guarded reversible hardware tests on the physical G75 Pro
 confirmed that Layer 0 remaps and macro assignment/playback work over **both the 2.4 GHz
@@ -136,9 +126,6 @@ mode remains disabled unless its read reliability is solved — see §8/§10.
 - **Safety:** Writes to the keyboard must be transactional where practical: read and
   retain original blocks, write, read back, verify, and restore/verify originals on any
   failure. Never send guessed/unknown protocol commands to hardware.
-- **Music Sync:** Keep it wired USB-C only, open audio capture before any hardware write,
-  preserve the `DEVICE_TRANSACTION` backup/restore session, and keep quit/window-close
-  paths blocking until the original RGB + performance blocks are restored and verified.
 - **Release check after code changes:** `cargo clippy`, `cargo test`, rebuild/sign
   `dist/MCHOSE Control.app`, verify the signature, and commit the result. Do not commit
   temporary hardware-test logs from `/tmp`.
@@ -189,30 +176,27 @@ python3 scripts/generate_models.py   # regenerate src/model_data.rs after model/
 
 Unit tests cover the model registry (18 models, layouts/ranges), G75 Pro verified
 profile invariants, group-B profile invariants, wireless-signature and product-string
-matching, key-layer write payloads (`space15` + `5a a5`), protocol framing
+matching, key-layer write payloads (`space15` + `5a a5`), and protocol framing
 (receiver requests/parsing/write `YY` rules, standard keyboard report shapes and
-macro delay handling), and Music Sync audio analysis/rendering (`src/services/audio.rs`).
-Test counts drift; run `cargo test` rather than trusting a number here.
+macro delay handling). Test counts drift; run `cargo test` rather than trusting a
+number here.
 
 `scripts/bundle-macos.sh`:
 
 - Builds `target/release/mchose-control`.
 - Copies the binary, `assets/AppIcon.icns`, and `assets/logo.png` into
   `dist/MCHOSE Control.app/Contents/{MacOS,Resources}`.
-- Writes `Info.plist` (`dev.local.mchose-control`, version `1.0.0`) including
-  `NSAudioCaptureUsageDescription` for Music Sync's system-audio loopback.
+- Writes `Info.plist` (`dev.local.mchose-control`, version `1.0.0`).
 - Signs with the first available local `Apple Development` identity, else ad-hoc. A
   stable signing identity is important so macOS preserves Input Monitoring permission.
 
 On macOS, HID vendor access requires **System Settings → Privacy & Security → Input
 Monitoring** permission for MCHOSE Control. If access is denied, remove/re-add the app
-for that permission. Music Sync additionally needs **Screen & System Audio Recording**
-permission for system-output audio capture (the app prompts on first Start).
+for that permission.
 
 ### CLI flags (`src/app.rs`)
 
-Each flag runs a headless diagnostic and writes a result file under the OS temporary
-directory (`std::env::temp_dir()`; shown below as `/tmp` for older flags).
+Each flag runs a headless diagnostic and writes a result file under `/tmp`.
 
 | Flag | Purpose | Output |
 | --- | --- | --- |
@@ -221,8 +205,6 @@ directory (`std::env::temp_dir()`; shown below as `/tmp` for older flags).
 | `--probe-mhub` | Read-only Qhw (report `0x4D`) probe; not usable on attached wired device | `/tmp/mchose-control-mhub-probe.txt` |
 | `--test-brightness` | Guarded wired brightness change + full readback + restore | `/tmp/mchose-control-brightness-test.txt` |
 | `--test-rgb` | Guarded wired single-LED RGB change + readback + restore | `/tmp/mchose-control-rgb-test.txt` |
-| `--test-wired-rgb-stream` | Guarded wired per-key RGB streaming throughput benchmark + readback + restore | OS temp dir `mchose-control-rgb-stream-benchmark.txt` |
-| `--test-wired-music-sync [seconds]` | Guarded wired Music Sync session (default 12 s, clamped 2–300) streaming system output audio; prints frames/fps/peak and restores/verifies RGB + performance | OS temp dir `mchose-control-music-sync-test.txt` |
 | `--probe-receiver-macro` | Read wireless 512-byte macro table (wakes via battery/perf reads) | `/tmp/mchose-receiver-macro-read.txt` |
 | `--probe-receiver-link` | Wireless battery + performance read | `/tmp/mchose-receiver-link-read.txt` |
 | `--probe-receiver-state` | Full wireless snapshot read (battery/perf/colors/3 layers/RGB/macro names) | `/tmp/mchose-receiver-state-read.txt` |
@@ -251,12 +233,6 @@ Notes:
   collections deliver bare 8-byte reports (`[modifier, 00, key1..key6]`). The vendor
   20-byte report `0x13` can appear on either keyboard collection and must be ignored.
 - These CLI flags **do write hardware** for the temporary tests; unit tests do not.
-- `--test-wired-music-sync [seconds]` opens system-output audio capture before any
-  keyboard write; play audible system audio during the window (for example `afplay
-  file.wav`). On macOS the first run may show a Screen & System Audio Recording
-  permission prompt; if capture cannot open, the diagnostic fails with no hardware
-  writes. Its output reports frames, fps, peak level, and RGB/performance restore
-  verification.
 - Wired diagnostics resolve the active model from the wired product string on open
   (unmatched strings, including the G75 Pro's generic one, fall back to G75 Pro with
   `detected = false`). Wireless diagnostics resolve it from the `0x05` signature once
@@ -284,13 +260,11 @@ Notes:
 | `src/device/bluetooth.rs` | BLE discovery/open (`3554:FA07`, `FF02:0002`) and keyboard inputs (operations disabled at the open gate). |
 | `src/device/discovery.rs` | Device summaries for UI/`--list-devices`; matches known IDs, reports permission/transport status and detected model name when known. |
 | `src/protocol/mod.rs` | Exports protocol helpers. |
-| `src/protocol/keyboard.rs` | Model-aware wired feature-report framing: report ID `0x06`/`0x09`, 519-byte payloads in 520-byte feature reports, model lengths for performance/lighting/key/RGB blocks, lighting tail/`5a a5`, write throttle, macro chunks, `send_rgb_block_streaming` for ~30 fps Music Sync streaming. |
+| `src/protocol/keyboard.rs` | Model-aware wired feature-report framing: report ID `0x06`/`0x09`, 519-byte payloads in 520-byte feature reports, model lengths for performance/lighting/key/RGB blocks, lighting tail/`5a a5`, write throttle, macro chunks. |
 | `src/protocol/receiver.rs` | Wireless/BLE 19-byte report `0x13` framing, checksum, read requests, write packet builder, parser, macro key-record codec. |
 | `src/protocol/macro_table.rs` | 512-byte macro-table encode/decode (directory + names + 4-byte events). |
 | `src/protocol/mhub.rs` | Separate M HUB Qhw channel report `0x4D` probe helpers. |
-| `src/services/keyboard.rs` | Wired + shared service: snapshot creation/validation, wired read/write blocks using active-model lengths/offsets, performance/lighting/RGB/key/profile/macro operations, wired guarded CLI tests, RGB streaming benchmark, dispatch to receiver path when no wired device. |
-| `src/services/audio.rs` | Music Sync host audio analysis: FFT/band energy, beat detection, Spectrum/Pulse/Wave RGB rendering, `MusicSyncOptions`/`MusicStyle`, PCM decode; unit-tested. |
-| `src/services/music_sync.rs` | Wired-only Music Sync session: system-output capture via `capture-system-or-process-audio`, worker streaming loop, transactional backup/restore of RGB + performance, live options, shared progress/outcome, process-wide blocking stop for quit/window close, guarded diagnostic test. |
+| `src/services/keyboard.rs` | Wired + shared service: snapshot creation/validation, wired read/write blocks using active-model lengths/offsets, performance/lighting/RGB/key/profile/macro operations, wired guarded CLI tests, dispatch to receiver path when no wired device. |
 | `src/services/receiver.rs` | All wireless (dongle + disabled BLE) operations using active-model lengths/offsets: reads/writes/transactions, model signature resolution, macro assignment, profile apply, key-layer reads, capture and temporary test harnesses. |
 | `src/services/local_library.rs` | Local `library.json` persistence (macros + profile snapshots) per platform config dir. |
 | `src/services/mod.rs` | Service exports. |
@@ -300,7 +274,7 @@ Notes:
 | `src/ui/keyboard_layout.rs` | Key-action catalogs, code decoding and `G75_PRO_KEYS` source layout (labels/modifier flags parsed by the generator); runtime rendering uses `crate::model::active().layout`. |
 | `src/ui/pages/overview.rs` | Device page: identity (active model), transport, battery, quick actions/current settings; shows the unverified-model notice for schema-derived models. |
 | `src/ui/pages/keys.rs` | Key Mapping: active-model layout, 3 layers, action pickers, Mac layout presets, restore/clear layer controls using model defaults. |
-| `src/ui/pages/lighting.rs` | Effects, brightness/speed, color mode/color swatches, Music Sync card (wired-only warning/status, styles, sensitivity, brightness, Start/Stop, live progress), per-key RGB editor. |
+| `src/ui/pages/lighting.rs` | Effects, brightness/speed, color mode/color swatches, per-key RGB editor. |
 | `src/ui/pages/macros.rs` | Local macro list/editor and wireless save/assign workflow. |
 | `src/ui/pages/performance.rs` | Polling, latency (Speed/Standard buttons; service accepts mode 1 for Z75), Win lock, Mac/Windows mode, sleep, maintenance. |
 | `src/ui/pages/profiles.rs` | Local profile save/apply/duplicate/delete. |
@@ -310,7 +284,6 @@ Notes:
 | `packaging/windows/mchose-control.iss` | Inno Setup 6.3+ installer script for the Windows x86_64/ARM64 `-setup.exe` (architecture defines, Start Menu/desktop shortcuts, uninstaller). |
 | `packaging/windows/build-installer.ps1` | Compiles the Inno Setup script into `release/mchose-control-windows-<arch>-setup.exe` (`-Arch x86_64` default or `arm64`). |
 | `packaging/windows/sign.ps1` | Optional Authenticode signing via `signtool.exe` when `WINDOWS_PFX_CERTIFICATE`/`WINDOWS_PFX_PASSWORD` secrets are configured (no-op otherwise). |
-| `Cargo.toml` | Dependencies: GPUI, serde/serde_json, `capture-system-or-process-audio 1.4.2` (Music Sync loopback; WASAPI/CoreAudio/PipeWire+PulseAudio backends), platform-specific hidapi features. |
 | `.cargo/config.toml` | Statically links the MSVC CRT on Windows (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`) so binaries do not need `VCRUNTIME140.dll`. |
 | `packaging/aur/` | Arch Linux AUR package (`mchose-control-bin`) and desktop entry. |
 | `scripts/bundle-macos.sh` | macOS release bundle + codesign. |
@@ -398,13 +371,10 @@ this G75 Pro). The multi-model framing follows MchoseHub's per-model schema
   community warning that faster consecutive writes may stall the channel.
 - Wired writes are followed by full-block readback and rollback verification in
   `services/keyboard.rs` (`modify_verified_block` and friends).
-- **Music Sync streaming** deliberately bypasses the 1.2 s config-payload throttle for
-  per-key RGB frames: `send_rgb_block_streaming` (`protocol/keyboard.rs`) writes the
-  520-byte RGB feature report (model report ID, normally `0x06`) paced at ~30 fps
-  (33 ms) while a guarded session is active. The session backs up and validates the
-  performance + RGB blocks before streaming and restores/verifies both afterwards; the
-  streaming benchmark measured 31.4 fps bursts and stable 30 fps paced writes on the
-  live G75 Pro. Only G75 Pro is live-verified for this path.
+- **Wired LED blanking during config writes (G75 Pro, live 2026-12-28):** each
+  per-key RGB write makes the keyboard go dark for ~0.2–0.3 s before the new frame
+  becomes visible. Writes at ≤200 ms intervals keep the keyboard continuously dark.
+  This rules out host-driven music-visualizer streaming over `0x06`; see §1.
 
 Observed/used read/write block headers and sizes:
 
@@ -743,17 +713,6 @@ Key facts extracted:
   `/tmp/mchose-control-brightness-test.txt`).
 - **Wired single-LED RGB** test passed (LED index 1 changed to green, readback, RGB and
   performance restored/verified).
-- **Wired per-key RGB streaming benchmark (2026-12-28)**: `--test-wired-rgb-stream`
-  measured 60/60 burst writes (~31.4 fps), 30/30 paced writes at 60 fps, and 30/30 paced
-  writes at 30 fps over the wired `0x06` feature report, with original RGB and
-  performance restored and readback-verified.
-- **Wired Music Sync (2026-12-28)**: guarded `--test-wired-music-sync 5` with `afplay`
-  system audio streaming captured and streamed 128 frames in 5.09 s (25.1 fps), peak
-  input 100%, and verified original per-key RGB + performance restored. The debug GUI
-  session streamed live at ~30 fps and the app-quit path logged `Music Sync stopped for
-  app quit` with original per-key RGB and performance restored/verified. The bundled
-  release app was rebuilt and codesign-verified; the macOS system-audio permission was
-  granted from the CLI/terminal run and capture also opens in the debug app.
 - **2.4 GHz dongle reads** passed repeatedly with `MCHOSE_TRANSPORT=receiver`:
   - Link probe: battery `[64, 01]`, performance 128 bytes (10/10 packets; `perf[27]` = 2
     in captured state; signature `5a a5`).
@@ -916,21 +875,8 @@ Key facts extracted:
    physical Windows machines, wired/Bluetooth on Windows, and the latest Device
    overview card visual recheck remain unverified. Linux runtime is unverified.
 
-### Current live testing notes (as of 2026-12-28)
+### Current live testing notes (as of 2026-12-25)
 
-- **Music Sync wiring/UI checks (2026-12-28):** the Music Sync card renders on the
-  Lighting page with Style/Sensitivity/Brightness pills, wired chip, Start/Stop control,
-  live frame/level/peak progress, and status notice. Streaming status transitions from
-  starting to green Streaming/live; other hardware controls are guarded while the
-  session owns `DEVICE_TRANSACTION`. The Stop button itself was not clicked via UI
-  automation (macOS Accessibility permission is unavailable to the test harness), and
-  the window-close hook was not triggered through the red button/Cmd+W; both use the
-  same session stop/restore path verified via app quit and the CLI test. The
-  bundled `.app` was rebuilt and codesign-verified, but only the debug app was visually
-  smoke-tested. Cross-platform compile check on this Mac for
-  `aarch64-pc-windows-msvc` fails earlier in the existing `ring` C build due to missing
-  Windows SDK headers; the audio facade has Windows WASAPI and Linux
-  PipeWire/PulseAudio backends (Linux dlopens the libraries).
 - **Windows 11 ARM64 VM validation (2026-12-25, physical G75 Pro 2.4 GHz dongle
   passed through):** cross-built native ARM64 release binary (static MSVC CRT, GUI
   subsystem) and Inno Setup 6.7.4 installer installed, hash-verified, listed the
@@ -957,7 +903,8 @@ Key facts extracted:
   disabled message).
 - Regenerate with `python3 scripts/generate_models.py` after changing `assets/models.json`
   or `assets/wireless_signatures.json`; never hand-edit `src/model_data.rs`.
-- Base commit before the Music Sync work: `393d6ee` (“Rewrite README for a cleaner, more readable layout”) plus the Music Sync changes (see `git status`).
+- Base commit at last docs update: `b7c705b` (“Disable unreliable Bluetooth mode with
+  clear UI notice”) plus the in-progress multi-model changes (see `git status`).
 - Rebuild/sign `dist/MCHOSE Control.app` after code/doc changes; verify codesign.
 
 ### Suggested follow-up checks (optional)
@@ -1045,18 +992,11 @@ Current high-level gaps:
   `write_macros_and_assign` rolls back macro table, key layer and performance block.
   Re-verify on hardware after changing these paths.
 - Per-key RGB key↔LED mapping unverified (M-1): UI uses key-layer slot numbers as LED
-  indices; 126 LEDs vs 96–126 key records. Music Sync renders the same 126-LED channel
-  planes, so its physical key↔LED layout shares this caveat.
-- **Music Sync boundaries:** wired USB-C only, live-verified only on G75 Pro; non-G75
-  models use generated `custom_light_mode`/block lengths and are unverified. Starting
-  Music Sync is refused when `has_wired_device()` is false (not live-exercised without unplugging).
-  The `Stop Music Sync` button and window-close restore hook share the session stop path
-  verified via app quit/CLI but were not automated through macOS UI scripting (no
-  Accessibility permission in the test environment). On Windows/Linux the
-  `capture-system-or-process-audio` system loopback path compiles per its platform
-  backends but runtime audio capture is unverified here. If macOS audio capture cannot
-  open, the diagnostic/UI reports a clear error and sends no keyboard writes because
-  capture is opened before hardware changes.
+  indices; 126 LEDs vs 96–126 key records.
+- **Host-driven Music Sync / live per-key streaming:** not supported on wired G75 Pro;
+  every RGB config write blanks the LEDs for ~0.2–0.3 s, so rapid frames are invisible
+  (see §1). Removed 2026-12-28; built-in lighting effects and per-key RGB edits are
+  unaffected.
 - Layer restore uses generated per-model defaults: Layer 0 `default_code`, Layer 1
   `default_fn_code`, and Layer 2 is explicitly “Clear Fn2 Layer” (clears it).
 - Wired device selection uses the shared `258A:010C` ID plus best-effort product-string
@@ -1065,9 +1005,8 @@ Current high-level gaps:
   BLE packet deliveries and input-lag risk.
 - Test coverage is small but growing: registry/layout invariants, G75 Pro and group-B
   profile invariants, signature/product-string matching, key-write payload layout,
-  protocol framing/checksum, keyboard report shapes, macro delay handling, and Music
-  Sync audio analysis/rendering. Use `cargo test` as the source of truth for the current
-  count.
+  protocol framing/checksum, keyboard report shapes, and macro delay handling. Use
+  `cargo test` as the source of truth for the current count.
 
 ## 11. Live artifacts / useful temp files
 
@@ -1089,10 +1028,6 @@ Current high-level gaps:
   `b`; capture handle missed after sleep; restored/verified).
 - `/tmp/mchose-control-probe-result.txt`, `/tmp/mchose-control-brightness-test.txt`,
   `/tmp/mchose-control-rgb-test.txt` — wired probe/test outputs.
-- OS temp dir `mchose-control-rgb-stream-benchmark.txt` — wired RGB streaming benchmark
-  output (60 burst/30 paced writes, timing, restore verification).
-- OS temp dir `mchose-control-music-sync-test.txt` — wired Music Sync diagnostic output
-  (frames, fps, peak level, restore verification).
 - `/tmp/mchosehub2/...` — temporary downloaded MchoseHub C#/Swift reference sources and
   `models.json` (may need recreation if missing).
 - `research/macro-profile-support.md` — full experiment chronology and observed slot
@@ -1120,8 +1055,3 @@ Current high-level gaps:
    present, rebuild/sign the app bundle, update docs, run clippy/tests, and commit
    (never commit `/tmp` logs). Do not claim support for non-G75 Pro models without live
    verification.
-6. For Music Sync work, inspect `src/services/audio.rs`, `src/services/music_sync.rs`,
-   `send_rgb_block_streaming` in `src/protocol/keyboard.rs`, the Music Sync card in
-   `src/ui/pages/lighting.rs`, and the session guards/quit hooks in `src/ui/mod.rs` /
-   `src/ui/components.rs`. Keep it wired-only, open audio capture before any hardware
-   write, and preserve the backup/restore + quit/window-close blocking invariants.

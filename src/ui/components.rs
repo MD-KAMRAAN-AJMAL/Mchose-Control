@@ -30,9 +30,6 @@ impl Dashboard {
             cx.notify();
             return;
         }
-        if this.guard_music_sync_action(cx) {
-            return;
-        }
         if this.action_busy || this.reading_state {
             this.control_status = OperationStatus::Warning;
             this.control_message = "Another keyboard action is still in progress.".into();
@@ -90,9 +87,6 @@ impl Dashboard {
             this.control_status = OperationStatus::Warning;
             this.control_message = crate::device::BLUETOOTH_DISABLED_MESSAGE.into();
             cx.notify();
-            return;
-        }
-        if this.guard_music_sync_action(cx) {
             return;
         }
         if this.action_busy || this.reading_state {
@@ -167,9 +161,6 @@ impl Dashboard {
             this.control_status = OperationStatus::Warning;
             this.control_message = crate::device::BLUETOOTH_DISABLED_MESSAGE.into();
             cx.notify();
-            return;
-        }
-        if this.guard_music_sync_action(cx) {
             return;
         }
         if this.reading_state || (this.action_busy && !this.perf_worker_running) {
@@ -270,11 +261,7 @@ impl Dashboard {
     }
 
     fn trigger_core_resync_preserving_error(&mut self, error: String, cx: &mut Context<Dashboard>) {
-        if self.reading_state
-            || self.reading_secondary
-            || self.action_busy
-            || self.music_sync_active()
-        {
+        if self.reading_state || self.reading_secondary || self.action_busy {
             return;
         }
         self.reading_state = true;
@@ -308,7 +295,7 @@ impl Dashboard {
     }
 
     fn trigger_secondary_sync(&mut self, cx: &mut Context<Dashboard>) {
-        if self.reading_secondary || self.active_bluetooth_disabled() || self.music_sync_active() {
+        if self.reading_secondary || self.active_bluetooth_disabled() {
             return;
         }
         let started_epoch = self.secondary_epoch;
@@ -376,8 +363,7 @@ impl Dashboard {
             cx.notify();
             return;
         }
-        if self.music_sync_active()
-            || self.reading_state
+        if self.reading_state
             || self.reading_secondary
             || self.action_busy
             || !self.pending_perf_ops.is_empty()

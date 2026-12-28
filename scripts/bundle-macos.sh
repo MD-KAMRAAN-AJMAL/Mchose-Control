@@ -23,7 +23,6 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAudioCaptureUsageDescription</key><string>MCHOSE Control captures system audio playback to drive audio-reactive keyboard lighting.</string>
 </dict></plist>
 PLIST
 signing_identity="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development:/ { sub(/^[[:space:]]*[0-9]+\) [A-Fa-f0-9]+ /, ""); gsub(/^"|"$/, ""); print; exit }')"

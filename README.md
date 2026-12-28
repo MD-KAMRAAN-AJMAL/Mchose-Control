@@ -49,7 +49,6 @@ A free, open-source **MCHOSE HUB / M HUB alternative** for macOS, Linux, and Win
 | **Device overview** | Live connection state, battery percentage and charging status, active lighting/polling/mode summary, automatic rescanning. |
 | **Key mapping** | Interactive physical layout across **Default**, **Fn**, and **Fn2** layers, with categories for basic keys, shortcuts, media/system keys, mouse actions, macros, and special keys. Includes a **Mac Cmd / Option** preset and layer restore/clear controls. |
 | **Lighting & per-key RGB** | 16 built-in effects, brightness, speed, single/multi-color mode, color swatches, and a 126-LED per-key RGB editor. |
-| **Music Sync (wired USB-C)** | Host-driven audio-reactive per-key lighting at ~30 fps from system output audio, with Spectrum, Pulse, and Wave styles, sensitivity, and brightness controls. Original per-key RGB and performance blocks are backed up, restored, and verified on Stop, window close, or app quit. |
 | **Macros** | Local macro library and sequence editor with key taps and waits, plus upload and trigger-key assignment over the 2.4 GHz receiver. |
 | **Performance & power** | Polling rate, latency mode, Windows key lock, Mac/Windows mode (`macSwitch`), and wireless sleep timeout (`Never` through `30 min`). |
 | **Local profiles** | Save, duplicate, delete, and apply full keyboard snapshots stored locally on your computer. |
@@ -79,6 +78,8 @@ The registry covers **18 MCHOSE keyboards** sharing the BY/wired feature-report 
 > Only the **G75 Pro** has been tested on physical hardware. The other 17 models are generated from reference schema data and labeled unverified in the app. Hardware-test reports and PRs are welcome — see [`research/multi-model-support.md`](research/multi-model-support.md).
 
 > **Layer 0 remaps & macros:** G75 Pro firmware ignores Layer 0 custom bindings and macros in Mac mode (`macSwitch != 0`). Applying a Layer 0 remap, macro assignment, or the Mac Cmd/Option preset automatically switches to Windows / Custom mode (`macSwitch = 0`), verifies the write, and restores the original layer on failure.
+
+> **No live per-key streaming:** the wired G75 Pro blanks its LEDs for ~0.2–0.3 s on every per-key RGB config write, so host-driven Music Sync-style streaming cannot render visibly on this firmware. Built-in lighting effects and the per-key RGB editor are unaffected.
 
 > **Out of scope:** Firmware updates, onboard profile switching, and multi-device lighting sync.
 
@@ -191,8 +192,6 @@ Build a drag-to-Applications disk image at `dist/MCHOSE Control.dmg`:
 
 Grant **Input Monitoring** permission when prompted (**System Settings → Privacy & Security → Input Monitoring → MCHOSE Control**), then quit and reopen the app. The bundle script signs with your local `Apple Development` identity when available so permissions survive rebuilds.
 
-**Music Sync** on macOS also requires **System Audio Recording** permission (**System Settings → Privacy & Security → Screen & System Audio Recording → MCHOSE Control**). The app shows the macOS prompt when you first start Music Sync; capture uses the system output loopback, so no virtual audio cable is needed. Music Sync is wired USB-C only.
-
 ### Linux
 
 ```sh
@@ -300,8 +299,6 @@ Headless flags print to stdout and write reports into your OS temporary director
 | `--probe-receiver-macro` | Read-only | Read wireless 512-byte macro table |
 | `--test-brightness` | Guarded write | Temporary wired brightness change + readback + restore |
 | `--test-rgb` | Guarded write | Temporary wired single-LED RGB change + readback + restore |
-| `--test-wired-rgb-stream` | Guarded write | Benchmark wired per-key RGB streaming throughput + restore |
-| `--test-wired-music-sync [seconds]` | Guarded write | Stream wired Music Sync for N seconds (default 12), report frames/peak, restore + verify RGB and performance |
 | `--test-receiver-light-visible` | Guarded write | Temporary wireless effect change + readback + restore |
 | `--test-receiver-rgb-visible` | Guarded write | Temporary wireless solid-green RGB test + readback + restore |
 | `--test-receiver-key-slot` | Guarded write | Temporary Layer 0 A→B remap test + capture + restore |

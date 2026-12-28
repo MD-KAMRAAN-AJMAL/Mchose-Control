@@ -152,32 +152,6 @@ pub(crate) fn send_rgb_block(device: &hidapi::HidDevice, block: &[u8]) -> Result
     send_config_payload(device, &payload, "per-key RGB")
 }
 
-/// Per-key RGB write without the normal 1.2 s persistence throttle, used by
-/// host-driven Music Sync streaming and the guarded RGB streaming benchmark.
-/// Callers must hold `DEVICE_TRANSACTION` and restore the original RGB block
-/// through the normal guarded path; the shared last-write timestamp is still
-/// refreshed so the next normal write observes the full throttle gap.
-pub(crate) fn send_rgb_block_streaming(
-    device: &hidapi::HidDevice,
-    block: &[u8],
-) -> Result<(), String> {
-    let model = model::active();
-    if block.len() != model.rgb_len {
-        return Err(format!(
-            "refusing to write unexpected per-key RGB block size {}",
-            block.len()
-        ));
-    }
-    let mut payload = vec![0x06, 0x00, 0x00, 0x01, 0x00, 0x80, 0x01];
-    payload.extend_from_slice(block);
-    payload.resize(519, 0);
-    let report = encode_config_payload(&payload, "per-key RGB")?;
-    record_config_write();
-    device
-        .send_feature_report(&report)
-        .map_err(|error| format!("per-key RGB streaming write failed: {error}"))
-}
-
 /// Write wired macro table chunks (`command 0x05`, 512-byte chunks) per M HUB `setMacro`.
 pub(crate) fn send_macro_block(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), String> {
     let mut padded = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
@@ -202,38 +176,23 @@ pub(crate) fn send_macro_block(device: &hidapi::HidDevice, payload: &[u8]) -> Re
     Ok(())
 }
 
-static LAST_CONFIG_WRITE: std::sync::Mutex<Option<std::time::Instant>> =
-    std::sync::Mutex::new(None);
-
-fn record_config_write() {
-    let mut last = LAST_CONFIG_WRITE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    *last = Some(std::time::Instant::now());
-}
-
-fn encode_config_payload(payload: &[u8], label: &str) -> Result<Vec<u8>, String> {
+fn send_config_payload(
+    device: &hidapi::HidDevice,
+    payload: &[u8],
+    label: &str,
+) -> Result<(), String> {
     if payload.len() != 519 {
         return Err(format!(
             "refusing to write unexpected {label} payload size {}",
             payload.len()
         ));
     }
+    let report_id = report_id();
     let mut report = vec![0u8; 520];
-    report[0] = report_id();
+    report[0] = report_id;
     report[1..].copy_from_slice(payload);
-    Ok(report)
-}
-
-fn send_config_payload(
-    device: &hidapi::HidDevice,
-    payload: &[u8],
-    label: &str,
-) -> Result<(), String> {
-    let report = encode_config_payload(payload, label)?;
-    let mut last = LAST_CONFIG_WRITE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    static LAST_WRITE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST_WRITE.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(previous) = *last {
         let since = previous.elapsed();
         if since < std::time::Duration::from_millis(1200) {
