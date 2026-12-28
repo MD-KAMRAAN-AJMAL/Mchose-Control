@@ -119,17 +119,20 @@ wired G75 Pro:
   paced at ~25 fps (measured ~22 fps under load in the CLI diagnostic). macOS requires
   **System Audio Recording** permission and the `NSAudioCaptureUsageDescription` Info.plist
   key added by `scripts/bundle-macos.sh`.
-- Renderer (2026-12-28, unit-tested; physical visual check pending): the default
-  `Equalizer` style maps the 16 log-spaced bands left-to-right onto the G75 Pro
-  `keyList`'s 16 logical columns (`slot = column * 6 + row`) and fills each column
-  bottom-up on the shared 6-row height grid. Lit keys use a row-based gradient from deep
-  red at the bottom through orange/coral to warm white at the top, with extra tip warming;
-  missing physical keys (space/arrow gaps) stay dark instead of compressing a column's
-  bar. A shared tilted spectral reference preserves relative bar heights, sensitivity
-  scales levels after the reference, and bars decay to dark on silence. `Pulse` and `Wave`
-  remain selectable. The G75 key↔`0x08` slot mapping is derived from `G75_PRO_KEYS` /
-  `keyList` / third-party `VKEY2LED`; exact per-column hardware appearance still needs a
-  live visual check (see §10).
+- Renderer (2026-12-29, unit-tested; user recording confirmed visible bars, refined
+  dynamics pending live visual check): the default `Equalizer` style maps the 16
+  log-spaced bands left-to-right onto the G75 Pro `keyList`'s 16 logical columns
+  (`slot = column * 6 + row`) and fills each column bottom-up on the shared 6-row height
+  grid. Lit keys use a row-based gradient from deep red at the bottom through
+  orange/coral to warm white at the top, with extra tip warming; missing physical keys
+  (space/arrow gaps) stay dark instead of compressing a column's bar. Each band has its
+  own slowly decaying tilted-dB peak reference (per-band AGC) so bars bounce independently
+  instead of bass columns sitting saturated, with a 30 dB relative gate, mild neighbor
+  smoothing into a hill shape, and a contrast curve; sensitivity multiplies bar height
+  (Low < Medium < High), and bars decay to dark on silence. `Pulse` and `Wave` remain
+  selectable. The G75 key↔`0x08` slot mapping is derived from `G75_PRO_KEYS` / `keyList` /
+  third-party `VKEY2LED`; exact per-column hardware appearance still needs a live visual
+  check (see §10).
 - `--test-wired-music-sync 8` live-verified system-audio capture (peak level 100% with
   system sounds playing), 179 frames streamed, and performance-block restore verified.
 - Scope guard: Music Sync is enabled only for the wired **G75 Pro** profile (the only
@@ -1059,10 +1062,11 @@ Current high-level gaps:
   unverified). Refused on non-G75 models until their own `0x08` behavior is physically
   verified. Never use `0x06` RGB streaming; it blanks the LEDs for ~0.2–0.3 s (see §1).
   A single-LED white-dot test lit two physical keys, so audio-reactive output is visible
-  but exact per-key spatial mapping of the 126 LED indices remains unverified. The
-  default column-equalizer renderer and its 16-column `keyList` mapping are unit-tested
-  (layout, gap columns, gradient, sensitivity, silence) but have not yet been confirmed
-  visually on physical hardware.
+  but exact per-key spatial mapping of the 126 LED indices remains unverified. A
+  user-supplied recording during Old Town Road (2026-12-29) confirmed the column bars
+  are visibly working on the physical keyboard; the refined per-band AGC/dynamics
+  renderer is unit-tested (layout, gap columns, gradient, sensitivity, silence, band
+  peak/release) but that revision has not yet been confirmed visually on hardware.
 - Layer restore uses generated per-model defaults: Layer 0 `default_code`, Layer 1
   `default_fn_code`, and Layer 2 is explicitly “Clear Fn2 Layer” (clears it).
 - Wired device selection uses the shared `258A:010C` ID plus best-effort product-string
