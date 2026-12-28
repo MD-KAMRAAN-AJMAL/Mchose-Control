@@ -25,7 +25,8 @@ use capture_system_or_process_audio::{
 use serde::{Deserialize, Serialize};
 
 use super::audio::{
-    MusicAnalyzer, MusicStyle, MusicSyncOptions, MusicVisualizer, SAMPLE_RATE, decode_f32_le_mono,
+    EqualizerColor, MusicAnalyzer, MusicStyle, MusicSyncOptions, MusicVisualizer, SAMPLE_RATE,
+    decode_f32_le_mono,
 };
 use super::keyboard::{DEVICE_TRANSACTION, validate_performance_block};
 use super::local_library::app_config_dir;
@@ -206,10 +207,11 @@ impl SharedProgress {
     }
 }
 
-/// Live options shared with the worker thread so style, sensitivity and
-/// brightness can be adjusted from the UI while streaming.
+/// Live options shared with the worker thread so style, equalizer palette,
+/// sensitivity and brightness can be adjusted from the UI while streaming.
 struct LiveOptions {
     style: AtomicU32,
+    equalizer_color: AtomicU32,
     sensitivity: AtomicU32,
     brightness_pct: AtomicU32,
 }
@@ -218,6 +220,7 @@ impl LiveOptions {
     fn new(options: MusicSyncOptions) -> Self {
         Self {
             style: AtomicU32::new(options.style.index() as u32),
+            equalizer_color: AtomicU32::new(options.equalizer_color.index() as u32),
             sensitivity: AtomicU32::new(u32::from(options.sensitivity)),
             brightness_pct: AtomicU32::new(u32::from(options.brightness_pct)),
         }
@@ -226,6 +229,8 @@ impl LiveOptions {
     fn store(&self, options: MusicSyncOptions) {
         self.style
             .store(options.style.index() as u32, Ordering::Relaxed);
+        self.equalizer_color
+            .store(options.equalizer_color.index() as u32, Ordering::Relaxed);
         self.sensitivity
             .store(u32::from(options.sensitivity), Ordering::Relaxed);
         self.brightness_pct
@@ -240,6 +245,9 @@ impl LiveOptions {
         };
         MusicSyncOptions {
             style,
+            equalizer_color: EqualizerColor::from_index(
+                self.equalizer_color.load(Ordering::Relaxed) as usize,
+            ),
             sensitivity: self.sensitivity.load(Ordering::Relaxed).min(2) as u8,
             brightness_pct: self.brightness_pct.load(Ordering::Relaxed).clamp(1, 100) as u8,
         }

@@ -85,11 +85,68 @@ impl MusicStyle {
     }
 }
 
+/// Selectable vertical color palette for the Equalizer style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum EqualizerColor {
+    /// Deep red through coral to warm white.
+    #[default]
+    Inferno,
+    /// Navy through cyan to icy white.
+    Ocean,
+    /// Deep green through mint to pale white.
+    Aurora,
+    /// Violet through magenta and orange to warm white.
+    Sunset,
+    /// Frequency-mapped rainbow with white tips.
+    Rainbow,
+}
+
+impl EqualizerColor {
+    pub(crate) const ALL: [EqualizerColor; 5] = [
+        EqualizerColor::Inferno,
+        EqualizerColor::Ocean,
+        EqualizerColor::Aurora,
+        EqualizerColor::Sunset,
+        EqualizerColor::Rainbow,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Inferno => "Inferno",
+            Self::Ocean => "Ocean",
+            Self::Aurora => "Aurora",
+            Self::Sunset => "Sunset",
+            Self::Rainbow => "Rainbow",
+        }
+    }
+
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Inferno => 0,
+            Self::Ocean => 1,
+            Self::Aurora => 2,
+            Self::Sunset => 3,
+            Self::Rainbow => 4,
+        }
+    }
+
+    pub(crate) fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Ocean,
+            2 => Self::Aurora,
+            3 => Self::Sunset,
+            4 => Self::Rainbow,
+            _ => Self::Inferno,
+        }
+    }
+}
+
 /// User-selectable Music Sync look and feel. Sensitivity is `0..=2` (low,
 /// medium, high); brightness is a percentage in `1..=100`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MusicSyncOptions {
     pub(crate) style: MusicStyle,
+    pub(crate) equalizer_color: EqualizerColor,
     pub(crate) sensitivity: u8,
     pub(crate) brightness_pct: u8,
 }
@@ -98,6 +155,7 @@ impl Default for MusicSyncOptions {
     fn default() -> Self {
         Self {
             style: MusicStyle::Equalizer,
+            equalizer_color: EqualizerColor::Inferno,
             sensitivity: 1,
             brightness_pct: 100,
         }
@@ -416,7 +474,7 @@ impl MusicVisualizer {
 
         let mut block = vec![0u8; led_count * 3];
         if options.style == MusicStyle::Equalizer {
-            self.render_equalizer(&mut block, led_count, brightness);
+            self.render_equalizer(&mut block, led_count, brightness, options.equalizer_color);
             return block;
         }
 
@@ -516,7 +574,13 @@ impl MusicVisualizer {
         }
     }
 
-    fn render_equalizer(&self, block: &mut [u8], led_count: usize, brightness: f32) {
+    fn render_equalizer(
+        &self,
+        block: &mut [u8],
+        led_count: usize,
+        brightness: f32,
+        palette: EqualizerColor,
+    ) {
         let layout = &*EQUALIZER_LAYOUT;
         for (column_index, keys) in layout.columns.iter().enumerate() {
             let level = self.equalizer_levels[column_index].clamp(0.0, 1.0);
@@ -542,8 +606,15 @@ impl MusicVisualizer {
                     continue;
                 }
                 let is_tip = Some(key.row) == tip_row;
-                let color =
-                    equalizer_key_color(key.row, is_tip, multi_key, tip_fraction, brightness);
+                let color = equalizer_key_color(
+                    column_index,
+                    key.row,
+                    is_tip,
+                    multi_key,
+                    tip_fraction,
+                    brightness,
+                    palette,
+                );
                 block[key.slot] = color[0];
                 block[led_count + key.slot] = color[1];
                 block[2 * led_count + key.slot] = color[2];
@@ -583,19 +654,21 @@ fn equalizer_sensitivity_scale(sensitivity: u8) -> f32 {
 }
 
 fn equalizer_key_color(
+    column: usize,
     row: usize,
     is_tip: bool,
     multi_key: bool,
     tip_fraction: f32,
     brightness: f32,
+    palette: EqualizerColor,
 ) -> [u8; 3] {
     let vertical = (EQUALIZER_ROWS.saturating_sub(1).saturating_sub(row) as f32
         / (EQUALIZER_ROWS - 1) as f32)
         .clamp(0.0, 1.0);
-    let mut color = equalizer_ramp(vertical);
+    let mut color = equalizer_ramp(palette, column, vertical);
     if is_tip && multi_key {
         let heat = ((0.14 + 0.36 * tip_fraction) * (0.35 + 0.65 * vertical)).clamp(0.0, 0.6);
-        color = mix_rgb(color, [1.0, 0.90, 0.86], heat);
+        color = mix_rgb(color, equalizer_tip_color(palette, column), heat);
     }
     let scale = 255.0 * brightness.clamp(0.0, 1.0);
     [
@@ -605,31 +678,93 @@ fn equalizer_key_color(
     ]
 }
 
-/// Vertical equalizer gradient: deep red on the bottom row, warming through
-/// red-orange and coral to pale warm white at the top row.
-fn equalizer_ramp(t: f32) -> [f32; 3] {
-    const STOPS: [(f32, [f32; 3]); 6] = [
-        (0.00, [1.00, 0.05, 0.03]),
-        (0.22, [1.00, 0.07, 0.035]),
-        (0.46, [1.00, 0.12, 0.06]),
-        (0.68, [1.00, 0.24, 0.16]),
-        (0.86, [1.00, 0.50, 0.42]),
-        (1.00, [1.00, 0.86, 0.80]),
-    ];
+/// Vertical equalizer gradient for the selected palette, from the bottom row
+/// (`t = 0`) to the top row (`t = 1`).
+fn equalizer_ramp(palette: EqualizerColor, column: usize, t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
-    for index in 1..STOPS.len() {
-        let (t0, c0) = STOPS[index - 1];
-        let (t1, c1) = STOPS[index];
-        if t <= t1 {
-            let k = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
-            return [
-                c0[0] + (c1[0] - c0[0]) * k,
-                c0[1] + (c1[1] - c0[1]) * k,
-                c0[2] + (c1[2] - c0[2]) * k,
-            ];
+    match palette {
+        EqualizerColor::Inferno => sample_equalizer_ramp(&INFERNO_RAMP, t),
+        EqualizerColor::Ocean => sample_equalizer_ramp(&OCEAN_RAMP, t),
+        EqualizerColor::Aurora => sample_equalizer_ramp(&AURORA_RAMP, t),
+        EqualizerColor::Sunset => sample_equalizer_ramp(&SUNSET_RAMP, t),
+        EqualizerColor::Rainbow => rainbow_equalizer_color(column, t),
+    }
+}
+
+fn equalizer_tip_color(palette: EqualizerColor, column: usize) -> [f32; 3] {
+    match palette {
+        EqualizerColor::Inferno => [1.00, 0.90, 0.86],
+        EqualizerColor::Ocean => [0.86, 0.99, 1.00],
+        EqualizerColor::Aurora => [0.88, 1.00, 0.94],
+        EqualizerColor::Sunset => [1.00, 0.95, 0.82],
+        EqualizerColor::Rainbow => {
+            let hue = rainbow_hue(column);
+            hsv_to_rgb(hue, 0.14, 1.0)
         }
     }
-    STOPS[STOPS.len() - 1].1
+}
+
+const INFERNO_RAMP: [(f32, [f32; 3]); 6] = [
+    (0.00, [1.00, 0.05, 0.03]),
+    (0.22, [1.00, 0.07, 0.035]),
+    (0.46, [1.00, 0.12, 0.06]),
+    (0.68, [1.00, 0.24, 0.16]),
+    (0.86, [1.00, 0.50, 0.42]),
+    (1.00, [1.00, 0.86, 0.80]),
+];
+
+const OCEAN_RAMP: [(f32, [f32; 3]); 6] = [
+    (0.00, [0.02, 0.06, 0.55]),
+    (0.28, [0.02, 0.16, 0.95]),
+    (0.52, [0.03, 0.42, 1.00]),
+    (0.72, [0.05, 0.72, 1.00]),
+    (0.90, [0.35, 0.92, 1.00]),
+    (1.00, [0.80, 0.98, 1.00]),
+];
+
+const AURORA_RAMP: [(f32, [f32; 3]); 6] = [
+    (0.00, [0.02, 0.35, 0.22]),
+    (0.25, [0.03, 0.62, 0.32]),
+    (0.50, [0.05, 0.90, 0.42]),
+    (0.70, [0.10, 0.96, 0.68]),
+    (0.88, [0.35, 0.95, 0.86]),
+    (1.00, [0.80, 1.00, 0.94]),
+];
+
+const SUNSET_RAMP: [(f32, [f32; 3]); 6] = [
+    (0.00, [0.42, 0.03, 0.45]),
+    (0.25, [0.82, 0.05, 0.48]),
+    (0.50, [1.00, 0.16, 0.34]),
+    (0.72, [1.00, 0.40, 0.16]),
+    (0.88, [1.00, 0.68, 0.32]),
+    (1.00, [1.00, 0.90, 0.72]),
+];
+
+fn sample_equalizer_ramp(stops: &[(f32, [f32; 3])], t: f32) -> [f32; 3] {
+    for pair in stops.windows(2) {
+        let (t0, c0) = pair[0];
+        let (t1, c1) = pair[1];
+        if t <= t1 {
+            let k = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            return mix_rgb(c0, c1, k);
+        }
+    }
+    stops.last().map_or([0.0, 0.0, 0.0], |(_, color)| *color)
+}
+
+fn rainbow_hue(column: usize) -> f32 {
+    if EQUALIZER_COLUMNS <= 1 {
+        0.0
+    } else {
+        (column.min(EQUALIZER_COLUMNS - 1) as f32 / (EQUALIZER_COLUMNS - 1) as f32) * 0.82
+    }
+}
+
+fn rainbow_equalizer_color(column: usize, t: f32) -> [f32; 3] {
+    let hue = rainbow_hue(column);
+    let saturation = (1.0 - t.powf(1.35) * 0.84).clamp(0.0, 1.0);
+    let value = 0.86 + 0.14 * t;
+    hsv_to_rgb(hue, saturation, value)
 }
 
 fn mix_rgb(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
@@ -916,7 +1051,7 @@ mod tests {
         visualizer.equalizer_levels[2] = 0.30;
         visualizer.equalizer_levels[12] = 1.0;
         let mut block = vec![0u8; 126 * 3];
-        visualizer.render_equalizer(&mut block, 126, 1.0);
+        visualizer.render_equalizer(&mut block, 126, 1.0, EqualizerColor::Inferno);
 
         // Column 2 lights its bottom two rows (Alt slot 17, X slot 16) and
         // leaves the next row dark.
@@ -991,6 +1126,7 @@ mod tests {
                 style: MusicStyle::Equalizer,
                 sensitivity,
                 brightness_pct: 100,
+                ..MusicSyncOptions::default()
             };
             let mut visualizer = MusicVisualizer::new();
             let mut block = Vec::new();
@@ -1064,6 +1200,94 @@ mod tests {
         // Unused LED slots stay dark.
         assert_eq!(rgb_at(&block, 126, 11), [0, 0, 0]);
         assert_eq!(rgb_at(&block, 126, 106), [0, 0, 0]);
+    }
+
+    #[test]
+    fn equalizer_color_palettes_change_key_colors() {
+        let mut analysis = AudioAnalysis {
+            level: 1.0,
+            rms: 0.4,
+            ..AudioAnalysis::default()
+        };
+        // Light columns 0, 7, and 15 so rainbow can vary across columns.
+        analysis.raw_spectrum[0] = 0.5;
+        analysis.raw_spectrum[7] = 0.5;
+        analysis.raw_spectrum[15] = 0.5;
+        let render = |color: EqualizerColor| {
+            let options = MusicSyncOptions {
+                style: MusicStyle::Equalizer,
+                equalizer_color: color,
+                brightness_pct: 100,
+                ..MusicSyncOptions::default()
+            };
+            let mut visualizer = MusicVisualizer::new();
+            let mut block = Vec::new();
+            for step in 0..8 {
+                block = visualizer.render(&analysis, options, 126, step as f64 * 40.0);
+            }
+            block
+        };
+
+        let inferno = render(EqualizerColor::Inferno);
+        let ocean = render(EqualizerColor::Ocean);
+        let aurora = render(EqualizerColor::Aurora);
+        let sunset = render(EqualizerColor::Sunset);
+        let rainbow = render(EqualizerColor::Rainbow);
+        for (name, block) in [
+            ("ocean", &ocean),
+            ("aurora", &aurora),
+            ("sunset", &sunset),
+            ("rainbow", &rainbow),
+        ] {
+            assert_ne!(&inferno, block, "{name} matched inferno");
+        }
+        assert_ne!(ocean, aurora);
+
+        // Ocean bottom row is blue-dominant, Aurora is green-dominant.
+        let ocean_bottom = rgb_at(&ocean, 126, 5);
+        assert!(
+            ocean_bottom[2] > ocean_bottom[0] + 80,
+            "ocean bottom not blue: {ocean_bottom:?}"
+        );
+        let aurora_bottom = rgb_at(&aurora, 126, 5);
+        assert!(
+            aurora_bottom[1] > aurora_bottom[0] + 60,
+            "aurora bottom not green: {aurora_bottom:?}"
+        );
+        // Rainbow colors differ between separated columns.
+        let left = rgb_at(&rainbow, 126, 5);
+        let right = rgb_at(&rainbow, 126, 5 + 15 * 6);
+        assert_ne!(left, right, "rainbow columns should differ in hue");
+    }
+
+    #[test]
+    fn equalizer_color_respects_brightness_scaling() {
+        let mut analysis = AudioAnalysis {
+            level: 1.0,
+            rms: 0.4,
+            ..AudioAnalysis::default()
+        };
+        analysis.raw_spectrum[0] = 0.5;
+        let render = |brightness_pct: u8| {
+            let options = MusicSyncOptions {
+                style: MusicStyle::Equalizer,
+                equalizer_color: EqualizerColor::Ocean,
+                brightness_pct,
+                ..MusicSyncOptions::default()
+            };
+            let mut visualizer = MusicVisualizer::new();
+            let mut block = Vec::new();
+            for step in 0..8 {
+                block = visualizer.render(&analysis, options, 126, step as f64 * 40.0);
+            }
+            block
+        };
+        let full = render(100);
+        let half = render(50);
+        let full_max = full.iter().copied().max().unwrap();
+        let half_max = half.iter().copied().max().unwrap();
+        assert!(half_max < full_max, "half={half_max} full={full_max}");
+        assert_eq!(half_max, (full_max as f32 * 0.5).round() as u8);
     }
 
     #[test]

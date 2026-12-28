@@ -129,9 +129,13 @@ wired G75 Pro:
   dynamics pending live visual check): the default `Equalizer` style maps the 16
   log-spaced bands left-to-right onto the G75 Pro `keyList`'s 16 logical columns
   (`slot = column * 6 + row`) and fills each column bottom-up on the shared 6-row height
-  grid. Lit keys use a row-based gradient from deep red at the bottom through
-  orange/coral to warm white at the top, with extra tip warming; missing physical keys
-  (space/arrow gaps) stay dark instead of compressing a column's bar. Each band has its
+  grid. Lit keys use a row-based gradient with extra tip warming; the Equalizer palette
+  is selectable from five options in the Music Sync card: `Inferno` (default, deep red at
+  the bottom through orange/coral to warm white at the top), `Ocean` (navy → cyan →
+  icy white), `Aurora` (green → mint → pale white), `Sunset` (violet → magenta → orange →
+  warm white), and `Rainbow` (frequency-mapped hue across columns, fading toward pale
+  tips). Missing physical keys (space/arrow gaps) stay dark instead of compressing a
+  column's bar. Each band has its
   own slowly decaying tilted-dB peak reference (per-band AGC) so bars bounce independently
   instead of bass columns sitting saturated, with a 30 dB relative gate, mild neighbor
   smoothing into a hill shape, and a contrast curve; sensitivity multiplies bar height
@@ -325,7 +329,7 @@ Notes:
 | `src/protocol/macro_table.rs` | 512-byte macro-table encode/decode (directory + names + 4-byte events). |
 | `src/protocol/mhub.rs` | Separate M HUB Qhw channel report `0x4D` probe helpers. |
 | `src/services/keyboard.rs` | Wired + shared service: snapshot creation/validation, wired read/write blocks using active-model lengths/offsets, performance/lighting/RGB/key/profile/macro operations, wired guarded CLI tests, dispatch to receiver path when no wired device. |
-| `src/services/audio.rs` | Host-side Music Sync audio analysis/visualization: mono F32 48 kHz decode, 2048-point Hann FFT, 16 log bands, adaptive level/beat detection, Equalizer/Pulse/Wave per-key renderers (Equalizer maps the G75 Pro's 16 `keyList` columns × 6 rows, red-to-white gradient). |
+| `src/services/audio.rs` | Host-side Music Sync audio analysis/visualization: mono F32 48 kHz decode, 2048-point Hann FFT, 16 log bands, adaptive level/beat detection, Equalizer/Pulse/Wave per-key renderers (Equalizer maps the G75 Pro's 16 `keyList` columns × 6 rows with five selectable color palettes: Inferno, Ocean, Aurora, Sunset, Rainbow). |
 | `src/services/music_sync.rs` | Wired G75 Pro Music Sync session: system-output loopback capture (`capture-system-or-process-audio`), 25 fps `0x08` frame streaming, performance-block backup/restore/verify, session lifecycle and guarded CLI diagnostic. |
 | `src/services/receiver.rs` | All wireless (dongle + disabled BLE) operations using active-model lengths/offsets: reads/writes/transactions, model signature resolution, macro assignment, profile apply, key-layer reads, capture and temporary test harnesses. |
 | `src/services/local_library.rs` | Local `library.json` persistence (macros + profile snapshots) per platform config dir. |
@@ -1071,8 +1075,9 @@ Current high-level gaps:
   but exact per-key spatial mapping of the 126 LED indices remains unverified. A
   user-supplied recording during Old Town Road (2026-12-29) confirmed the column bars
   are visibly working on the physical keyboard; the refined per-band AGC/dynamics
-  renderer is unit-tested (layout, gap columns, gradient, sensitivity, silence, band
-  peak/release) but that revision has not yet been confirmed visually on hardware.
+  renderer and palette options are unit-tested (layout, gap columns, gradients/palettes,
+  sensitivity, brightness, silence, band peak/release) but the refined dynamics and
+  alternate palettes have not yet been confirmed visually on hardware.
 - Layer restore uses generated per-model defaults: Layer 0 `default_code`, Layer 1
   `default_fn_code`, and Layer 2 is explicitly “Clear Fn2 Layer” (clears it).
 - Wired device selection uses the shared `258A:010C` ID plus best-effort product-string

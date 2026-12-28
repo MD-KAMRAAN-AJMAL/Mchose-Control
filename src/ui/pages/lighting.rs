@@ -939,6 +939,22 @@ impl Dashboard {
                 cx,
             )));
         }
+        let mut music_equalizer_color_buttons = Vec::new();
+        for color in crate::services::EqualizerColor::ALL {
+            music_equalizer_color_buttons.push(div().flex_1().min_w(px(0.)).child(
+                Self::pill_button(
+                    ("music-equalizer-color", color.index()),
+                    color.label(),
+                    music_options.equalizer_color == color,
+                    move |this, cx| {
+                        let mut next = this.music_sync_options;
+                        next.equalizer_color = color;
+                        this.set_music_sync_options(next, cx);
+                    },
+                    cx,
+                ),
+            ));
+        }
         let mut music_sensitivity_buttons = Vec::new();
         for (value, label) in [(0u8, "Low"), (1, "Medium"), (2, "High")] {
             music_sensitivity_buttons.push(div().flex_1().min_w(px(0.)).child(Self::pill_button(
@@ -1062,6 +1078,21 @@ impl Dashboard {
                     .child(Self::section_label("STYLE"))
                     .child(div().flex().gap_1().children(music_style_buttons)),
             )
+            .when(music_options.style == crate::services::MusicStyle::Equalizer, |card| {
+                card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(Self::section_label("EQUALIZER COLOR"))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .children(music_equalizer_color_buttons),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()

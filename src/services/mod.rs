@@ -3,7 +3,7 @@ mod keyboard;
 mod music_sync;
 mod receiver;
 
-pub(crate) use audio::{MusicStyle, MusicSyncOptions};
+pub(crate) use audio::{EqualizerColor, MusicStyle, MusicSyncOptions};
 pub(crate) use keyboard::{
     KeyboardService, KeyboardSnapshot, PerfOp, SecondarySnapshot, SnapshotPatch, coalesce_perf_ops,
     lighting_capabilities,
