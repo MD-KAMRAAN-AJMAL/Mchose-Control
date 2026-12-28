@@ -30,8 +30,16 @@ actions!(mchose_control, [QuitApp, CloseAppWindow]);
 /// native menu bar. GPUI apps have no menu bar by default, which leaves
 /// Cmd+Q, Cmd+W, Cmd+M, and Cmd+H inert on macOS.
 fn install_native_chrome(cx: &mut App) {
-    cx.on_action(|_: &QuitApp, cx| cx.quit());
+    cx.on_action(|_: &QuitApp, cx| {
+        if let Some(Err(error)) = crate::services::stop_active_music_sync_blocking() {
+            eprintln!("MCHOSE Control: Music Sync stop error before quit: {error}");
+        }
+        cx.quit();
+    });
     cx.on_action(|_: &CloseAppWindow, cx| {
+        if let Some(Err(error)) = crate::services::stop_active_music_sync_blocking() {
+            eprintln!("MCHOSE Control: Music Sync stop error before closing window: {error}");
+        }
         let window = cx
             .active_window()
             .or_else(|| cx.windows().into_iter().next());
@@ -103,6 +111,14 @@ fn open_dashboard(cx: &mut App, devices: Vec<DeviceSummary>) {
             ..Default::default()
         },
         move |window, cx| {
+            // Closing the window (red button) bypasses CloseAppWindow; stop
+            // any active Music Sync session and restore lighting first.
+            window.on_window_should_close(cx, move |_, _| {
+                if let Some(Err(error)) = crate::services::stop_active_music_sync_blocking() {
+                    eprintln!("MCHOSE Control: Music Sync stop error before window close: {error}");
+                }
+                true
+            });
             let dashboard = cx.new(|cx| Dashboard::new(devices.clone(), cx));
             dashboard.update(cx, |this, cx| this.start_auto_rescan(window, cx));
             dashboard
@@ -212,6 +228,13 @@ struct Dashboard {
     macro_mode: u8,
     confirm_factory_reset: bool,
     confirm_delete_profile: Option<usize>,
+    music_sync: Option<crate::services::MusicSyncSession>,
+    music_sync_options: crate::services::MusicSyncOptions,
+    music_sync_progress: crate::services::MusicSyncProgressSnapshot,
+    music_sync_stopping: bool,
+    music_sync_status: OperationStatus,
+    music_sync_message: String,
+    _quit_subscription: gpui::Subscription,
 }
 
 impl Dashboard {
@@ -225,6 +248,13 @@ impl Dashboard {
             ),
         };
         let has_device = !devices.is_empty();
+        // GPUI polls async on_app_quit futures for only 100 ms, while restoring
+        // lighting after Music Sync takes >1 s. Block synchronously inside the
+        // callback and return an already-ready future.
+        let quit_subscription = cx.on_app_quit(|this, _cx| {
+            this.stop_music_sync_for_shutdown("app quit");
+            std::future::ready(())
+        });
         let mut this = Self {
             page: Page::Overview,
             devices,
@@ -252,11 +282,219 @@ impl Dashboard {
             macro_mode: 1,
             confirm_factory_reset: false,
             confirm_delete_profile: None,
+            music_sync: None,
+            music_sync_options: crate::services::MusicSyncOptions::default(),
+            music_sync_progress: Default::default(),
+            music_sync_stopping: false,
+            music_sync_status: OperationStatus::Idle,
+            music_sync_message: String::new(),
+            _quit_subscription: quit_subscription,
         };
         if has_device {
             this.trigger_sync_state(cx);
         }
         this
+    }
+
+    pub(super) fn wired_connected(&self) -> bool {
+        self.devices.iter().any(DeviceSummary::is_wired_g75)
+    }
+
+    /// True while a Music Sync session owns the wired keyboard transaction
+    /// (including the stop/restore phase).
+    pub(super) fn music_sync_active(&self) -> bool {
+        self.music_sync.is_some() || self.music_sync_stopping
+    }
+
+    /// Reject a competing keyboard action while Music Sync holds the device.
+    /// Returns `true` when the action was blocked and the warning was shown.
+    pub(super) fn guard_music_sync_action(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.music_sync_active() {
+            return false;
+        }
+        self.control_status = OperationStatus::Warning;
+        self.control_message = if self.music_sync_stopping {
+            "Music Sync is stopping and restoring lighting. Wait for it to finish.".into()
+        } else {
+            "Stop Music Sync before using other keyboard controls.".into()
+        };
+        cx.notify();
+        true
+    }
+
+    fn stop_music_sync_for_shutdown(&mut self, reason: &str) {
+        if let Some(mut session) = self.music_sync.take() {
+            match session.stop_and_wait() {
+                Ok(summary) => eprintln!(
+                    "MCHOSE Control: Music Sync stopped for {reason}; {}",
+                    summary.restore_notes
+                ),
+                Err(error) => {
+                    eprintln!("MCHOSE Control: Music Sync stopped for {reason} with error: {error}")
+                }
+            }
+        }
+        self.music_sync_stopping = false;
+        self.music_sync_progress = Default::default();
+    }
+
+    pub(super) fn set_music_sync_options(
+        &mut self,
+        options: crate::services::MusicSyncOptions,
+        cx: &mut Context<Self>,
+    ) {
+        self.music_sync_options = options;
+        if let Some(session) = self.music_sync.as_ref()
+            && !self.music_sync_stopping
+        {
+            session.update_options(options);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn start_music_sync_action(&mut self, cx: &mut Context<Self>) {
+        if self.music_sync.is_some() {
+            return;
+        }
+        if self.action_busy
+            || self.reading_state
+            || self.reading_secondary
+            || self.perf_worker_running
+            || !self.pending_perf_ops.is_empty()
+        {
+            self.music_sync_status = OperationStatus::Warning;
+            self.music_sync_message =
+                "Another keyboard action is still in progress. Wait for it to finish before starting Music Sync."
+                    .into();
+            self.control_status = OperationStatus::Warning;
+            self.control_message = self.music_sync_message.clone();
+            cx.notify();
+            return;
+        }
+        if !self.wired_connected() {
+            self.music_sync_status = OperationStatus::Warning;
+            self.music_sync_message = crate::services::MUSIC_SYNC_WIRED_ONLY_MESSAGE.into();
+            self.control_status = OperationStatus::Warning;
+            self.control_message = self.music_sync_message.clone();
+            cx.notify();
+            return;
+        }
+        match crate::services::start_music_sync(self.music_sync_options) {
+            Ok(session) => {
+                self.music_sync = Some(session);
+                self.music_sync_stopping = false;
+                self.music_sync_progress = Default::default();
+                self.music_sync_status = OperationStatus::Busy;
+                self.music_sync_message = "Starting Music Sync…".into();
+                self.control_status = OperationStatus::Busy;
+                self.control_message = "Starting Music Sync on wired USB-C…".into();
+                self.spawn_music_sync_poller(cx);
+            }
+            Err(error) => {
+                self.music_sync_status = OperationStatus::Error;
+                self.music_sync_message = error.clone();
+                self.control_status = OperationStatus::Error;
+                self.control_message = error;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn stop_music_sync_action(&mut self, cx: &mut Context<Self>) {
+        if self.music_sync_stopping {
+            return;
+        }
+        let Some(session) = self.music_sync.as_ref() else {
+            return;
+        };
+        session.request_stop();
+        self.music_sync_stopping = true;
+        self.music_sync_status = OperationStatus::Busy;
+        self.music_sync_message =
+            "Stopping Music Sync and restoring the original RGB and performance blocks…".into();
+        self.control_status = OperationStatus::Busy;
+        self.control_message = "Stopping Music Sync · restoring original lighting…".into();
+        cx.notify();
+    }
+
+    fn spawn_music_sync_poller(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let keep_going = this.update(cx, |this, cx| this.poll_music_sync(cx));
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn poll_music_sync(&mut self, cx: &mut Context<Self>) -> bool {
+        let (progress, outcome) = match self.music_sync.as_mut() {
+            Some(session) => (session.progress(), session.try_take_outcome()),
+            None => return false,
+        };
+        self.music_sync_progress = progress;
+        if !self.music_sync_stopping
+            && progress.capturing
+            && self.music_sync_status == OperationStatus::Busy
+        {
+            self.music_sync_status = OperationStatus::Ok;
+            self.music_sync_message =
+                "Streaming system audio to the keyboard's per-key LEDs. Stop Music Sync to restore the original lighting."
+                    .into();
+            self.control_status = OperationStatus::Ok;
+            self.control_message = "Music Sync live on wired USB-C.".into();
+        }
+        if let Some(result) = outcome {
+            self.music_sync = None;
+            self.music_sync_stopping = false;
+            match result {
+                Ok(summary) => {
+                    self.music_sync_status = OperationStatus::Ok;
+                    self.music_sync_message = format!(
+                        "Stopped · {} frames in {:.1}s ({:.0} fps) · peak level {:.0}%. {}",
+                        summary.frames_sent,
+                        summary.elapsed_secs,
+                        summary.average_fps,
+                        summary.peak_level * 100.0,
+                        summary.restore_notes
+                    );
+                    self.resync_after_music_sync(None, cx);
+                }
+                Err(error) => {
+                    self.music_sync_status = OperationStatus::Error;
+                    self.music_sync_message = error.clone();
+                    self.resync_after_music_sync(Some(error), cx);
+                }
+            }
+            cx.notify();
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Refresh the snapshot after Music Sync has restored the original blocks
+    /// so displayed values never come from the temporary streaming state.
+    fn resync_after_music_sync(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        if self.reading_state || self.reading_secondary || self.action_busy {
+            return;
+        }
+        self.trigger_sync_state(cx);
+        if let Some(error) = error {
+            self.state_status = OperationStatus::Error;
+            self.control_status = OperationStatus::Error;
+            self.control_message = error;
+        } else {
+            self.control_status = OperationStatus::Busy;
+            self.control_message =
+                "Music Sync stopped · lighting restored · refreshing keyboard state…".into();
+        }
+        cx.notify();
     }
 
     fn nav_item(current: Page, page: Page, cx: &mut Context<Self>) -> impl IntoElement + 'static {
@@ -339,6 +577,7 @@ impl Dashboard {
                         || this.reading_state
                         || this.reading_secondary
                         || !this.pending_perf_ops.is_empty()
+                        || this.music_sync_active()
                     {
                         return;
                     }
@@ -489,10 +728,16 @@ impl Dashboard {
 impl Render for Dashboard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let refresh = cx.listener(|this, _, _, cx| {
+            if this.guard_music_sync_action(cx) {
+                return;
+            }
             this.devices = scan_devices();
             this.trigger_sync_state(cx);
         });
         let read_state = cx.listener(|this, _, _, cx| {
+            if this.guard_music_sync_action(cx) {
+                return;
+            }
             this.trigger_sync_state(cx);
         });
 
@@ -527,6 +772,7 @@ impl Render for Dashboard {
         let status_dot = if self.action_busy
             || self.reading_state
             || self.reading_secondary
+            || self.music_sync_active()
             || self.control_status == OperationStatus::Busy
         {
             ACCENT_BRIGHT
@@ -547,7 +793,15 @@ impl Render for Dashboard {
                 OperationStatus::Busy => ACCENT_BRIGHT,
             }
         };
-        let (footer_badge, footer_badge_color) = if self.action_busy || self.reading_state {
+        let (footer_badge, footer_badge_color) = if self.music_sync_stopping {
+            ("Restoring lighting", AMBER)
+        } else if self.music_sync.is_some() {
+            if self.music_sync_progress.capturing {
+                ("Music Sync live", ACCENT_BRIGHT)
+            } else {
+                ("Starting Music Sync", ACCENT_BRIGHT)
+            }
+        } else if self.action_busy || self.reading_state {
             ("In progress", ACCENT_BRIGHT)
         } else if self.reading_secondary {
             ("Syncing keys", ACCENT_BRIGHT)

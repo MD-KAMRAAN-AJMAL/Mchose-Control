@@ -86,6 +86,23 @@ pub(crate) fn run() {
         println!("{result}");
         return;
     }
+    if std::env::args().any(|arg| arg == "--test-wired-rgb-stream") {
+        let result = KeyboardService::rgb_stream_benchmark().unwrap_or_else(|error| error);
+        write_diagnostic("mchose-control-rgb-stream-benchmark.txt", &result);
+        println!("{result}");
+        return;
+    }
+    if let Some(index) = std::env::args().position(|arg| arg == "--test-wired-music-sync") {
+        let listen_seconds = std::env::args()
+            .nth(index + 1)
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(12)
+            .clamp(2, 300);
+        let result = crate::services::music_sync_diagnostic_test(listen_seconds);
+        write_diagnostic("mchose-control-music-sync-test.txt", &result);
+        println!("{result}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--probe-mhub") {
         let result = KeyboardService::probe_mhub_commands().unwrap_or_else(|error| error);
         write_diagnostic("mchose-control-mhub-probe.txt", &result);

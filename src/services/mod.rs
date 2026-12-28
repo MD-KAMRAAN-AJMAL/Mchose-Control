@@ -1,9 +1,16 @@
+mod audio;
 mod keyboard;
+mod music_sync;
 mod receiver;
 
+pub(crate) use audio::{MusicStyle, MusicSyncOptions};
 pub(crate) use keyboard::{
     KeyboardService, KeyboardSnapshot, PerfOp, SecondarySnapshot, SnapshotPatch, coalesce_perf_ops,
     lighting_capabilities,
+};
+pub(crate) use music_sync::{
+    MUSIC_SYNC_WIRED_ONLY_MESSAGE, MusicSyncProgressSnapshot, MusicSyncSession,
+    music_sync_diagnostic_test, start_music_sync, stop_active_music_sync_blocking,
 };
 pub(crate) use receiver::{
     capture_receiver_key_batch, capture_receiver_key_usage,
