@@ -7,9 +7,24 @@
 
 use std::sync::LazyLock;
 
+use crate::model::ModelSpec;
+
 pub(crate) const SAMPLE_RATE: u32 = 48_000;
 pub(crate) const FFT_SIZE: usize = 2048;
 pub(crate) const SPECTRUM_BANDS: usize = 16;
+
+/// The G75 Pro key table is laid out as 16 physical columns of 6 keyboard
+/// rows in `keyList`/slot order (slot = column * 6 + row). The equalizer uses
+/// those columns as vertical frequency bars aligned to the real keycaps.
+const EQUALIZER_COLUMNS: usize = SPECTRUM_BANDS;
+const EQUALIZER_ROWS: usize = 6;
+/// dB range below the running tilted spectral reference mapped to 0..1.
+const EQUALIZER_DB_RANGE: f32 = 34.0;
+/// Gentle treble tilt so high bands stay visible next to louder bass bands.
+const EQUALIZER_TILT_DB_PER_BAND: f32 = 1.1;
+const EQUALIZER_REF_DECAY_DB_PER_SEC: f32 = 6.0;
+const EQUALIZER_SILENCE_REF_DECAY_DB_PER_SEC: f32 = 24.0;
+const EQUALIZER_MIN_LEVEL: f32 = 0.02;
 
 const MIN_SPECTRUM_HZ: f32 = 40.0;
 const MAX_SPECTRUM_HZ: f32 = 16_000.0;
@@ -27,19 +42,21 @@ static HANN_WINDOW: LazyLock<[f32; FFT_SIZE]> = LazyLock::new(|| {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum MusicStyle {
+    /// Vertical spectrum bars mapped onto the G75 Pro's physical keyboard
+    /// columns, red at the bottom row fading to warm white at the top.
     #[default]
-    Spectrum,
+    Equalizer,
     Pulse,
     Wave,
 }
 
 impl MusicStyle {
     pub(crate) const ALL: [MusicStyle; 3] =
-        [MusicStyle::Spectrum, MusicStyle::Pulse, MusicStyle::Wave];
+        [MusicStyle::Equalizer, MusicStyle::Pulse, MusicStyle::Wave];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Spectrum => "Spectrum",
+            Self::Equalizer => "Equalizer",
             Self::Pulse => "Pulse",
             Self::Wave => "Wave",
         }
@@ -47,7 +64,7 @@ impl MusicStyle {
 
     pub(crate) fn index(self) -> usize {
         match self {
-            Self::Spectrum => 0,
+            Self::Equalizer => 0,
             Self::Pulse => 1,
             Self::Wave => 2,
         }
@@ -66,7 +83,7 @@ pub(crate) struct MusicSyncOptions {
 impl Default for MusicSyncOptions {
     fn default() -> Self {
         Self {
-            style: MusicStyle::Spectrum,
+            style: MusicStyle::Equalizer,
             sensitivity: 1,
             brightness_pct: 100,
         }
@@ -106,6 +123,9 @@ pub(crate) struct AudioAnalysis {
     pub(crate) beat: bool,
     /// Log-spaced spectrum bars from 40 Hz to 16 kHz (`0..=1`).
     pub(crate) spectrum: [f32; SPECTRUM_BANDS],
+    /// Unnormalized peak magnitude per log-spaced band (gated to zero on
+    /// silence). Used by the equalizer for cross-band relative dynamics.
+    pub(crate) raw_spectrum: [f32; SPECTRUM_BANDS],
 }
 
 /// Streaming analyzer that keeps the most recent FFT window and adaptive
@@ -259,9 +279,50 @@ impl MusicAnalyzer {
             treble,
             beat,
             spectrum,
+            raw_spectrum: raw_bands,
         }
     }
 }
+
+#[derive(Clone, Copy)]
+struct EqualizerKey {
+    slot: usize,
+    row: usize,
+}
+
+struct EqualizerLayout {
+    /// Keys in each physical column, ordered bottom row first.
+    columns: [Vec<EqualizerKey>; EQUALIZER_COLUMNS],
+}
+
+/// G75 Pro equalizer geometry. Slot indices are `keyList`/`0x08` slot
+/// positions, which runs column-major: slot / 6 selects one of 16 physical
+/// columns and slot % 6 selects the 6 keyboard rows (top to bottom).
+static EQUALIZER_LAYOUT: LazyLock<EqualizerLayout> = LazyLock::new(|| {
+    let model = ModelSpec::by_id("G75_Pro").expect("G75_Pro registry entry missing");
+    let mut columns: [Vec<EqualizerKey>; EQUALIZER_COLUMNS] = std::array::from_fn(|_| Vec::new());
+    for key in model.layout {
+        if key.slot >= model.key_records || key.slot >= model.led_count {
+            continue;
+        }
+        let column = key.slot / EQUALIZER_ROWS;
+        if column < EQUALIZER_COLUMNS {
+            columns[column].push(EqualizerKey {
+                slot: key.slot,
+                row: key.row.min(EQUALIZER_ROWS - 1),
+            });
+        }
+    }
+    for column in &mut columns {
+        column.sort_by_key(|key| std::cmp::Reverse(key.row));
+    }
+    debug_assert!(columns.iter().all(|column| !column.is_empty()));
+    debug_assert_eq!(
+        columns.iter().map(Vec::len).sum::<usize>(),
+        model.layout.len()
+    );
+    EqualizerLayout { columns }
+});
 
 /// Stateful audio-reactive frame renderer producing a per-key RGB block
 /// (`[R plane][G plane][B plane]`, `led_count` LEDs per plane).
@@ -275,6 +336,8 @@ pub(crate) struct MusicVisualizer {
     treble_env: f32,
     beat_env: f32,
     bands: [f32; SPECTRUM_BANDS],
+    equalizer_levels: [f32; SPECTRUM_BANDS],
+    equalizer_ref_db: f32,
 }
 
 impl Default for MusicVisualizer {
@@ -295,6 +358,8 @@ impl MusicVisualizer {
             treble_env: 0.0,
             beat_env: 0.0,
             bands: [0.0; SPECTRUM_BANDS],
+            equalizer_levels: [0.0; SPECTRUM_BANDS],
+            equalizer_ref_db: -120.0,
         }
     }
 
@@ -326,6 +391,7 @@ impl MusicVisualizer {
         for (band, target) in self.bands.iter_mut().zip(analysis.spectrum.iter()) {
             *band = smooth(*band, *target, dt, 0.03, 0.21);
         }
+        self.update_equalizer(analysis, dt, options.sensitivity_gain());
 
         let energy = self.level_env;
         let brightness = (options.brightness_pct as f32 / 100.0).clamp(0.0, 1.0);
@@ -334,8 +400,13 @@ impl MusicVisualizer {
             + dt * (1.1 + 3.8 * energy + 3.2 * self.bass_env + 2.0 * self.beat_env))
             % std::f32::consts::TAU;
 
-        let gate = (energy + self.beat_env * 0.8 + self.bass_env * 0.4).clamp(0.0, 1.0);
         let mut block = vec![0u8; led_count * 3];
+        if options.style == MusicStyle::Equalizer {
+            self.render_equalizer(&mut block, led_count, brightness);
+            return block;
+        }
+
+        let gate = (energy + self.beat_env * 0.8 + self.bass_env * 0.4).clamp(0.0, 1.0);
         if gate < 0.004 {
             return block;
         }
@@ -347,9 +418,9 @@ impl MusicVisualizer {
                 led as f32 / (led_count - 1) as f32
             };
             let color = match options.style {
-                MusicStyle::Spectrum => self.spectrum_color(pos, energy, brightness),
                 MusicStyle::Pulse => self.pulse_color(pos, energy, brightness),
                 MusicStyle::Wave => self.wave_color(pos, energy, brightness),
+                MusicStyle::Equalizer => unreachable!(),
             };
             block[led] = (color[0].clamp(0.0, 1.0) * 255.0).round() as u8;
             block[led_count + led] = (color[1].clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -358,20 +429,76 @@ impl MusicVisualizer {
         block
     }
 
-    fn spectrum_color(&self, pos: f32, energy: f32, brightness: f32) -> [f32; 3] {
-        let band_pos = pos * (SPECTRUM_BANDS - 1) as f32;
-        let lower = band_pos.floor() as usize;
-        let upper = (lower + 1).min(SPECTRUM_BANDS - 1);
-        let mix = band_pos - lower as f32;
-        let band_value = self.bands[lower] * (1.0 - mix) + self.bands[upper] * mix;
-        let neighbor_boost = self.bands[lower.max(1) - 1].max(self.bands[upper]);
-        let bar = (band_value * 0.85 + neighbor_boost * 0.15).clamp(0.0, 1.0);
-        let value =
-            (bar * (0.72 + 0.28 * energy) + energy * 0.10 + self.beat_env * 0.14).clamp(0.0, 1.0);
-        let hue = (0.58 + pos * 0.72 + self.hue * 0.35) % 1.0;
-        let saturation = (0.9 - self.beat_env * 0.25).clamp(0.0, 1.0);
-        let [r, g, b] = hsv_to_rgb(hue, saturation, value * brightness);
-        [r, g, b]
+    /// Convert the cross-band FFT magnitudes into relative equalizer heights.
+    /// A single shared (tilted) reference preserves the spectral shape instead
+    /// of normalizing each band independently to full height. Sensitivity is
+    /// applied after the reference so it changes bar heights across the same
+    /// relative scale instead of cancelling out in the reference.
+    fn update_equalizer(&mut self, analysis: &AudioAnalysis, dt: f32, sensitivity_gain: f32) {
+        let mut tilted_db = [f32::NEG_INFINITY; SPECTRUM_BANDS];
+        let mut max_db = f32::NEG_INFINITY;
+        for (band, raw) in analysis.raw_spectrum.iter().enumerate() {
+            if *raw > 1e-7 {
+                let db = 20.0 * raw.log10() + band as f32 * EQUALIZER_TILT_DB_PER_BAND;
+                tilted_db[band] = db;
+                max_db = max_db.max(db);
+            }
+        }
+        if max_db.is_finite() {
+            let decayed = self.equalizer_ref_db - EQUALIZER_REF_DECAY_DB_PER_SEC * dt;
+            self.equalizer_ref_db = decayed.max(max_db);
+        } else {
+            self.equalizer_ref_db =
+                (self.equalizer_ref_db - EQUALIZER_SILENCE_REF_DECAY_DB_PER_SEC * dt).max(-120.0);
+        }
+        let floor_db = self.equalizer_ref_db - EQUALIZER_DB_RANGE;
+        let sensitivity_db = 20.0 * sensitivity_gain.max(0.1).log10();
+        for (band, tilted) in tilted_db.iter().enumerate() {
+            let target = if tilted.is_finite() {
+                ((*tilted + sensitivity_db - floor_db) / EQUALIZER_DB_RANGE)
+                    .clamp(0.0, 1.0)
+                    .powf(1.25)
+            } else {
+                0.0
+            };
+            self.equalizer_levels[band] =
+                smooth(self.equalizer_levels[band], target, dt, 0.028, 0.16);
+        }
+    }
+
+    fn render_equalizer(&self, block: &mut [u8], led_count: usize, brightness: f32) {
+        let layout = &*EQUALIZER_LAYOUT;
+        for (column_index, keys) in layout.columns.iter().enumerate() {
+            let level = self.equalizer_levels[column_index].clamp(0.0, 1.0);
+            if level < EQUALIZER_MIN_LEVEL || keys.is_empty() {
+                continue;
+            }
+            // Bars occupy the same 6-row height grid in every column, so
+            // missing physical keys (spacebar/arrow gaps) stay dark instead
+            // of compressing the bar in that column.
+            let scaled = level * EQUALIZER_ROWS as f32;
+            let lit_rows = (scaled.ceil() as usize).clamp(1, EQUALIZER_ROWS);
+            let top_row = EQUALIZER_ROWS - lit_rows;
+            let tip_fraction = (scaled - (lit_rows as f32 - 1.0)).clamp(0.0, 1.0);
+            let mut lit_count = 0usize;
+            let mut tip_row: Option<usize> = None;
+            for key in keys.iter().filter(|key| key.row >= top_row) {
+                lit_count += 1;
+                tip_row = Some(tip_row.map_or(key.row, |row| row.min(key.row)));
+            }
+            let multi_key = lit_count >= 2;
+            for key in keys.iter().filter(|key| key.row >= top_row) {
+                if key.slot >= led_count {
+                    continue;
+                }
+                let is_tip = Some(key.row) == tip_row;
+                let color =
+                    equalizer_key_color(key.row, is_tip, multi_key, tip_fraction, brightness);
+                block[key.slot] = color[0];
+                block[led_count + key.slot] = color[1];
+                block[2 * led_count + key.slot] = color[2];
+            }
+        }
     }
 
     fn pulse_color(&self, pos: f32, energy: f32, brightness: f32) -> [f32; 3] {
@@ -395,6 +522,65 @@ impl MusicVisualizer {
         let [r, g, b] = hsv_to_rgb(hue, saturation, value * brightness);
         [r, g, b]
     }
+}
+
+fn equalizer_key_color(
+    row: usize,
+    is_tip: bool,
+    multi_key: bool,
+    tip_fraction: f32,
+    brightness: f32,
+) -> [u8; 3] {
+    let vertical = (EQUALIZER_ROWS.saturating_sub(1).saturating_sub(row) as f32
+        / (EQUALIZER_ROWS - 1) as f32)
+        .clamp(0.0, 1.0);
+    let mut color = equalizer_ramp(vertical);
+    if is_tip && multi_key {
+        let heat = ((0.14 + 0.36 * tip_fraction) * (0.35 + 0.65 * vertical)).clamp(0.0, 0.6);
+        color = mix_rgb(color, [1.0, 0.90, 0.86], heat);
+    }
+    let scale = 255.0 * brightness.clamp(0.0, 1.0);
+    [
+        (color[0] * scale).round().clamp(0.0, 255.0) as u8,
+        (color[1] * scale).round().clamp(0.0, 255.0) as u8,
+        (color[2] * scale).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+/// Vertical equalizer gradient: deep red on the bottom row, warming through
+/// red-orange and coral to pale warm white at the top row.
+fn equalizer_ramp(t: f32) -> [f32; 3] {
+    const STOPS: [(f32, [f32; 3]); 6] = [
+        (0.00, [1.00, 0.05, 0.03]),
+        (0.22, [1.00, 0.07, 0.035]),
+        (0.46, [1.00, 0.12, 0.06]),
+        (0.68, [1.00, 0.24, 0.16]),
+        (0.86, [1.00, 0.50, 0.42]),
+        (1.00, [1.00, 0.86, 0.80]),
+    ];
+    let t = t.clamp(0.0, 1.0);
+    for index in 1..STOPS.len() {
+        let (t0, c0) = STOPS[index - 1];
+        let (t1, c1) = STOPS[index];
+        if t <= t1 {
+            let k = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            return [
+                c0[0] + (c1[0] - c0[0]) * k,
+                c0[1] + (c1[1] - c0[1]) * k,
+                c0[2] + (c1[2] - c0[2]) * k,
+            ];
+        }
+    }
+    STOPS[STOPS.len() - 1].1
+}
+
+fn mix_rgb(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
+    let amount = amount.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * amount,
+        a[1] + (b[1] - a[1]) * amount,
+        a[2] + (b[2] - a[2]) * amount,
+    ]
 }
 
 fn smooth(current: f32, target: f32, dt: f32, attack_tau: f32, release_tau: f32) -> f32 {
@@ -606,6 +792,205 @@ mod tests {
         let bright_max = frames[0].iter().copied().max().unwrap();
         let dim_max = dim.iter().copied().max().unwrap();
         assert!(dim_max < bright_max, "dim={dim_max} bright={bright_max}");
+    }
+
+    fn rgb_at(block: &[u8], led_count: usize, led: usize) -> [u8; 3] {
+        [
+            block[led],
+            block[led_count + led],
+            block[2 * led_count + led],
+        ]
+    }
+
+    #[test]
+    fn equalizer_layout_uses_all_82_g75_keys_in_16_physical_columns() {
+        let model = ModelSpec::by_id("G75_Pro").unwrap();
+        let layout = &*EQUALIZER_LAYOUT;
+        assert_eq!(layout.columns.len(), 16);
+        let total: usize = layout.columns.iter().map(Vec::len).sum();
+        assert_eq!(total, model.layout.len());
+        assert_eq!(total, 82);
+        let mut slots: Vec<usize> = layout
+            .columns
+            .iter()
+            .flat_map(|column| column.iter().map(|key| key.slot))
+            .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots.len(), 82);
+        for (column_index, column) in layout.columns.iter().enumerate() {
+            assert!(!column.is_empty(), "column {column_index} empty");
+            assert!(
+                column
+                    .iter()
+                    .all(|key| key.slot / EQUALIZER_ROWS == column_index),
+                "key placed in wrong physical column"
+            );
+            assert!(
+                column.windows(2).all(|pair| pair[0].row >= pair[1].row),
+                "column not ordered bottom-up"
+            );
+            assert!(
+                column
+                    .iter()
+                    .all(|key| key.row == key.slot % EQUALIZER_ROWS),
+                "row does not match slot row"
+            );
+        }
+        // Bottom row is slot 5 (left Ctrl); column 8 starts with Fn (slot 53).
+        assert_eq!(layout.columns[0][0].slot, 5);
+        assert_eq!(layout.columns[8][0].slot, 53);
+        // Column 12 only has F12, = and ] on the top three physical rows.
+        assert_eq!(
+            layout.columns[12]
+                .iter()
+                .map(|key| key.row)
+                .collect::<Vec<_>>(),
+            vec![2, 1, 0]
+        );
+    }
+
+    #[test]
+    fn equalizer_keeps_row_grid_across_columns_with_key_gaps() {
+        let mut analysis = AudioAnalysis {
+            level: 1.0,
+            rms: 0.4,
+            ..AudioAnalysis::default()
+        };
+        // Band 0 is strong (full-height reference); bands 2 and 12 are weak
+        // enough to occupy only the bottom two grid rows. Column 2 has keys on
+        // those rows, while column 12 only has keys on rows 0..=2.
+        analysis.raw_spectrum[0] = 0.5;
+        analysis.raw_spectrum[2] = 0.02;
+        analysis.raw_spectrum[12] = 0.006;
+        let options = MusicSyncOptions {
+            style: MusicStyle::Equalizer,
+            sensitivity: 1,
+            brightness_pct: 100,
+        };
+        let mut visualizer = MusicVisualizer::new();
+        let mut block = Vec::new();
+        for step in 0..8 {
+            block = visualizer.render(&analysis, options, 126, step as f64 * 40.0);
+        }
+        // Column 2 lights its bottom two rows (Alt slot 17, X slot 16).
+        assert!(rgb_at(&block, 126, 17)[0] > 100);
+        assert!(rgb_at(&block, 126, 16)[0] > 100);
+        assert_eq!(rgb_at(&block, 126, 15), [0, 0, 0]);
+        // Column 12 (slots 72..=77) must stay dark instead of compressing
+        // the bar upward.
+        for slot in 72..=77 {
+            assert_eq!(
+                rgb_at(&block, 126, slot),
+                [0, 0, 0],
+                "gap column compressed bar into slot {slot}"
+            );
+        }
+
+        // With a full-height signal, column 12 lights its three available keys
+        // (F12 slot 72 row 0, = slot 73 row 1, ] slot 74 row 2), warmest at top.
+        analysis.raw_spectrum[12] = 0.5;
+        for step in 8..16 {
+            block = visualizer.render(&analysis, options, 126, step as f64 * 40.0);
+        }
+        let top = rgb_at(&block, 126, 72);
+        let bottom = rgb_at(&block, 126, 74);
+        assert!(top[1] > 150 && top[2] > 100, "top should be warm: {top:?}");
+        assert!(
+            bottom[0] > 200 && bottom[1] < 80,
+            "bottom row2 should remain red: {bottom:?}"
+        );
+        assert!(top[1] > bottom[1]);
+    }
+
+    #[test]
+    fn equalizer_sensitivity_changes_bar_height() {
+        let mut analysis = AudioAnalysis {
+            level: 1.0,
+            rms: 0.4,
+            ..AudioAnalysis::default()
+        };
+        analysis.raw_spectrum[0] = 0.5;
+        analysis.raw_spectrum[8] = 0.012;
+        let lit_in_column = |sensitivity: u8| {
+            let options = MusicSyncOptions {
+                style: MusicStyle::Equalizer,
+                sensitivity,
+                brightness_pct: 100,
+            };
+            let mut visualizer = MusicVisualizer::new();
+            let mut block = Vec::new();
+            for step in 0..10 {
+                block = visualizer.render(&analysis, options, 126, step as f64 * 40.0);
+            }
+            // Column 8 occupies slots 48..=53.
+            (48..=53)
+                .filter(|slot| rgb_at(&block, 126, *slot)[0] > 0)
+                .count()
+        };
+        let low = lit_in_column(0);
+        let medium = lit_in_column(1);
+        let high = lit_in_column(2);
+        assert!(
+            low < high,
+            "sensitivity had no effect: low={low} medium={medium} high={high}"
+        );
+        assert!(
+            low <= medium && medium <= high,
+            "sensitivity not monotonic: low={low} medium={medium} high={high}"
+        );
+    }
+
+    #[test]
+    fn equalizer_bars_rise_from_bottom_row_with_red_to_white_gradient() {
+        let mut analysis = AudioAnalysis {
+            level: 1.0,
+            rms: 0.4,
+            ..AudioAnalysis::default()
+        };
+        // Band 0 strong => full 6-key bar in column 0 (slots 0..=5).
+        analysis.raw_spectrum[0] = 0.5;
+        // Band 8 much weaker => short bar in column 8 (slots 48..=53).
+        analysis.raw_spectrum[8] = 0.012;
+        let options = MusicSyncOptions {
+            style: MusicStyle::Equalizer,
+            brightness_pct: 100,
+            ..MusicSyncOptions::default()
+        };
+        let mut visualizer = MusicVisualizer::new();
+        let mut block = Vec::new();
+        for step in 0..8 {
+            block = visualizer.render(&analysis, options, 126, step as f64 * 40.0);
+        }
+
+        let bottom = rgb_at(&block, 126, 5);
+        let top = rgb_at(&block, 126, 0);
+        assert!(bottom[0] > 200, "bottom not bright: {bottom:?}");
+        assert!(
+            bottom[1] < 40 && bottom[2] < 40,
+            "bottom row should stay red: {bottom:?}"
+        );
+        assert!(
+            top[1] > 150 && top[2] > 100,
+            "top row should warm toward white: {top:?}"
+        );
+        assert!(
+            top[1] > bottom[1],
+            "gradient did not rise: {top:?} {bottom:?}"
+        );
+
+        // Column 8 has a much smaller relative band value, so only its
+        // bottom two keys (Fn slot 53, comma slot 52) should light.
+        let col8_bottom = rgb_at(&block, 126, 53);
+        let col8_second = rgb_at(&block, 126, 52);
+        let col8_third = rgb_at(&block, 126, 51);
+        assert!(col8_bottom[0] > 100, "col8 bottom dark: {col8_bottom:?}");
+        assert!(col8_second[0] > 100, "col8 second dark: {col8_second:?}");
+        assert_eq!(col8_third, [0, 0, 0], "col8 bar rose too high");
+
+        // Inactive columns and unused LED slots stay dark.
+        assert_eq!(rgb_at(&block, 126, 11), [0, 0, 0]);
+        assert_eq!(rgb_at(&block, 126, 106), [0, 0, 0]);
     }
 
     #[test]

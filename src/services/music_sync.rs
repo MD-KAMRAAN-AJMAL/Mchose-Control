@@ -137,7 +137,7 @@ impl LiveOptions {
 
     fn load(&self) -> MusicSyncOptions {
         let style = match self.style.load(Ordering::Relaxed) {
-            0 => MusicStyle::Spectrum,
+            0 => MusicStyle::Equalizer,
             1 => MusicStyle::Pulse,
             _ => MusicStyle::Wave,
         };
