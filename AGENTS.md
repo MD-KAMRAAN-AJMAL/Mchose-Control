@@ -119,6 +119,10 @@ wired G75 Pro:
   Transient IOKit/USB failures such as `0xE00002ED` (`kIOReturnNotResponding`) during
   `0x08` frames or performance writes trigger one bounded reopen-and-retry; repeated
   failure aborts the session and reports restore status explicitly.
+  App quit is non-blocking: the quit action cancels Music Sync, shows a restoring
+  status, ignores repeated quit presses while restore is in flight, and terminates as
+  soon as the worker reports the result, so the main thread does not freeze while the
+  keyboard restores and stray Cmd+Q repeats cannot reach the next active app.
 - Audio path: `capture-system-or-process-audio` captures the OS default output loopback
   as mono `F32` 48 kHz; `services/audio.rs` runs a 2048-point Hann FFT with 16 log bands,
   adaptive normalization, beat detection, and Equalizer/Pulse/Wave renderers; frames are

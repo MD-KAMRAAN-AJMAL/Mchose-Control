@@ -10,7 +10,8 @@ pub(crate) use keyboard::{
 };
 pub(crate) use music_sync::{
     MUSIC_SYNC_WIRED_ONLY_MESSAGE, MusicSyncProgressSnapshot, MusicSyncSession,
-    music_sync_diagnostic_test, start_music_sync, stop_active_music_sync_blocking,
+    active_music_sync_restore_pending, music_sync_diagnostic_test, request_stop_active_music_sync,
+    start_music_sync, stop_active_music_sync_blocking,
 };
 pub(crate) use receiver::{
     capture_receiver_key_batch, capture_receiver_key_usage,

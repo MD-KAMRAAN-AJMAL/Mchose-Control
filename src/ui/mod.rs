@@ -8,6 +8,7 @@ use gpui::{
     App, Application, Bounds, Context, FontWeight, KeyBinding, Render, TitlebarOptions, Window,
     WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use theme::*;
 
@@ -26,16 +27,53 @@ actions!(
 #[cfg(not(target_os = "macos"))]
 actions!(mchose_control, [QuitApp, CloseAppWindow]);
 
+/// Quit promptly from the UI thread. If Music Sync has lighting writes in
+/// flight, request cancellation, show the restoring state, and terminate on
+/// the main loop once the worker has restored and verified the keyboard
+/// instead of freezing AppKit inside the quit action. Repeated Cmd+Q presses
+/// while restoring are ignored so they cannot reach the next active app once
+/// MCHOSE Control exits.
+fn request_app_quit(cx: &mut App) {
+    static QUIT_RESTORE_PENDING: AtomicBool = AtomicBool::new(false);
+    if QUIT_RESTORE_PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if !crate::services::request_stop_active_music_sync() {
+        cx.quit();
+        return;
+    }
+    for handle in cx.windows() {
+        if let Some(handle) = handle.downcast::<Dashboard>() {
+            let _ = handle.update(cx, |dashboard, _window, cx| {
+                dashboard.begin_quit_restore(cx);
+            });
+        }
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(40))
+                .await;
+            let pending = cx
+                .update(|_| crate::services::active_music_sync_restore_pending())
+                .unwrap_or(false);
+            if !pending {
+                break;
+            }
+        }
+        let _ = cx.update(|cx| {
+            QUIT_RESTORE_PENDING.store(false, Ordering::SeqCst);
+            cx.quit();
+        });
+    })
+    .detach();
+}
+
 /// Install standard platform window-management shortcuts and (on macOS) the
 /// native menu bar. GPUI apps have no menu bar by default, which leaves
 /// Cmd+Q, Cmd+W, Cmd+M, and Cmd+H inert on macOS.
 fn install_native_chrome(cx: &mut App) {
-    cx.on_action(|_: &QuitApp, cx| {
-        if let Some(Err(error)) = crate::services::stop_active_music_sync_blocking() {
-            eprintln!("MCHOSE Control: Music Sync stop error before quit: {error}");
-        }
-        cx.quit();
-    });
+    cx.on_action(|_: &QuitApp, cx| request_app_quit(cx));
     cx.on_action(|_: &CloseAppWindow, cx| {
         if let Some(Err(error)) = crate::services::stop_active_music_sync_blocking() {
             eprintln!("MCHOSE Control: Music Sync stop error before closing window: {error}");
@@ -234,6 +272,7 @@ struct Dashboard {
     music_sync_stopping: bool,
     music_sync_status: OperationStatus,
     music_sync_message: String,
+    quitting: bool,
     _quit_subscription: gpui::Subscription,
 }
 
@@ -288,6 +327,7 @@ impl Dashboard {
             music_sync_stopping: false,
             music_sync_status: OperationStatus::Idle,
             music_sync_message: String::new(),
+            quitting: false,
             _quit_subscription: quit_subscription,
         };
         if has_device {
@@ -336,6 +376,22 @@ impl Dashboard {
         }
         self.music_sync_stopping = false;
         self.music_sync_progress = Default::default();
+    }
+
+    /// Called from the quit action without blocking the main thread. The
+    /// worker finishes restoring the original lighting in the background and
+    /// the app quit poller terminates once it reports the outcome.
+    pub(super) fn begin_quit_restore(&mut self, cx: &mut Context<Self>) {
+        self.quitting = true;
+        if let Some(session) = self.music_sync.as_ref() {
+            session.request_stop();
+        }
+        self.music_sync_stopping = true;
+        self.music_sync_status = OperationStatus::Busy;
+        self.music_sync_message = "Restoring original lighting before quitting…".into();
+        self.control_status = OperationStatus::Busy;
+        self.control_message = "Quitting MCHOSE Control · restoring original lighting…".into();
+        cx.notify();
     }
 
     pub(super) fn set_music_sync_options(
@@ -452,6 +508,18 @@ impl Dashboard {
         if let Some(result) = outcome {
             self.music_sync = None;
             self.music_sync_stopping = false;
+            if self.quitting {
+                if let Err(error) = result {
+                    eprintln!("MCHOSE Control: Music Sync stop error before quit: {error}");
+                }
+                self.music_sync_status = OperationStatus::Busy;
+                self.music_sync_message = "Original lighting restored. Quitting…".into();
+                self.control_status = OperationStatus::Busy;
+                self.control_message = "Quitting MCHOSE Control…".into();
+                self.music_sync_progress = Default::default();
+                cx.notify();
+                return false;
+            }
             match result {
                 Ok(summary) => {
                     self.music_sync_status = OperationStatus::Ok;

@@ -324,18 +324,61 @@ fn early_stop_summary() -> MusicSyncSummary {
     }
 }
 
-/// Request stop on the active Music Sync session and wait until its worker has
-/// restored and verified the keyboard lighting. Does not consume the worker
-/// result. Returns `None` when no session is active or the worker has not
-/// started lighting writes yet. Used by app quit and window-close paths.
-pub(crate) fn stop_active_music_sync_blocking() -> Option<Result<MusicSyncSummary, String>> {
+fn active_music_sync() -> Option<Arc<SharedState>> {
     let weak = {
         let slot = active_music_sync_slot()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         slot.as_ref()?.clone()
     };
-    let shared = weak.upgrade()?;
+    weak.upgrade()
+}
+
+/// Request stop on the active Music Sync session without blocking the caller.
+/// Returns `true` when lighting writes may have reached the keyboard and the
+/// worker has not finished restoring it yet, so callers must wait for
+/// [`active_music_sync_restore_pending`] to become `false` before exiting.
+/// Returns `false` when no session is active, no lighting write has started
+/// (the worker re-checks cancellation before its first write), or the restore
+/// has already completed.
+pub(crate) fn request_stop_active_music_sync() -> bool {
+    let Some(shared) = active_music_sync() else {
+        return false;
+    };
+    shared.cancel.store(true, Ordering::SeqCst);
+    if shared.phase.load(Ordering::SeqCst) == 0 {
+        return false;
+    }
+    let outcome = shared
+        .outcome
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    outcome.is_none()
+}
+
+/// Non-blocking check used by the app quit path: `true` while a Music Sync
+/// worker still needs to finish restoring the keyboard after cancellation.
+pub(crate) fn active_music_sync_restore_pending() -> bool {
+    let Some(shared) = active_music_sync() else {
+        return false;
+    };
+    if shared.phase.load(Ordering::SeqCst) == 0 {
+        return false;
+    }
+    let outcome = shared
+        .outcome
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    outcome.is_none()
+}
+
+/// Request stop on the active Music Sync session and wait until its worker has
+/// restored and verified the keyboard lighting. Does not consume the worker
+/// result. Returns `None` when no session is active or the worker has not
+/// started lighting writes yet. Used by window-close and app-termination
+/// paths that must not exit mid-session.
+pub(crate) fn stop_active_music_sync_blocking() -> Option<Result<MusicSyncSummary, String>> {
+    let shared = active_music_sync()?;
     shared.cancel.store(true, Ordering::SeqCst);
     if shared.phase.load(Ordering::SeqCst) == 0 {
         // No lighting write has started; the worker re-checks `cancel` before
