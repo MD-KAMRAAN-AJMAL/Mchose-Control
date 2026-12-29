@@ -1,6 +1,6 @@
 # MCHOSE Control — Project Handbook for AI Agents
 
-> Last updated: 2026-12-25
+> Last updated: 2026-12-29
 >
 > This file is the A-to-Z handoff for anyone (human or AI) continuing work on this
 > repository. Read it before changing protocol code, hardware-test code, or the UI.
@@ -83,6 +83,21 @@ A→B (HID usage `0x05` captured), macro playback (probe macro typed `b` in a fr
 field), lighting-effect change, per-key RGB change, and all reads. Verified over the
 2.4 GHz dongle: remap A→B (HID usage `0x05` captured) and macro playback (probe macro
 typed `b`). Every write test restored and verified the original blocks. See §8.
+
+**Wired timing & Mac-mode policy (2026-12-29):** wired feature reads now poll
+`get_feature_report` every 4 ms within the 160 ms reply window instead of sleeping a
+fixed 160 ms; the two-matching-stable-reply and echo/stale/length checks are unchanged.
+Wired post-write readbacks use `read_until_matches` (12 ms poll, 900 ms timeout) instead
+of fixed 350 ms sleeps, while the intentional ≥1.2 s `send_config_payload` write throttle
+remains. Live G75 Pro revalidation on 2026-12-29: `--probe-wired` ~0.45 s total;
+guarded `--test-rgb` ~3.69 s with original restore verified. Receiver timing changes
+(single wake/perf warm-up, no redundant wake in `read_secondary_state`, macro read helper
+reuse) are not live-tested because no 2.4 GHz dongle was attached. Only Default Layer
+(layer 0) key/macro assignments force `macSwitch = 0` (and key bindings only when the
+key actually changes); Fn/Fn2 assignments preserve Mac mode, matching the existing
+wired behavior (Fn/Fn2 Mac-mode independence is not live-verified). Lighting,
+brightness, speed and multicolor operations preserve `macSwitch` on G75 Pro and group-B
+models (unit-tested). See §6.1, §8, §9.
 
 **Remaining focus:** keep wired-macro/remap and multi-model verification boundaries
 accurate; verify non-G75 models physically before claiming support for them; Bluetooth
@@ -341,14 +356,17 @@ this G75 Pro). The multi-model framing follows MchoseHub's per-model schema
   models (`G87_V2`, `G98_Pro`, `G98_V2`, `UT98`, `Z75`, `Z75S`).
 - Payload is 519 bytes, sent as a 520-byte report with report ID prefix (padding zeros
   after payload).
-- Read request: 7-byte header + zero padding. Wait ~160 ms, then `get_feature_report`
-  (520 bytes), require echo of the 7-byte header, reject stale replies whose data starts
-  with the request’s first 4 bytes, and require two matching stable reads. The expected
-  data length comes from the active model.
+- Read request: 7-byte header + zero padding. `send_feature_report` starts the query,
+  then `get_feature_report` (520 bytes) is polled every 4 ms within a 160 ms reply window
+  until a reply arrives; require echo of the 7-byte header, reject stale replies whose
+  data starts with the request’s first 4 bytes, and require two matching stable reads
+  across up to 6 attempts. The expected data length comes from the active model.
 - Writes are throttled to at least **1.2 s** between config payloads, matching the
   community warning that faster consecutive writes may stall the channel.
 - Wired writes are followed by full-block readback and rollback verification in
-  `services/keyboard.rs` (`modify_verified_block` and friends).
+  `services/keyboard.rs` (`modify_verified_block` and friends). Readbacks poll via
+  `read_until_matches` (12 ms interval, 900 ms timeout) instead of sleeping a fixed
+  350 ms; echo/stale/length/stable read validation still applies.
 
 Observed/used read/write block headers and sizes:
 
@@ -775,10 +793,14 @@ Key facts extracted:
   rather than G75 Pro constants. Write readback/rollback and receiver ACK/settle remain
   in place; wired throttle stays ≥1.2 s.
 - **`macSwitch` handling and rollback:** `macSwitch` is `model.perf_mac_switch` (27 on
-  most models, 4 on group B). `set_key_mapping` (wired and receiver) and
-  `write_macros_and_assign` (wired and receiver) force it to `0` where applicable and
-  now restore the original key layer on a mode-switch/verify failure with verification;
-  `write_macros_and_assign` also rolls back the macro table and performance block.
+  most models, 4 on group B). Only Layer 0 (`layer_requires_windows_custom_mode`)
+  key/macro assignments force it to `0` (key mappings only when the key actually
+  changed); Fn/Fn2 assignments preserve Mac mode and receiver macro assignment reads
+  perf as a channel warm-up without mutating it. Lighting/brightness/speed/multicolor
+  operations never alter `macSwitch` (regression tests cover G75 Pro and group-B G87 V2).
+  A mode-switch/verify failure restores and verifies the original key layer;
+  `write_macros_and_assign` also rolls back the macro table and (Layer 0) performance
+  block.
 - **Wired macro upload (C-1 fail-closed):** it requires a stable read of the existing
   table through M HUB's `0x82` getMacro header before writing, merges drafts, verifies
   readback through the same read, captures key-layer/performance blocks, and rolls back
@@ -792,16 +814,37 @@ Key facts extracted:
   canvas, key mapping, performance modes and an unverified notice on Overview when
   `!verified`. No non-G75 model has been physically tested.
 
+### Dependency and toolchain update (2026-12-29)
+
+- Upgraded `gpui 0.2.2 -> 0.3.0` and added direct `gpui_platform 0.3.0`;
+  `src/ui/mod.rs` now uses `gpui_platform::application()`, `Menu { disabled: false }`,
+  and `TaskExt::detach_and_log_err`. This requires a current stable Rust toolchain
+  (validated locally with `rustc 1.101.0`; `rustc 1.95.0` failed compiling
+  `gpui-macros 0.3.0` on unstable `trim_prefix_suffix`). CI uses
+  `dtolnay/rust-toolchain@stable`. The upgrade removed the old
+  `taffy 0.9 -> grid 0.18` and `rustybuzz 0.14`/`async-std` advisory dependencies from
+  the graph.
+- `cargo update` refreshed the remaining graph within `Cargo.toml` constraints.
+  In `site/`, `npm audit` reports 0 vulnerabilities; only major upgrades
+  (`typescript 7.1.2`, `@types/node 26.6.12`) are available and were not applied.
+- OSV scan of `Cargo.lock` still reports 5 unmaintained advisories, none with a fixed
+  version available: `ttf-parser 0.25.1` (RUSTSEC-2026-0192, used by `gpui 0.3.0` on all
+  targets) and Linux-only `zbus_names 4.3.5` / `zvariant 5.15.1` /
+  `zvariant_derive 5.15.1` via `zbus 5.19.1` in `gpui_platform_linux`/accesskit/ashpd
+  (RUSTSEC-2026-0370/0371/0372). `paste 1.0.15` (RUSTSEC-2024-0436) remains in
+  `Cargo.lock` via the optional/unused `image -> ravif -> rav1e` graph; `cargo tree`
+  confirms it is not selected for macOS, Windows, or Linux builds.
+
 ### Resolved investigation notes
 
 - **Root cause of earlier wireless remap/macro failures:** G75 Pro firmware ignores
   Layer 0 custom bindings and macros while `macSwitch` (`perf[27]`) is non-zero; captured
   devices were in Mac mode (`macSwitch = 2`). Forcing `perf[27] = 0` (Windows/Custom
   mode) and verifying the write makes remaps and macro playback take effect physically
-  on both dongle and Bluetooth. Production `set_key_mapping` (receiver and wired) and
-  `write_macros_and_assign` (receiver) already force `macSwitch = 0`. Note that a
-  non-zero `macSwitch` (Mac mode) intentionally disables Layer 0 custom bindings until
-  Windows/Custom mode is active.
+  on both dongle and Bluetooth. Production Layer 0 `set_key_mapping` (receiver and
+  wired) and Layer 0 `write_macros_and_assign` force `macSwitch = 0`; Fn/Fn2 assignments
+  and lighting operations preserve Mac mode. Note that a non-zero `macSwitch` (Mac mode)
+  intentionally disables Layer 0 custom bindings until Windows/Custom mode is active.
 - **Earlier failure logs:** `/tmp/mchose-receiver-slot-test.txt` and older macro logs
   recorded failures from before the corrected guarded sequence (verified `macSwitch=0`,
   settled readback, fresh-handle check, proper input-report parsing). Those old conclusions
@@ -849,8 +892,15 @@ Key facts extracted:
    physical Windows machines, wired/Bluetooth on Windows, and the latest Device
    overview card visual recheck remain unverified. Linux runtime is unverified.
 
-### Current live testing notes (as of 2026-12-25)
+### Current live testing notes (as of 2026-12-29)
 
+- **Wired timing revalidation (2026-12-29, physical wired G75 Pro):** `--probe-wired`
+  read all blocks stably in ~0.45 s total; guarded `--test-rgb` passed in 3.69 s
+  (custom-mode write/verify 0.07 s; RGB and performance writes each ~1.2 s due to the
+  intentional throttle) and restored originals exactly. `--test-brightness` refused its
+  safety check because the keyboard’s current steady-mode brightness was 1 rather than
+  the test’s expected 2 (the guard behaved as designed). Receiver timing changes were
+  not live-tested; no 2.4 GHz dongle was attached.
 - **Windows 11 ARM64 VM validation (2026-12-25, physical G75 Pro 2.4 GHz dongle
   passed through):** cross-built native ARM64 release binary (static MSVC CRT, GUI
   subsystem) and Inno Setup 6.7.4 installer installed, hash-verified, listed the
@@ -905,7 +955,9 @@ Key facts extracted:
   restored.
 - Wireless writes stop/rollback on first ACK/verify failure. Write throttle on wired is
   ≥1.2 s; reference uses ≥1.5 s between sections. Receiver ACK is per packet and does not
-  guarantee commit; allow settle/readback retries.
+  guarantee commit; allow settle/readback retries. Wired read polling (4 ms inside a
+  160 ms window) and readback polling (`read_until_matches`, 12 ms / 900 ms) must keep
+  the echo/stale/length/two-matching-stable-reply checks and the write throttle intact.
 - **Never assume keyboard input reports are 8 bytes.** 2.4 GHz dongle keyboard
   collections deliver standard reports as 8 bytes (`[modifier, 0, key1..key6]`);
   Bluetooth LE keyboard collections deliver the same report as 9 bytes prefixed with
@@ -936,12 +988,13 @@ Key facts extracted:
   keep action refresh/state and queued/running state race-safe.
 - **`macSwitch` (`model.perf_mac_switch`: 27 on most models, 4 on group B) gates Layer 0
   custom bindings/macros.** Verified live on G75 Pro: `macSwitch = 2` (Mac mode) ignores
-  Layer 0 remaps and macros; `0` (Windows/Custom mode) activates them. Production
-  `set_key_mapping` (wireless and wired) and receiver/wired `write_macros_and_assign`
-  force `macSwitch = 0`. Do not assume a remap or macro will fire physically while
-  `macSwitch` is non-zero. Keep the write + mode switch in the verified
-  transaction/rollback path; on mode-switch failure the original key layer is restored
-  and rollback failures are reported loudly.
+  Layer 0 remaps and macros; `0` (Windows/Custom mode) activates them. Production Layer 0
+  `set_key_mapping` (wireless and wired, only when the key changed) and Layer 0
+  `write_macros_and_assign` (wired and receiver) force `macSwitch = 0`; Fn/Fn2
+  assignments and lighting ops leave it unchanged. Do not assume a remap or macro will
+  fire physically while `macSwitch` is non-zero. Keep the write + mode switch in the
+  verified transaction/rollback path; on mode-switch failure the original key layer is
+  restored and rollback failures are reported loudly.
 - `README.md`, `src/protocol/receiver.rs` comments, and `research/macro-profile-support.md`
   were updated to reflect the verified 2026-12-18 wireless remap/macro results. Keep
   them consistent with repeated live evidence rather than older failure logs.

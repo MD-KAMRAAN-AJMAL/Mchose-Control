@@ -31,12 +31,15 @@ pub(crate) fn read_vendor_macro_table(
     read_vendor_block_with_header(device, &WIRED_MACRO_READ_HEADER, length)
 }
 
+const REPLY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(4);
+const REPLY_WINDOW: std::time::Duration = std::time::Duration::from_millis(160);
+
 fn read_vendor_block_with_header(
     device: &hidapi::HidDevice,
     header: &[u8],
     length: usize,
 ) -> Result<Vec<u8>, String> {
-    use std::{thread::sleep, time::Duration};
+    use std::{thread::sleep, time::Instant};
     if header.len() < 7 || header.len() > 64 {
         return Err(format!(
             "Unsupported wired feature read header length {}.",
@@ -52,20 +55,33 @@ fn read_vendor_block_with_header(
         device
             .send_feature_report(&request)
             .map_err(|error| format!("query send failed: {error}"))?;
-        sleep(Duration::from_millis(160));
-        let mut response = vec![0u8; 520];
-        response[0] = report;
-        let n = device
-            .get_feature_report(&mut response)
-            .map_err(|error| format!("query read failed: {error}"))?;
-        if n < 8 + length || response[0] != report || response[1..8] != header[..7] {
-            continue;
+        // Poll for the reply instead of sleeping a fixed 160 ms up front. The
+        // keyboard normally answers in ~15-30 ms; waiting the full window on
+        // every read made a full sync several times slower than necessary.
+        let deadline = Instant::now() + REPLY_WINDOW;
+        let mut data = None;
+        loop {
+            let mut response = vec![0u8; 520];
+            response[0] = report;
+            let n = device
+                .get_feature_report(&mut response)
+                .map_err(|error| format!("query read failed: {error}"))?;
+            if n >= 8 + length && response[0] == report && response[1..8] == header[..7] {
+                let candidate = response[8..8 + length].to_vec();
+                let stale = candidate.len() >= 4 && candidate[..4] == header[..4];
+                if !stale {
+                    data = Some(candidate);
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            sleep(REPLY_POLL_INTERVAL);
         }
-        let data = response[8..8 + length].to_vec();
-        let stale = data.len() >= 4 && data[..4] == header[..4];
-        if stale {
+        let Some(data) = data else {
             continue;
-        }
+        };
         if previous.as_ref() == Some(&data) {
             return Ok(data);
         }

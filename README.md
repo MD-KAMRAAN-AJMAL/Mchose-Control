@@ -77,7 +77,7 @@ The registry covers **18 MCHOSE keyboards** sharing the BY/wired feature-report 
 
 > Only the **G75 Pro** has been tested on physical hardware. The other 17 models are generated from reference schema data and labeled unverified in the app. Hardware-test reports and PRs are welcome — see [`research/multi-model-support.md`](research/multi-model-support.md).
 
-> **Layer 0 remaps & macros:** G75 Pro firmware ignores Layer 0 custom bindings and macros in Mac mode (`macSwitch != 0`). Applying a Layer 0 remap, macro assignment, or the Mac Cmd/Option preset automatically switches to Windows / Custom mode (`macSwitch = 0`), verifies the write, and restores the original layer on failure.
+> **Layer 0 remaps & macros:** G75 Pro firmware ignores Layer 0 custom bindings and macros in Mac mode (`macSwitch != 0`). Applying a Layer 0 remap, macro assignment, or the Mac Cmd/Option preset automatically switches to Windows / Custom mode (`macSwitch = 0`), verifies the write, and restores the original layer on failure. Fn/Fn2 assignments and lighting changes leave Mac mode unchanged.
 
 > **Out of scope:** Firmware updates, onboard profile switching, and multi-device lighting sync.
 
@@ -162,7 +162,7 @@ An AUR package (`mchose-control-bin`) will be published once AUR registration re
 
 ## Building from Source
 
-Requires [Rust](https://rustup.rs/) (edition 2024 toolchain). MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](https://github.com/ruabmbua/hidapi-rs) for HID communication.
+Requires a current stable [Rust](https://rustup.rs/) toolchain (edition 2024; validated with Rust 1.101.0). MCHOSE Control uses [GPUI](https://gpui.rs) for native rendering and [hidapi](https://github.com/ruabmbua/hidapi-rs) for HID communication.
 
 **Platform status:** macOS is tested locally on physical G75 Pro hardware. Windows ARM64 was validated in a Windows 11 ARM64 VM with a passed-through G75 Pro dongle. Linux and physical x86_64 Windows runtime are unverified here, though CI builds all targets.
 

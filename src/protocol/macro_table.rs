@@ -122,7 +122,10 @@ pub(crate) fn decode_macro_table(raw: &[u8]) -> Result<Vec<MacroSequence>, Strin
             .map_err(|_| format!("Macro entry {index} name is not valid UTF-8."))?
             .to_owned();
         let mut events = Vec::with_capacity((length - 1 - name_len) / ENTRY_SIZE);
-        for bytes in raw[address + 1 + name_len..address + length].chunks_exact(ENTRY_SIZE) {
+        for bytes in raw[address + 1 + name_len..address + length]
+            .as_chunks::<ENTRY_SIZE>()
+            .0
+        {
             let event_type = (bytes[0] >> 4) & 0x07;
             if event_type > 2 {
                 return Err(format!(

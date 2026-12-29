@@ -5,7 +5,7 @@ mod theme;
 
 use crate::device::{DeviceSummary, scan_devices};
 use gpui::{
-    App, Application, Bounds, Context, FontWeight, KeyBinding, Render, TitlebarOptions, Window,
+    App, Bounds, Context, FontWeight, KeyBinding, Render, TaskExt, TitlebarOptions, Window,
     WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use std::time::Duration;
@@ -61,6 +61,7 @@ fn install_native_chrome(cx: &mut App) {
         cx.set_menus(vec![
             Menu {
                 name: "MCHOSE Control".into(),
+                disabled: false,
                 items: vec![
                     MenuItem::os_submenu("Services", SystemMenuType::Services),
                     MenuItem::separator(),
@@ -72,6 +73,7 @@ fn install_native_chrome(cx: &mut App) {
             },
             Menu {
                 name: "Window".into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action("Minimize", MinimizeAppWindow),
                     MenuItem::action("Close Window", CloseAppWindow),
@@ -108,7 +110,7 @@ fn open_dashboard(cx: &mut App, devices: Vec<DeviceSummary>) {
             dashboard
         },
     )
-    .expect("open MCHOSE Control window");
+    .detach_and_log_err(cx);
 }
 
 /// Locate the bundled app logo across macOS `.app` bundles, portable
@@ -801,7 +803,7 @@ impl Render for Dashboard {
 }
 
 pub(crate) fn launch(devices: Vec<DeviceSummary>) {
-    let app = Application::new();
+    let app = gpui_platform::application();
     app.on_reopen(|cx| {
         cx.activate(true);
         open_dashboard(cx, scan_devices());

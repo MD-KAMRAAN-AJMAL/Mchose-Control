@@ -120,6 +120,13 @@ pub(crate) fn coalesce_perf_ops(queue: &mut Vec<PerfOp>, op: PerfOp) {
     }
 }
 
+/// Layer 0 custom bindings and macros only execute while the keyboard is out
+/// of Mac mode (`macSwitch = 0`) on the verified G75 Pro firmware. Fn/Fn2
+/// layers are independent of that gate, so assigning them preserves Mac mode.
+pub(super) fn layer_requires_windows_custom_mode(layer: u8) -> bool {
+    layer == 0
+}
+
 pub(crate) fn validate_perf_op(op: PerfOp) -> Result<(), String> {
     let model = active_model();
     match op {
@@ -689,7 +696,7 @@ impl KeyboardService {
             )?;
 
             let mut verified_perf = None;
-            if layer == 0 {
+            if layer_requires_windows_custom_mode(layer) && key_changed {
                 match modify_verified_block(
                     device,
                     PERFORMANCE_READ,
@@ -1191,7 +1198,7 @@ impl KeyboardService {
         let original_keys = read_vendor_block(&device, key_header, key_len)?;
 
         // Capture original performance block if layer 0 (for macSwitch)
-        let original_perf = if layer == 0 {
+        let original_perf = if layer_requires_windows_custom_mode(layer) {
             let perf = read_vendor_block(&device, PERFORMANCE_READ, perf_len)?;
             validate_performance_block(&perf)?;
             Some(perf)
@@ -1208,11 +1215,13 @@ impl KeyboardService {
             macro_touched = true;
             send_macro_block(&device, &encoded)?;
             // Verify macro table readback through the same 0x82 getMacro read.
-            let macro_readback = read_vendor_macro_table(&device, 512)
-                .map_err(|error| format!("Could not verify macro table readback: {error}"))?;
             let mut expected_macros = vec![0u8; 512];
             expected_macros[..encoded.len().min(512)]
                 .copy_from_slice(&encoded[..encoded.len().min(512)]);
+            let macro_readback = read_until_matches(&expected_macros, || {
+                read_vendor_macro_table(&device, 512)
+                    .map_err(|error| format!("Could not verify macro table readback: {error}"))
+            })?;
             if macro_readback != expected_macros {
                 let first_diff = macro_readback
                     .iter()
@@ -1243,7 +1252,7 @@ impl KeyboardService {
             )?;
 
             // If layer 0, ensure macSwitch = 0 for Layer 0 macros to execute
-            if layer == 0
+            if layer_requires_windows_custom_mode(layer)
                 && let Some(perf) = &original_perf
                 && perf[mac_switch] != 0
             {
@@ -1302,13 +1311,14 @@ impl KeyboardService {
             }
             if macro_touched
                 && let Err(error) = send_macro_block(&device, &original_macros).and_then(|_| {
-                    read_vendor_macro_table(&device, 512).and_then(|readback| {
-                        if readback == original_macros {
-                            Ok(())
-                        } else {
-                            Err("Macro table restore differed from captured data.".into())
-                        }
-                    })
+                    read_until_matches(&original_macros, || read_vendor_macro_table(&device, 512))
+                        .and_then(|readback| {
+                            if readback == original_macros {
+                                Ok(())
+                            } else {
+                                Err("Macro table restore differed from captured data.".into())
+                            }
+                        })
                 })
             {
                 rollback_errors.push(format!("macro table: {error}"));
@@ -1502,10 +1512,11 @@ impl KeyboardService {
                 original_perf.clone()
             };
             let write = send_rgb_block(device, &updated_rgb);
-            if write.is_ok() {
-                std::thread::sleep(std::time::Duration::from_millis(350));
-            }
-            let verify = write.and_then(|_| read_vendor_block(device, rgb_header, rgb_len));
+            let verify = write.and_then(|_| {
+                read_until_matches(&updated_rgb, || {
+                    read_vendor_block(device, rgb_header, rgb_len)
+                })
+            });
             if matches!(verify, Ok(ref value) if value == &updated_rgb) {
                 return Ok(SnapshotPatch {
                     performance: Some(verified_perf),
@@ -1515,17 +1526,18 @@ impl KeyboardService {
             }
 
             let restore_rgb = send_rgb_block(device, &original_rgb);
-            if restore_rgb.is_ok() {
-                std::thread::sleep(std::time::Duration::from_millis(350));
-            }
-            let rgb_restored =
-                restore_rgb.and_then(|_| read_vendor_block(device, rgb_header, rgb_len));
+            let rgb_restored = restore_rgb.and_then(|_| {
+                read_until_matches(&original_rgb, || {
+                    read_vendor_block(device, rgb_header, rgb_len)
+                })
+            });
             let perf_restored = if updated_perf != original_perf {
                 let restore = send_performance_block(device, &original_perf);
-                if restore.is_ok() {
-                    std::thread::sleep(std::time::Duration::from_millis(350));
-                }
-                restore.and_then(|_| read_vendor_block(device, PERFORMANCE_READ, perf_len))
+                restore.and_then(|_| {
+                    read_until_matches(&original_perf, || {
+                        read_vendor_block(device, PERFORMANCE_READ, perf_len)
+                    })
+                })
             } else {
                 Ok(original_perf.clone())
             };
@@ -1601,6 +1613,30 @@ fn modify_performance(
     })
 }
 
+const READBACK_VERIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(900);
+const READBACK_VERIFY_POLL: std::time::Duration = std::time::Duration::from_millis(12);
+
+/// Poll a readback until it matches the block just written (or the timeout
+/// expires), instead of sleeping a fixed 350 ms before the first verify read.
+/// The keyboard normally reflects a committed write almost immediately, so
+/// this removes hundreds of milliseconds from every config write while still
+/// tolerating firmware that needs a little time to apply the change.
+fn read_until_matches(
+    expected: &[u8],
+    mut read: impl FnMut() -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    let deadline = std::time::Instant::now() + READBACK_VERIFY_TIMEOUT;
+    loop {
+        let result = read();
+        if matches!(&result, Ok(value) if value == expected)
+            || std::time::Instant::now() >= deadline
+        {
+            return result;
+        }
+        std::thread::sleep(READBACK_VERIFY_POLL);
+    }
+}
+
 fn write_vendor_block_verified(
     device: &hidapi::HidDevice,
     header: [u8; 7],
@@ -1609,12 +1645,9 @@ fn write_vendor_block_verified(
     write: impl Fn(&hidapi::HidDevice, &[u8]) -> Result<(), String>,
     label: &str,
 ) -> Result<(), String> {
-    use std::{thread::sleep, time::Duration};
     let write_result = write(device, block);
-    if write_result.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let readback = write_result.and_then(|_| read_vendor_block(device, header, length));
+    let readback = write_result
+        .and_then(|_| read_until_matches(block, || read_vendor_block(device, header, length)));
     match readback {
         Ok(value) if value == block => Ok(()),
         Ok(_) => Err(format!(
@@ -1650,7 +1683,6 @@ fn modify_verified_block_from(
     write: impl Fn(&hidapi::HidDevice, &[u8]) -> Result<(), String>,
     label: &str,
 ) -> Result<Vec<u8>, String> {
-    use std::{thread::sleep, time::Duration};
     validate(original)?;
     let mut updated = original.to_vec();
     mutate(&mut updated)?;
@@ -1658,18 +1690,14 @@ fn modify_verified_block_from(
         return Ok(updated);
     }
     let write_result = write(device, &updated);
-    if write_result.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let readback = write_result.and_then(|_| read_vendor_block(device, header, length));
+    let readback = write_result
+        .and_then(|_| read_until_matches(&updated, || read_vendor_block(device, header, length)));
     if matches!(&readback, Ok(value) if value == &updated) {
         return Ok(updated);
     }
     let restore_write = write(device, original);
-    if restore_write.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let restoration = restore_write.and_then(|_| read_vendor_block(device, header, length));
+    let restoration = restore_write
+        .and_then(|_| read_until_matches(original, || read_vendor_block(device, header, length)));
     match restoration {
         Ok(value) if value == original => Err(format!(
             "{label} readback failed ({readback:?}); saved block restored and verified."
@@ -1984,10 +2012,7 @@ fn probe_mhub_commands() -> Result<String, String> {
 }
 
 fn rgb_write_test() -> Result<String, String> {
-    use std::{
-        thread::sleep,
-        time::{Duration, Instant},
-    };
+    use std::time::Instant;
     let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
     let (_api, device, label) = open_wired_device()?;
     let model = active_model();
@@ -2026,18 +2051,18 @@ fn rgb_write_test() -> Result<String, String> {
     if perf_changed {
         let mode_write_started = Instant::now();
         let mode_write = send_performance_block(&device, &changed_perf);
-        if mode_write.is_ok() {
-            sleep(Duration::from_millis(350));
-        }
-        let mode_readback =
-            mode_write.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, perf_len));
+        let mode_readback = mode_write.and_then(|_| {
+            read_until_matches(&changed_perf, || {
+                read_vendor_block(&device, PERFORMANCE_READ, perf_len)
+            })
+        });
         if !matches!(&mode_readback, Ok(value) if value == &changed_perf) {
             let restore = send_performance_block(&device, &original_perf);
-            if restore.is_ok() {
-                sleep(Duration::from_millis(350));
-            }
-            let restored =
-                restore.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, perf_len));
+            let restored = restore.and_then(|_| {
+                read_until_matches(&original_perf, || {
+                    read_vendor_block(&device, PERFORMANCE_READ, perf_len)
+                })
+            });
             return Err(format!(
                 "Could not verify custom mode update; RGB was not written. Readback: {mode_readback:?}; original performance restore: {}.",
                 if matches!(&restored, Ok(value) if value == &original_perf) {
@@ -2063,10 +2088,11 @@ fn rgb_write_test() -> Result<String, String> {
     changed_rgb[2 * led_count + index] = 0;
     let rgb_write_started = Instant::now();
     let rgb_write = send_rgb_block(&device, &changed_rgb);
-    if rgb_write.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let rgb_readback = rgb_write.and_then(|_| read_vendor_block(&device, rgb_header, rgb_len));
+    let rgb_readback = rgb_write.and_then(|_| {
+        read_until_matches(&changed_rgb, || {
+            read_vendor_block(&device, rgb_header, rgb_len)
+        })
+    });
     let rgb_verified = matches!(&rgb_readback, Ok(value) if value == &changed_rgb);
     report.push(format!(
         "LED {index} green write/readback: {:.2}s · {}",
@@ -2076,10 +2102,11 @@ fn rgb_write_test() -> Result<String, String> {
 
     let restore_rgb_started = Instant::now();
     let restore_rgb = send_rgb_block(&device, &original_rgb);
-    if restore_rgb.is_ok() {
-        sleep(Duration::from_millis(350));
-    }
-    let restored_rgb = restore_rgb.and_then(|_| read_vendor_block(&device, rgb_header, rgb_len));
+    let restored_rgb = restore_rgb.and_then(|_| {
+        read_until_matches(&original_rgb, || {
+            read_vendor_block(&device, rgb_header, rgb_len)
+        })
+    });
     report.push(format!(
         "Original RGB restore/readback: {:.2}s · {}",
         restore_rgb_started.elapsed().as_secs_f64(),
@@ -2093,10 +2120,11 @@ fn rgb_write_test() -> Result<String, String> {
     let restore_perf_started = Instant::now();
     let restored_perf = if perf_changed {
         let restore_perf = send_performance_block(&device, &original_perf);
-        if restore_perf.is_ok() {
-            sleep(Duration::from_millis(350));
-        }
-        restore_perf.and_then(|_| read_vendor_block(&device, PERFORMANCE_READ, perf_len))
+        restore_perf.and_then(|_| {
+            read_until_matches(&original_perf, || {
+                read_vendor_block(&device, PERFORMANCE_READ, perf_len)
+            })
+        })
     } else {
         read_vendor_block(&device, PERFORMANCE_READ, perf_len)
     };
@@ -2129,7 +2157,6 @@ fn rgb_write_test() -> Result<String, String> {
 }
 
 fn brightness_write_test() -> Result<String, String> {
-    use std::{thread::sleep, time::Duration};
     let _transaction = DEVICE_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -2163,10 +2190,9 @@ fn brightness_write_test() -> Result<String, String> {
 
     let first_write = send_performance_block(&device, &changed);
     let changed_readback = match &first_write {
-        Ok(()) => {
-            sleep(Duration::from_millis(350));
+        Ok(()) => read_until_matches(&changed, || {
             read_vendor_block(&device, PERFORMANCE_READ, perf_len)
-        }
+        }),
         Err(error) => Err(error.clone()),
     };
     let changed_verified = matches!(&changed_readback, Ok(readback) if readback == &changed);
@@ -2181,13 +2207,11 @@ fn brightness_write_test() -> Result<String, String> {
         Err(error) => format!("Temporary write/readback failed ({error}); restoring snapshot."),
     });
 
-    sleep(Duration::from_millis(1200));
     let restore_write = send_performance_block(&device, &original);
     let restored = match &restore_write {
-        Ok(()) => {
-            sleep(Duration::from_millis(350));
+        Ok(()) => read_until_matches(&original, || {
             read_vendor_block(&device, PERFORMANCE_READ, perf_len)
-        }
+        }),
         Err(error) => Err(error.clone()),
     };
     match &restored {
@@ -2365,6 +2389,51 @@ mod tests {
                 PerfOp::LightingBrightness(5),
             ]
         );
+    }
+
+    #[test]
+    fn lighting_ops_preserve_mac_switch_for_default_and_group_b_models() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for product in [None, Some("MCHOSE G87 V2")] {
+            crate::model::reset_active();
+            if let Some(product) = product {
+                assert!(crate::model::apply_product_string(product).is_some());
+            }
+            let model = crate::model::active();
+            let mut perf = vec![0u8; model.perf_len];
+            perf[model.perf_len - 2..].copy_from_slice(&model.perf_fix);
+            perf[model.perf_mac_switch] = model.mac_switch_on;
+            perf[model.perf_light_mode] = 1;
+
+            for op in [
+                PerfOp::LightingMode(2),
+                PerfOp::LightingBrightness(5),
+                PerfOp::LightingSpeed(3),
+                PerfOp::LightingMulticolor(true),
+            ] {
+                apply_perf_op_to_block(&mut perf, op).unwrap();
+                assert_eq!(
+                    perf[model.perf_mac_switch], model.mac_switch_on,
+                    "lighting op {op:?} must leave macSwitch untouched on {}",
+                    model.display_name
+                );
+            }
+
+            apply_perf_op_to_block(&mut perf, PerfOp::MacMode(false)).unwrap();
+            assert_eq!(perf[model.perf_mac_switch], 0);
+            apply_perf_op_to_block(&mut perf, PerfOp::MacMode(true)).unwrap();
+            assert_eq!(perf[model.perf_mac_switch], model.mac_switch_on);
+        }
+        crate::model::reset_active();
+    }
+
+    #[test]
+    fn only_default_layer_bindings_require_windows_custom_mode() {
+        assert!(layer_requires_windows_custom_mode(0));
+        assert!(!layer_requires_windows_custom_mode(1));
+        assert!(!layer_requires_windows_custom_mode(2));
     }
 
     #[test]

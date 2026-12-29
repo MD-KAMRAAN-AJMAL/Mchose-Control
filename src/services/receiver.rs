@@ -110,9 +110,8 @@ pub(crate) fn read_macro_raw() -> Result<String, String> {
     )?;
     let mut output = vec![
         label,
-        format!(
-            "Read-only receiver macro query (page-0 request 0x43; accepted reply 0x43); no configuration writes sent."
-        ),
+        "Read-only receiver macro query (page-0 request 0x43; accepted reply 0x43); no configuration writes sent."
+            .to_string(),
         format!(
             "Wake reads: battery packets {}, performance packets {}.",
             wake_battery.packets.len(),
@@ -1026,11 +1025,15 @@ pub(crate) fn read_key_layers() -> Result<String, String> {
             continue;
         }
         let populated = bytes[..key_len]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|value| **value != [0, 0, 0, 0])
             .count();
         let a_slots = bytes[..key_len]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .filter(|(_, value)| **value == [0, 0, 0, 4])
             .map(|(index, _)| index.to_string())
@@ -1079,8 +1082,23 @@ pub(crate) fn write_macros_and_assign(
     let key_len = model.key_table_len;
     let perf_len = model.perf_len;
     let mac_switch = model.perf_mac_switch;
-    let original_macros = read_complete_macro_table(&device)?;
-    let original_perf = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
+    // Only Layer 0 assignments need the performance block (for the macSwitch
+    // gate). Fn/Fn2 assignments leave Mac mode untouched and skip the perf
+    // write; a single perf read still warms the channel before the macro read.
+    let original_perf = if super::keyboard::layer_requires_windows_custom_mode(layer) {
+        Some(read_assembled(
+            &device,
+            PERFORMANCE_READ,
+            perf_len,
+            "performance",
+        )?)
+    } else {
+        let _ = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
+        None
+    };
+    // The initial wake read already confirmed the receiver is awake; avoid a
+    // second wake + performance warm-up read before the macro table read.
+    let original_macros = read_complete_macro_table_awake(&device)?;
     let original_keys = read_key_layer_table(&device, layer)?;
     let mut macros = crate::protocol::decode_macro_table(&original_macros)?;
     for draft in drafts {
@@ -1111,7 +1129,7 @@ pub(crate) fn write_macros_and_assign(
         macro_touched = true;
         write_macro_table(&device, &updated_macros)?;
         settle_receiver_write();
-        let macro_readback = read_complete_macro_table(&device)?;
+        let macro_readback = read_complete_macro_table_awake(&device)?;
         let mut expected_macros = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
         expected_macros[..updated_macros.len()].copy_from_slice(&updated_macros);
         if macro_readback != expected_macros {
@@ -1139,8 +1157,10 @@ pub(crate) fn write_macros_and_assign(
         let key_readback = read_key_layer_table(&device, layer)?;
         if key_readback[..key_len] != updated_keys {
             let differing_record = key_readback[..key_len]
-                .chunks_exact(4)
-                .zip(updated_keys.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(updated_keys.as_chunks::<4>().0.iter())
                 .enumerate()
                 .find(|(_, (actual, expected))| actual != expected);
             return Err(differing_record
@@ -1152,8 +1172,13 @@ pub(crate) fn write_macros_and_assign(
                 .unwrap_or_else(|| "Macro key assignment did not match the key-layer readback.".into()));
         }
 
-        // G75 Pro firmware ignores Layer 0 custom bindings/macros while macSwitch != 0.
-        if original_perf[mac_switch] != 0 {
+        // G75 Pro firmware ignores Layer 0 custom bindings/macros while
+        // macSwitch != 0. Only a Default Layer assignment requires switching
+        // out of Mac mode; Fn/Fn2 assignments preserve Mac mode.
+        if super::keyboard::layer_requires_windows_custom_mode(layer)
+            && let Some(original_perf) = &original_perf
+            && original_perf[mac_switch] != 0
+        {
             perf_touched = true;
             let mut updated_perf = original_perf.clone();
             updated_perf[mac_switch] = 0;
@@ -1172,11 +1197,12 @@ pub(crate) fn write_macros_and_assign(
     if let Err(operation_error) = operation {
         let mut rollback_errors = Vec::new();
         if perf_touched
+            && let Some(original_perf) = &original_perf
             && let Err(error) = (|| -> Result<(), String> {
-                write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &original_perf)?;
+                write_receiver_packets(&device, PERFORMANCE_WRITE, 0, original_perf)?;
                 settle_receiver_write();
                 let readback = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-                if readback == original_perf {
+                if readback == *original_perf {
                     Ok(())
                 } else {
                     Err("Performance block restore differed from the captured data.".into())
@@ -1204,7 +1230,7 @@ pub(crate) fn write_macros_and_assign(
             && let Err(error) = (|| -> Result<(), String> {
                 write_macro_table(&device, &original_macros)?;
                 settle_receiver_write();
-                let readback = read_complete_macro_table(&device)?;
+                let readback = read_complete_macro_table_awake(&device)?;
                 if readback == original_macros {
                     Ok(())
                 } else {
@@ -1340,12 +1366,14 @@ pub(crate) fn test_macro_playback() -> Result<String, String> {
         let perf_len = model.perf_len;
         let key_len = model.key_table_len;
         let perf_backup = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-        let macro_backup = read_complete_macro_table(&device)?;
+        let macro_backup = read_complete_macro_table_awake(&device)?;
         let key_backup = read_key_layer_table(&device, 0)?;
         let a_slots = key_backup[..key_len]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
-            .filter(|(_, record)| *record == [0, 0, 0, 4])
+            .filter(|(_, record)| **record == [0, 0, 0, 4])
             .map(|(slot, _)| slot)
             .collect::<Vec<_>>();
         if a_slots.len() != 1 {
@@ -1458,9 +1486,11 @@ pub(crate) fn test_receiver_key_sync() -> Result<String, String> {
             layers.push(read_key_layer_table(&device, layer)?);
         }
         let a_slots = layers[0][..key_len]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
-            .filter(|(_, record)| *record == [0, 0, 0, 4])
+            .filter(|(_, record)| **record == [0, 0, 0, 4])
             .map(|(slot, _)| slot)
             .collect::<Vec<_>>();
         if a_slots.len() != 1 {
@@ -1569,9 +1599,11 @@ pub(crate) fn test_receiver_key_slot() -> Result<String, String> {
         let layer = 0;
         let key_backup = read_key_layer_table(&device, layer)?;
         let a_slots = key_backup[..key_len]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
-            .filter(|(_, record)| *record == [0, 0, 0, 4])
+            .filter(|(_, record)| **record == [0, 0, 0, 4])
             .map(|(slot, _)| slot)
             .collect::<Vec<_>>();
         if a_slots.len() != 1 {
@@ -1910,7 +1942,8 @@ fn restore_receiver_macro_key_and_perf(
     let perf_len = model.perf_len;
     write_macro_table(&device, macro_backup)?;
     settle_receiver_write();
-    let macro_readback = read_complete_macro_table(&device)?;
+    let _ = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
+    let macro_readback = read_complete_macro_table_awake(&device)?;
     if macro_readback != macro_backup {
         return Err("Restored macro table differs from its captured data.".into());
     }
@@ -2000,21 +2033,29 @@ pub(crate) fn read_state_summary() -> Result<String, String> {
             .raw_layers
             .iter()
             .map(|layer| layer[..key_len]
-                .chunks_exact(4)
-                .filter(|record| *record != [0, 0, 0, 0])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|record| **record != [0, 0, 0, 0])
                 .count())
             .sum::<usize>(),
         snapshot.raw_layers[0][..key_len]
-            .chunks_exact(4)
-            .filter(|record| *record != [0, 0, 0, 0])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|record| **record != [0, 0, 0, 0])
             .count(),
         snapshot.raw_layers[1][..key_len]
-            .chunks_exact(4)
-            .filter(|record| *record != [0, 0, 0, 0])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|record| **record != [0, 0, 0, 0])
             .count(),
         snapshot.raw_layers[2][..key_len]
-            .chunks_exact(4)
-            .filter(|record| *record != [0, 0, 0, 0])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|record| **record != [0, 0, 0, 0])
             .count(),
         snapshot.device_macro_names,
     ))
@@ -2040,8 +2081,8 @@ pub(super) fn read_secondary_state() -> Result<SecondarySnapshot, String> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     crate::device::with_receiver(|device, _| {
-        // Keep the receiver awake (signature already resolved during Stage 1).
-        let _ = wake_receiver(device)?;
+        // Stage 1 already woke the receiver and resolved its signature. Each
+        // read retries with a wake if the keyboard went back to sleep.
         let model = active_model();
         let mut layers = Vec::with_capacity(3);
         for layer in 0..3 {
@@ -2233,7 +2274,7 @@ pub(super) fn set_key_mapping(
             &format!("Key slot {index}"),
         )?;
         let mut verified_perf = None;
-        if layer == 0 {
+        if super::keyboard::layer_requires_windows_custom_mode(layer) && key_changed {
             match ensure_windows_custom_mode(device) {
                 Ok(perf) => verified_perf = Some(perf),
                 Err(error) => {
@@ -3025,14 +3066,6 @@ fn read_complete_macro_table_once(device: &hidapi::HidDevice) -> Result<Vec<u8>,
 
 fn read_complete_macro_table_awake(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
     with_receiver_read_retry(device, || read_complete_macro_table_once(device))
-}
-
-fn read_complete_macro_table(device: &hidapi::HidDevice) -> Result<Vec<u8>, String> {
-    with_receiver_read_retry(device, || {
-        wake_receiver(device)?;
-        let _ = read_receiver_payload(device, PERFORMANCE_READ)?;
-        read_complete_macro_table_once(device)
-    })
 }
 
 fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>, String> {

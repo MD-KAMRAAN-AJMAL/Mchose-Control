@@ -5,6 +5,17 @@
 > execute physically over both the 2.4 GHz dongle and Bluetooth LE once performance byte
 > `perf[27]` (`macSwitch`) is set to `0` (Windows/Custom mode); captured devices had been
 > in Mac mode (`2`). See the final section for the verified results and logs.
+>
+> **Update 2026-12-29:** The `macSwitch = 0` requirement is scoped to Layer 0 (Default
+> Layer) assignments. Fn/Fn2 key/macro assignments now skip the performance write (the
+> receiver still does one perf warm-up read), so they preserve Mac mode, matching the
+> existing wired behavior. Lighting, brightness, speed and multicolor changes already
+> preserved `macSwitch`; unit tests now lock that in for G75 Pro and group-B G87 V2.
+> Fn/Fn2 Mac-mode independence is inferred from the Layer 0 gate and existing wired
+> behavior; it was not live-tested on hardware. Wired reads/readbacks now poll rather
+> than sleep fixed intervals (probe ~0.45 s, guarded RGB test ~3.69 s on 2026-12-29);
+> receiver timing changes were not live-tested because no dongle was attached. GPUI was
+> updated to 0.3.0 on Rust 1.101.0.
 
 ## Wired USB-C
 

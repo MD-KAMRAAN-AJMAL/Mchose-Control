@@ -1097,6 +1097,20 @@ pub(in crate::ui) fn render(this: &Dashboard, cx: &mut Context<Dashboard>) -> gp
                 .child(library_card)
                 .when_some(editor_card, |row, card| row.child(card)),
         )
+        .when(
+            this.selected_layer == 0
+                && this
+                    .device_state
+                    .as_ref()
+                    .is_some_and(|state| state.mac_mode_active),
+            |page| {
+                page.child(Dashboard::notice(
+                    "Mac mode pauses Default Layer macros. Saving a Default Layer macro switches to Windows / Custom mode; Fn and Fn2 assignments leave Mac mode unchanged.",
+                    AMBER,
+                    AMBER_SURFACE,
+                ))
+            },
+        )
         .child(assign_card)
         .when(!this.library_message.is_empty(), |page| {
             page.child(
