@@ -1,0 +1,334 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build and publish (e.g. v1.0.0). Leave empty to build artifacts without publishing."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Verify source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Verify release tag matches Cargo.toml version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$REF_TYPE" != "tag" && -z "$INPUT_TAG" ]]; then
+            echo "Not publishing a tagged release; skipping tag/version check."
+            exit 0
+          fi
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not determine package version from Cargo.toml"
+            exit 1
+          fi
+          if [[ "$RELEASE_TAG" != "v$version" ]]; then
+            echo "::error::Release tag '$RELEASE_TAG' does not match Cargo.toml version 'v$version'"
+            exit 1
+          fi
+          echo "Release tag $RELEASE_TAG matches Cargo.toml version $version."
+
+      - name: Install Linux dependencies
+        uses: ./.github/actions/linux-deps
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+
+      - name: Verify generated model data is current
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 scripts/generate_models.py
+          cargo fmt --all
+          python3 site/scripts/generate-web-data.py
+          git diff --exit-code
+
+      - name: Validate shell scripts
+        run: |
+          sh -n install.sh
+          bash -n scripts/bundle-macos.sh scripts/publish-aur.sh packaging/macos/create-dmg.sh packaging/aur/PKGBUILD
+
+  package:
+    name: Package ${{ matrix.name }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-latest
+            kind: macos
+            artifact: mchose-control-macos-arm64
+            files: |
+              release/mchose-control-macos-arm64.zip
+              release/mchose-control-macos-arm64.dmg
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            kind: linux
+            artifact: mchose-control-linux-x86_64
+            asset: mchose-control-linux-x86_64.tar.gz
+            files: release/mchose-control-linux-x86_64.tar.gz
+          - name: Linux aarch64
+            os: ubuntu-24.04-arm
+            kind: linux
+            artifact: mchose-control-linux-aarch64
+            asset: mchose-control-linux-aarch64.tar.gz
+            files: release/mchose-control-linux-aarch64.tar.gz
+          - name: Windows x86_64
+            os: windows-latest
+            kind: windows
+            target: x86_64-pc-windows-msvc
+            installer_arch: x86_64
+            artifact: mchose-control-windows-x86_64
+            files: |
+              release/mchose-control-windows-x86_64.zip
+              release/mchose-control-windows-x86_64-setup.exe
+          - name: Windows ARM64
+            os: windows-11-arm
+            kind: windows
+            target: aarch64-pc-windows-msvc
+            installer_arch: arm64
+            artifact: mchose-control-windows-arm64
+            files: |
+              release/mchose-control-windows-arm64.zip
+              release/mchose-control-windows-arm64-setup.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Linux dependencies
+        if: matrix.kind == 'linux'
+        uses: ./.github/actions/linux-deps
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Add Windows Rust target
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Validate Windows PowerShell scripts
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          foreach ($script in @("packaging/windows/build-installer.ps1", "packaging/windows/sign.ps1")) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $script),
+              [ref]$tokens,
+              [ref]$errors
+            )
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_ }
+              exit 1
+            }
+          }
+
+      - name: Run tests
+        run: cargo test --locked --all-targets
+
+      - name: Build, sign, and package macOS app
+        if: matrix.kind == 'macos'
+        run: |
+          ./scripts/bundle-macos.sh
+          codesign --verify --deep --strict "dist/MCHOSE Control.app"
+          ./packaging/macos/create-dmg.sh
+          mkdir -p release
+          ditto -c -k --keepParent "dist/MCHOSE Control.app" "release/mchose-control-macos-arm64.zip"
+          cp "dist/MCHOSE Control.dmg" "release/mchose-control-macos-arm64.dmg"
+
+      - name: Build and package Linux
+        if: matrix.kind == 'linux'
+        run: |
+          cargo build --release --locked
+          stage="release/${{ matrix.artifact }}"
+          mkdir -p "$stage"
+          cp target/release/mchose-control "$stage/"
+          cp assets/logo.png "$stage/"
+          cp packaging/linux/99-mchose-control.rules "$stage/"
+          cp README.md LICENSE "$stage/"
+          test -x "$stage/mchose-control"
+          tar -czf "release/${{ matrix.asset }}" -C release "${{ matrix.artifact }}"
+          tar -tzf "release/${{ matrix.asset }}"
+
+      - name: Build and stage Windows
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          $built = "target/${{ matrix.target }}/release/mchose-control.exe"
+          if (-not (Test-Path $built)) {
+            throw "Missing built executable: $built"
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($built)
+          $imports = [System.Text.Encoding]::ASCII.GetString($bytes)
+          if ($imports.Contains("VCRUNTIME140")) {
+            throw "Built executable still depends on VCRUNTIME140; static CRT configuration is not active."
+          }
+          $stage = "release/${{ matrix.artifact }}"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $built "$stage/mchose-control.exe" -Force
+          Copy-Item "assets/logo.png" "$stage/"
+          Copy-Item "assets/AppIcon.ico" "$stage/"
+          Copy-Item "README.md", "LICENSE" "$stage/"
+
+      - name: Sign Windows executable
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        env:
+          WINDOWS_PFX_CERTIFICATE: ${{ secrets.WINDOWS_PFX_CERTIFICATE }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: ./packaging/windows/sign.ps1 -Path "release/${{ matrix.artifact }}/mchose-control.exe"
+
+      - name: Archive Windows portable build
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          $stage = "release/${{ matrix.artifact }}"
+          Compress-Archive -Path $stage -DestinationPath "release/${{ matrix.artifact }}.zip" -Force
+
+      - name: Build Windows installer
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          $candidates = @()
+          if (${env:ProgramFiles(x86)}) {
+            $candidates += (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe")
+          }
+          if ($env:ProgramFiles) {
+            $candidates += (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          }
+          $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          }
+          ./packaging/windows/build-installer.ps1 -Arch ${{ matrix.installer_arch }}
+
+      - name: Sign Windows installer
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        env:
+          WINDOWS_PFX_CERTIFICATE: ${{ secrets.WINDOWS_PFX_CERTIFICATE }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: ./packaging/windows/sign.ps1 -Path "release/mchose-control-windows-${{ matrix.installer_arch }}-setup.exe"
+
+      - name: Verify Windows package outputs
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          $expected = @(
+            "release/${{ matrix.artifact }}.zip",
+            "release/mchose-control-windows-${{ matrix.installer_arch }}-setup.exe"
+          )
+          foreach ($path in $expected) {
+            if (-not (Test-Path $path) -or (Get-Item $path).Length -eq 0) {
+              throw "Missing or empty package output: $path"
+            }
+          }
+
+      - name: Upload packaged artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  release:
+    name: Publish release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Download packaged artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Verify release assets
+        run: |
+          expected=(
+            mchose-control-macos-arm64.zip
+            mchose-control-macos-arm64.dmg
+            mchose-control-linux-x86_64.tar.gz
+            mchose-control-linux-aarch64.tar.gz
+            mchose-control-windows-x86_64.zip
+            mchose-control-windows-arm64.zip
+            mchose-control-windows-x86_64-setup.exe
+            mchose-control-windows-arm64-setup.exe
+          )
+          for asset in "${expected[@]}"; do
+            if [[ ! -s "dist-artifacts/$asset" ]]; then
+              echo "::error::Missing or empty release asset: $asset"
+              exit 1
+            fi
+          done
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist-artifacts
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "dist-artifacts/*"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: dist-artifacts/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true

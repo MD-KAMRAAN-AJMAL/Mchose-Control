@@ -1,0 +1,17 @@
+name: Install Linux build dependencies
+description: Install pkg-config, fontconfig, xkbcommon, Wayland/X11, and udev development packages required to build and test GPUI on Linux.
+
+runs:
+  using: composite
+  steps:
+    - name: Install apt packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y \
+          pkg-config libfontconfig1-dev libfreetype6-dev \
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+          libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev \
+          libxcb-shape0-dev libxcb-xkb-dev libxcb-render0-dev \
+          libxcb-render-util0-dev libxcb-icccm4-dev libxcb-image0-dev \
+          libxcb-keysyms1-dev libxcb-util-dev libx11-dev libudev-dev

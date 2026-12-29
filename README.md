@@ -10,6 +10,7 @@ Configure lighting, per-key RGB, key layers, macros, polling rate, sleep timeout
 
 A free, open-source **MCHOSE HUB / M HUB alternative** for macOS, Linux, and Windows.
 
+[![CI](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/actions/workflows/ci.yml/badge.svg)](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Built with Rust](https://img.shields.io/badge/rust-edition%202024-orange.svg)
 ![UI: GPUI](https://img.shields.io/badge/ui-GPUI-1f6feb.svg)
@@ -85,7 +86,7 @@ The registry covers **18 MCHOSE keyboards** sharing the BY/wired feature-report 
 
 ## Installation
 
-Prebuilt downloads are on the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page.
+Prebuilt downloads are on the [Releases](https://github.com/MD-KAMRAAN-AJMAL/Mchose-Control/releases) page. Each tagged release also publishes `SHA256SUMS.txt` and GitHub build provenance attestations (`gh attestation verify <file> -R MD-KAMRAAN-AJMAL/Mchose-Control`).
 
 ### macOS (Apple Silicon)
 
@@ -276,6 +277,11 @@ Built with Inno Setup 6.3+ (ARM64 requires 6.3+). Stage files in `release/mchose
 CI signs the executable and installer via [`packaging/windows/sign.ps1`](packaging/windows/sign.ps1) when `WINDOWS_PFX_CERTIFICATE` and `WINDOWS_PFX_PASSWORD` are configured.
 
 </details>
+
+### CI & Releases
+
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pull requests and pushes to `main`: formatting, Clippy, generated-code drift checks, tests on Linux x86_64/aarch64, macOS arm64, and Windows x86_64/ARM64, web diagnostics typecheck/tests/build, a RustSec audit, and dependency review on pull requests.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on `v*` tag pushes (or a manual dispatch with an existing tag): it verifies the tag matches `Cargo.toml`, tests and packages every platform, signs Windows binaries when the signing secrets are configured, publishes `SHA256SUMS.txt`, and attaches GitHub build provenance attestations. Manual dispatches without a tag build downloadable artifacts without publishing a release.
 
 ---
 

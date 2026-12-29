@@ -11,3 +11,5 @@
 /research/hub-asar-inventory.json
 /research/hub-asar-extract-evidence.json
 /research/web-driver-analysis.json
+__pycache__/
+*.pyc
