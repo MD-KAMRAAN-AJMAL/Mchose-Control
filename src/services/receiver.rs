@@ -20,10 +20,13 @@ static RECEIVER_TRANSACTION: Mutex<()> = Mutex::new(());
 /// arrive too soon after the previous one.
 static RECEIVER_LAST_WRITE: Mutex<Option<Instant>> = Mutex::new(None);
 const WRITE_GAP: Duration = Duration::from_millis(1200);
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
+/// First-packet response window for a dongle read. An awake G75 Pro answers
+/// within a few milliseconds; a sleeping keyboard is silent, so a shorter
+/// window fails fast and lets the caller re-wake/retry instead of stalling.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 const RETRY_ATTEMPTS: usize = 40;
 const RETRY_GAP: Duration = Duration::from_millis(150);
-const RETRY_WINDOW: Duration = Duration::from_secs(2);
+const RETRY_WINDOW: Duration = Duration::from_secs(1);
 const RETRY_IDLE: Duration = Duration::from_millis(180);
 const RETRY_TOTAL: Duration = Duration::from_secs(20);
 /// Bluetooth HID drops packets when the keyboard bursts a multi-packet reply.
@@ -119,7 +122,7 @@ pub(crate) fn read_macro_raw() -> Result<String, String> {
         ),
     ];
     let Some(total) = result.count else {
-        output.push("No matching macro response arrived within 5 seconds.".into());
+        output.push("No matching macro response arrived in the read window.".into());
         if !result.observed_reports.is_empty() {
             output.push(format!(
                 "Raw reports received during the macro query: {:02x?}",
@@ -1073,184 +1076,188 @@ pub(crate) fn write_macros_and_assign(
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    let _ = wake_receiver(&device)?;
-    let model = active_model();
-    if key_slot >= model.key_records {
-        return Err("Invalid layer, key slot, or macro playback mode.".into());
-    }
-    let key_len = model.key_table_len;
-    let perf_len = model.perf_len;
-    let mac_switch = model.perf_mac_switch;
-    // Only Layer 0 assignments need the performance block (for the macSwitch
-    // gate). Fn/Fn2 assignments leave Mac mode untouched and skip the perf
-    // write; a single perf read still warms the channel before the macro read.
-    let original_perf = if super::keyboard::layer_requires_windows_custom_mode(layer) {
-        Some(read_assembled(
-            &device,
-            PERFORMANCE_READ,
-            perf_len,
-            "performance",
-        )?)
-    } else {
-        let _ = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-        None
-    };
-    // The initial wake read already confirmed the receiver is awake; avoid a
-    // second wake + performance warm-up read before the macro table read.
-    let original_macros = read_complete_macro_table_awake(&device)?;
-    let original_keys = read_key_layer_table(&device, layer)?;
-    let mut macros = crate::protocol::decode_macro_table(&original_macros)?;
-    for draft in drafts {
-        let sequence = local_macro_to_sequence(draft)?;
-        if let Some(existing) = macros.iter_mut().find(|item| item.name == sequence.name) {
-            *existing = sequence;
+    crate::device::with_receiver(|device, _| {
+        let _ = wake_receiver(device)?;
+        let model = active_model();
+        if key_slot >= model.key_records {
+            return Err("Invalid layer, key slot, or macro playback mode.".into());
+        }
+        let key_len = model.key_table_len;
+        let perf_len = model.perf_len;
+        let mac_switch = model.perf_mac_switch;
+        // Only Layer 0 assignments need the performance block (for the macSwitch
+        // gate). Fn/Fn2 assignments leave Mac mode untouched and skip the perf
+        // write; a single perf read still warms the channel before the macro read.
+        let original_perf = if super::keyboard::layer_requires_windows_custom_mode(layer) {
+            Some(read_assembled(
+                device,
+                PERFORMANCE_READ,
+                perf_len,
+                "performance",
+            )?)
         } else {
-            macros.push(sequence);
+            let _ = read_assembled(device, PERFORMANCE_READ, perf_len, "performance")?;
+            None
+        };
+        // The initial wake read already confirmed the receiver is awake; avoid a
+        // second wake + performance warm-up read before the macro table read.
+        let original_macros = read_complete_macro_table_awake(device)?;
+        let original_keys = read_key_layer_table(device, layer)?;
+        let mut macros = crate::protocol::decode_macro_table(&original_macros)?;
+        for draft in drafts {
+            let sequence = local_macro_to_sequence(draft)?;
+            if let Some(existing) = macros.iter_mut().find(|item| item.name == sequence.name) {
+                *existing = sequence;
+            } else {
+                macros.push(sequence);
+            }
         }
-    }
-    let macro_index = macros
-        .iter()
-        .position(|item| item.name == selected_name)
-        .ok_or_else(|| format!("Macro '{selected_name}' is not in the local library."))?;
-    let updated_macros = crate::protocol::encode_macro_table(&macros)?;
-    let mut updated_keys = original_keys[..key_len].to_vec();
-    let offset = key_slot * 4;
-    let macro_index = u8::try_from(macro_index)
-        .map_err(|_| "Receiver macro index exceeds the one-byte key record limit.")?;
-    let assignment = crate::protocol::receiver_macro_key_record(macro_index, mode)?;
-    updated_keys[offset..offset + 4].copy_from_slice(&assignment);
-    let key_write = key_write_payload(&updated_keys)?;
+        let macro_index = macros
+            .iter()
+            .position(|item| item.name == selected_name)
+            .ok_or_else(|| format!("Macro '{selected_name}' is not in the local library."))?;
+        let updated_macros = crate::protocol::encode_macro_table(&macros)?;
+        let mut updated_keys = original_keys[..key_len].to_vec();
+        let offset = key_slot * 4;
+        let macro_index = u8::try_from(macro_index)
+            .map_err(|_| "Receiver macro index exceeds the one-byte key record limit.")?;
+        let assignment = crate::protocol::receiver_macro_key_record(macro_index, mode)?;
+        updated_keys[offset..offset + 4].copy_from_slice(&assignment);
+        let key_write = key_write_payload(&updated_keys)?;
 
-    let mut macro_touched = false;
-    let mut keys_touched = false;
-    let mut perf_touched = false;
-    let operation: Result<(), String> = (|| {
-        macro_touched = true;
-        write_macro_table(&device, &updated_macros)?;
-        settle_receiver_write();
-        let macro_readback = read_complete_macro_table_awake(&device)?;
-        let mut expected_macros = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
-        expected_macros[..updated_macros.len()].copy_from_slice(&updated_macros);
-        if macro_readback != expected_macros {
-            let first_difference = macro_readback
-                .iter()
-                .zip(expected_macros.iter())
-                .position(|(actual, expected)| actual != expected);
-            let (offset, expected, actual) = first_difference
-                .map(|offset| {
-                    (
-                        offset,
-                        expected_macros.get(offset).copied().unwrap_or(0),
-                        macro_readback.get(offset).copied().unwrap_or(0),
-                    )
-                })
-                .unwrap_or((usize::MAX, 0, 0));
-            return Err(format!(
-                "Macro table readback differed at offset {offset}: expected 0x{expected:02X}, received 0x{actual:02X}."
-            ));
-        }
+        let mut macro_touched = false;
+        let mut keys_touched = false;
+        let mut perf_touched = false;
+        let operation: Result<(), String> = (|| {
+            macro_touched = true;
+            write_macro_table(device, &updated_macros)?;
+            settle_receiver_write();
+            let macro_readback = read_complete_macro_table_awake(device)?;
+            let mut expected_macros = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
+            expected_macros[..updated_macros.len()].copy_from_slice(&updated_macros);
+            if macro_readback != expected_macros {
+                let first_difference = macro_readback
+                    .iter()
+                    .zip(expected_macros.iter())
+                    .position(|(actual, expected)| actual != expected);
+                let (offset, expected, actual) = first_difference
+                    .map(|offset| {
+                        (
+                            offset,
+                            expected_macros.get(offset).copied().unwrap_or(0),
+                            macro_readback.get(offset).copied().unwrap_or(0),
+                        )
+                    })
+                    .unwrap_or((usize::MAX, 0, 0));
+                return Err(format!(
+                    "Macro table readback differed at offset {offset}: expected 0x{expected:02X}, received 0x{actual:02X}."
+                ));
+            }
 
-        keys_touched = true;
-        write_key_layer(&device, layer, &key_write)?;
-        settle_receiver_write();
-        let key_readback = read_key_layer_table(&device, layer)?;
-        if key_readback[..key_len] != updated_keys {
-            let differing_record = key_readback[..key_len]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(updated_keys.as_chunks::<4>().0.iter())
-                .enumerate()
-                .find(|(_, (actual, expected))| actual != expected);
-            return Err(differing_record
+            keys_touched = true;
+            write_key_layer(device, layer, &key_write)?;
+            settle_receiver_write();
+            let key_readback = read_key_layer_table(device, layer)?;
+            if key_readback[..key_len] != updated_keys {
+                let differing_record = key_readback[..key_len]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(updated_keys.as_chunks::<4>().0.iter())
+                    .enumerate()
+                    .find(|(_, (actual, expected))| actual != expected);
+                return Err(differing_record
                 .map(|(slot, (actual, expected))| {
                     format!(
                         "Macro key assignment readback differed at slot {slot}: expected {expected:02x?}, received {actual:02x?}."
                     )
                 })
                 .unwrap_or_else(|| "Macro key assignment did not match the key-layer readback.".into()));
-        }
-
-        // G75 Pro firmware ignores Layer 0 custom bindings/macros while
-        // macSwitch != 0. Only a Default Layer assignment requires switching
-        // out of Mac mode; Fn/Fn2 assignments preserve Mac mode.
-        if super::keyboard::layer_requires_windows_custom_mode(layer)
-            && let Some(original_perf) = &original_perf
-            && original_perf[mac_switch] != 0
-        {
-            perf_touched = true;
-            let mut updated_perf = original_perf.clone();
-            updated_perf[mac_switch] = 0;
-            write_receiver_packets(&device, PERFORMANCE_WRITE, 0, &updated_perf)?;
-            settle_receiver_write();
-            let perf_readback = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-            if perf_readback != updated_perf {
-                return Err(
-                    "Switching out of Mac mode to activate macros could not be verified.".into(),
-                );
             }
-        }
-        Ok(())
-    })();
 
-    if let Err(operation_error) = operation {
-        let mut rollback_errors = Vec::new();
-        if perf_touched
-            && let Some(original_perf) = &original_perf
-            && let Err(error) = (|| -> Result<(), String> {
-                write_receiver_packets(&device, PERFORMANCE_WRITE, 0, original_perf)?;
+            // G75 Pro firmware ignores Layer 0 custom bindings/macros while
+            // macSwitch != 0. Only a Default Layer assignment requires switching
+            // out of Mac mode; Fn/Fn2 assignments preserve Mac mode.
+            if super::keyboard::layer_requires_windows_custom_mode(layer)
+                && let Some(original_perf) = &original_perf
+                && original_perf[mac_switch] != 0
+            {
+                perf_touched = true;
+                let mut updated_perf = original_perf.clone();
+                updated_perf[mac_switch] = 0;
+                write_receiver_packets(device, PERFORMANCE_WRITE, 0, &updated_perf)?;
                 settle_receiver_write();
-                let readback = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-                if readback == *original_perf {
-                    Ok(())
-                } else {
-                    Err("Performance block restore differed from the captured data.".into())
+                let perf_readback =
+                    read_assembled(device, PERFORMANCE_READ, perf_len, "performance")?;
+                if perf_readback != updated_perf {
+                    return Err(
+                        "Switching out of Mac mode to activate macros could not be verified."
+                            .into(),
+                    );
                 }
-            })()
-        {
-            rollback_errors.push(format!("performance: {error}"));
-        }
-        if keys_touched {
-            let backup = key_write_payload(&original_keys[..key_len])?;
-            if let Err(error) = (|| -> Result<(), String> {
-                write_key_layer(&device, layer, &backup)?;
-                settle_receiver_write();
-                let readback = read_key_layer_table(&device, layer)?;
-                if readback[..key_len] == original_keys[..key_len] {
-                    Ok(())
-                } else {
-                    Err("Key-layer restore differed from the captured table.".into())
-                }
-            })() {
-                rollback_errors.push(format!("key map: {error}"));
             }
-        }
-        if macro_touched
-            && let Err(error) = (|| -> Result<(), String> {
-                write_macro_table(&device, &original_macros)?;
-                settle_receiver_write();
-                let readback = read_complete_macro_table_awake(&device)?;
-                if readback == original_macros {
-                    Ok(())
-                } else {
-                    Err("Macro restore differed from the captured table.".into())
+            Ok(())
+        })();
+
+        if let Err(operation_error) = operation {
+            let mut rollback_errors = Vec::new();
+            if perf_touched
+                && let Some(original_perf) = &original_perf
+                && let Err(error) = (|| -> Result<(), String> {
+                    write_receiver_packets(device, PERFORMANCE_WRITE, 0, original_perf)?;
+                    settle_receiver_write();
+                    let readback =
+                        read_assembled(device, PERFORMANCE_READ, perf_len, "performance")?;
+                    if readback == *original_perf {
+                        Ok(())
+                    } else {
+                        Err("Performance block restore differed from the captured data.".into())
+                    }
+                })()
+            {
+                rollback_errors.push(format!("performance: {error}"));
+            }
+            if keys_touched {
+                let backup = key_write_payload(&original_keys[..key_len])?;
+                if let Err(error) = (|| -> Result<(), String> {
+                    write_key_layer(device, layer, &backup)?;
+                    settle_receiver_write();
+                    let readback = read_key_layer_table(device, layer)?;
+                    if readback[..key_len] == original_keys[..key_len] {
+                        Ok(())
+                    } else {
+                        Err("Key-layer restore differed from the captured table.".into())
+                    }
+                })() {
+                    rollback_errors.push(format!("key map: {error}"));
                 }
-            })()
-        {
-            rollback_errors.push(format!("macro table: {error}"));
-        }
-        if rollback_errors.is_empty() {
+            }
+            if macro_touched
+                && let Err(error) = (|| -> Result<(), String> {
+                    write_macro_table(device, &original_macros)?;
+                    settle_receiver_write();
+                    let readback = read_complete_macro_table_awake(device)?;
+                    if readback == original_macros {
+                        Ok(())
+                    } else {
+                        Err("Macro restore differed from the captured table.".into())
+                    }
+                })()
+            {
+                rollback_errors.push(format!("macro table: {error}"));
+            }
+            if rollback_errors.is_empty() {
+                return Err(format!(
+                    "Macro save/assignment failed ({operation_error}); previous device data was restored and verified."
+                ));
+            }
             return Err(format!(
-                "Macro save/assignment failed ({operation_error}); previous device data was restored and verified."
+                "Macro save/assignment failed ({operation_error}); restore needs attention: {}.",
+                rollback_errors.join("; ")
             ));
         }
-        return Err(format!(
-            "Macro save/assignment failed ({operation_error}); restore needs attention: {}.",
-            rollback_errors.join("; ")
-        ));
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 pub(super) fn local_macro_to_sequence(
@@ -2517,65 +2524,68 @@ pub(super) fn restore_layer_defaults(
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    // Wake resolves the model signature, so read the active model afterwards.
-    let model = active_model();
-    let key_records = model.key_records;
-    let key_len = model.key_table_len;
-    let original = read_key_layer_table(&device, layer)?;
-    let mut updated = vec![0u8; key_len];
-    for (slot, code) in entries {
-        if *slot < key_records {
-            updated[*slot * 4..*slot * 4 + 4].copy_from_slice(code);
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        // Wake resolves the model signature, so read the active model afterwards.
+        let model = active_model();
+        let key_records = model.key_records;
+        let key_len = model.key_table_len;
+        let original = read_key_layer_table(device, layer)?;
+        let mut updated = vec![0u8; key_len];
+        for (slot, code) in entries {
+            if *slot < key_records {
+                updated[*slot * 4..*slot * 4 + 4].copy_from_slice(code);
+            }
         }
-    }
-    if updated == original[..key_len] {
-        return Ok(());
-    }
-    let payload = key_write_payload(&updated)?;
-    write_key_layer(&device, layer, &payload)?;
-    settle_receiver_write();
-    let readback = read_key_layer_table(&device, layer)?;
-    if readback[..key_len] == updated {
-        return Ok(());
-    }
-    // Verify the rollback
-    let restore_payload = key_write_payload(&original[..key_len])?;
-    let restore_write = write_key_layer(&device, layer, &restore_payload);
-    if restore_write.is_ok() {
+        if updated == original[..key_len] {
+            return Ok(());
+        }
+        let payload = key_write_payload(&updated)?;
+        write_key_layer(device, layer, &payload)?;
         settle_receiver_write();
-    }
-    let restore_readback = restore_write.and_then(|()| read_key_layer_table(&device, layer));
-    match restore_readback {
-        Ok(readback) if readback[..key_len] == original[..key_len] => Err(format!(
-            "Restoring key layer {layer} defaults failed readback; previous layer restored and verified."
-        )),
-        Ok(_) => Err(format!(
-            "Restoring key layer {layer} defaults failed readback; restore differed from original."
-        )),
-        Err(error) => Err(format!(
-            "Restoring key layer {layer} defaults failed readback; restore could not be confirmed: {error}"
-        )),
-    }
+        let readback = read_key_layer_table(device, layer)?;
+        if readback[..key_len] == updated {
+            return Ok(());
+        }
+        // Verify the rollback
+        let restore_payload = key_write_payload(&original[..key_len])?;
+        let restore_write = write_key_layer(device, layer, &restore_payload);
+        if restore_write.is_ok() {
+            settle_receiver_write();
+        }
+        let restore_readback = restore_write.and_then(|()| read_key_layer_table(device, layer));
+        match restore_readback {
+            Ok(readback) if readback[..key_len] == original[..key_len] => Err(format!(
+                "Restoring key layer {layer} defaults failed readback; previous layer restored and verified."
+            )),
+            Ok(_) => Err(format!(
+                "Restoring key layer {layer} defaults failed readback; restore differed from original."
+            )),
+            Err(error) => Err(format!(
+                "Restoring key layer {layer} defaults failed readback; restore could not be confirmed: {error}"
+            )),
+        }
+    })
 }
 
 pub(super) fn apply_mac_custom_layout() -> Result<(), String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    apply_mac_layout_blocks(&device, true)
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        apply_mac_layout_blocks(device, true)
+    })
 }
 
 pub(super) fn restore_win_modifiers() -> Result<(), String> {
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
-    apply_mac_layout_blocks(&device, false)
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
+        apply_mac_layout_blocks(device, false)
+    })
 }
 
 /// Shared atomic implementation for `apply_mac_custom_layout` and
@@ -2671,156 +2681,157 @@ pub(super) fn apply_profile_blocks(profile: &LocalProfile) -> Result<(), String>
     let _transaction = RECEIVER_TRANSACTION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (_api, device, _) = crate::device::open_receiver()?;
-    wake_receiver(&device)?;
+    crate::device::with_receiver(|device, _| {
+        wake_receiver(device)?;
 
-    // Capture all 6 original blocks upfront for atomic profile rollback.
-    // Wake resolves the model signature, so validate against the active model.
-    let model = active_model();
-    crate::services::keyboard::validate_profile_blocks(profile)?;
-    let perf_len = model.perf_len;
-    let light_len = model.light_len;
-    let rgb_len = model.rgb_len;
-    let key_len = model.key_table_len;
-    let orig_perf = read_assembled(&device, PERFORMANCE_READ, perf_len, "performance")?;
-    validate_performance_block(&orig_perf)?;
-    let orig_light = read_assembled(&device, LIGHT_COLOR_READ, light_len, "lighting color")?;
-    let mut orig_layers = Vec::with_capacity(3);
-    for layer in 0..3u8 {
-        orig_layers.push(read_key_layer_table(&device, layer)?);
-    }
-    let orig_rgb = read_assembled(&device, DIY_RGB_READ, rgb_len, "per-key RGB")?;
+        // Capture all 6 original blocks upfront for atomic profile rollback.
+        // Wake resolves the model signature, so validate against the active model.
+        let model = active_model();
+        crate::services::keyboard::validate_profile_blocks(profile)?;
+        let perf_len = model.perf_len;
+        let light_len = model.light_len;
+        let rgb_len = model.rgb_len;
+        let key_len = model.key_table_len;
+        let orig_perf = read_assembled(device, PERFORMANCE_READ, perf_len, "performance")?;
+        validate_performance_block(&orig_perf)?;
+        let orig_light = read_assembled(device, LIGHT_COLOR_READ, light_len, "lighting color")?;
+        let mut orig_layers = Vec::with_capacity(3);
+        for layer in 0..3u8 {
+            orig_layers.push(read_key_layer_table(device, layer)?);
+        }
+        let orig_rgb = read_assembled(device, DIY_RGB_READ, rgb_len, "per-key RGB")?;
 
-    let mut perf_touched = false;
-    let mut light_touched = false;
-    let mut layers_touched = [false; 3];
-    let mut rgb_touched = false;
+        let mut perf_touched = false;
+        let mut light_touched = false;
+        let mut layers_touched = [false; 3];
+        let mut rgb_touched = false;
 
-    let op: Result<(), String> = (|| {
-        perf_touched = true;
-        modify_receiver_verified(
-            &device,
-            PERFORMANCE_READ,
-            perf_len,
-            PERFORMANCE_WRITE,
-            validate_performance_block,
-            |block| {
-                *block = profile.raw_performance.clone();
-                Ok(())
-            },
-            "profile performance",
-        )?;
-        light_touched = true;
-        modify_receiver_verified(
-            &device,
-            LIGHT_COLOR_READ,
-            light_len,
-            LIGHT_COLOR_WRITE,
-            |_| Ok(()),
-            |block| {
-                *block = profile.raw_lighting.clone();
-                Ok(())
-            },
-            "profile lighting colors",
-        )?;
-        for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
-            layers_touched[layer_idx] = true;
-            let layer = layer_idx as u8;
-            write_verified_key_layer_full(
-                &device,
-                layer,
-                &orig_layers[layer_idx],
-                &layer_data[..key_len],
-                "profile key layer",
-            )?;
-        }
-        rgb_touched = true;
-        modify_receiver_verified(
-            &device,
-            DIY_RGB_READ,
-            rgb_len,
-            DIY_RGB_WRITE,
-            |_| Ok(()),
-            |block| {
-                *block = profile.raw_rgb.clone();
-                Ok(())
-            },
-            "profile per-key RGB",
-        )
-        .map(|_| ())
-    })();
-
-    if let Err(err) = op {
-        let mut rb_errors = Vec::new();
-        if rgb_touched
-            && let Err(e) = modify_receiver_verified(
-                &device,
-                DIY_RGB_READ,
-                rgb_len,
-                DIY_RGB_WRITE,
-                |_| Ok(()),
-                |b| {
-                    *b = orig_rgb;
-                    Ok(())
-                },
-                "profile RGB rollback",
-            )
-        {
-            rb_errors.push(format!("rgb: {e}"));
-        }
-        for layer_idx in (0..3).rev() {
-            if layers_touched[layer_idx] {
-                let layer = layer_idx as u8;
-                let expected = &orig_layers[layer_idx][..key_len];
-                if let Err(e) = write_and_verify_layer_restore(&device, layer, expected) {
-                    rb_errors.push(format!("layer {layer}: {e}"));
-                }
-            }
-        }
-        if light_touched
-            && let Err(e) = modify_receiver_verified(
-                &device,
-                LIGHT_COLOR_READ,
-                light_len,
-                LIGHT_COLOR_WRITE,
-                |_| Ok(()),
-                |b| {
-                    *b = orig_light;
-                    Ok(())
-                },
-                "profile lighting rollback",
-            )
-        {
-            rb_errors.push(format!("lighting: {e}"));
-        }
-        if perf_touched
-            && let Err(e) = modify_receiver_verified(
-                &device,
+        let op: Result<(), String> = (|| {
+            perf_touched = true;
+            modify_receiver_verified(
+                device,
                 PERFORMANCE_READ,
                 perf_len,
                 PERFORMANCE_WRITE,
                 validate_performance_block,
-                |b| {
-                    *b = orig_perf;
+                |block| {
+                    *block = profile.raw_performance.clone();
                     Ok(())
                 },
-                "profile performance rollback",
+                "profile performance",
+            )?;
+            light_touched = true;
+            modify_receiver_verified(
+                device,
+                LIGHT_COLOR_READ,
+                light_len,
+                LIGHT_COLOR_WRITE,
+                |_| Ok(()),
+                |block| {
+                    *block = profile.raw_lighting.clone();
+                    Ok(())
+                },
+                "profile lighting colors",
+            )?;
+            for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
+                layers_touched[layer_idx] = true;
+                let layer = layer_idx as u8;
+                write_verified_key_layer_full(
+                    device,
+                    layer,
+                    &orig_layers[layer_idx],
+                    &layer_data[..key_len],
+                    "profile key layer",
+                )?;
+            }
+            rgb_touched = true;
+            modify_receiver_verified(
+                device,
+                DIY_RGB_READ,
+                rgb_len,
+                DIY_RGB_WRITE,
+                |_| Ok(()),
+                |block| {
+                    *block = profile.raw_rgb.clone();
+                    Ok(())
+                },
+                "profile per-key RGB",
             )
-        {
-            rb_errors.push(format!("performance: {e}"));
+            .map(|_| ())
+        })();
+
+        if let Err(err) = op {
+            let mut rb_errors = Vec::new();
+            if rgb_touched
+                && let Err(e) = modify_receiver_verified(
+                    device,
+                    DIY_RGB_READ,
+                    rgb_len,
+                    DIY_RGB_WRITE,
+                    |_| Ok(()),
+                    |b| {
+                        *b = orig_rgb;
+                        Ok(())
+                    },
+                    "profile RGB rollback",
+                )
+            {
+                rb_errors.push(format!("rgb: {e}"));
+            }
+            for layer_idx in (0..3).rev() {
+                if layers_touched[layer_idx] {
+                    let layer = layer_idx as u8;
+                    let expected = &orig_layers[layer_idx][..key_len];
+                    if let Err(e) = write_and_verify_layer_restore(device, layer, expected) {
+                        rb_errors.push(format!("layer {layer}: {e}"));
+                    }
+                }
+            }
+            if light_touched
+                && let Err(e) = modify_receiver_verified(
+                    device,
+                    LIGHT_COLOR_READ,
+                    light_len,
+                    LIGHT_COLOR_WRITE,
+                    |_| Ok(()),
+                    |b| {
+                        *b = orig_light;
+                        Ok(())
+                    },
+                    "profile lighting rollback",
+                )
+            {
+                rb_errors.push(format!("lighting: {e}"));
+            }
+            if perf_touched
+                && let Err(e) = modify_receiver_verified(
+                    device,
+                    PERFORMANCE_READ,
+                    perf_len,
+                    PERFORMANCE_WRITE,
+                    validate_performance_block,
+                    |b| {
+                        *b = orig_perf;
+                        Ok(())
+                    },
+                    "profile performance rollback",
+                )
+            {
+                rb_errors.push(format!("performance: {e}"));
+            }
+            return if rb_errors.is_empty() {
+                Err(format!(
+                    "Profile apply failed ({err}); previous configuration restored and verified."
+                ))
+            } else {
+                Err(format!(
+                    "Profile apply failed ({err}); rollback needs attention: {}",
+                    rb_errors.join("; ")
+                ))
+            };
         }
-        return if rb_errors.is_empty() {
-            Err(format!(
-                "Profile apply failed ({err}); previous configuration restored and verified."
-            ))
-        } else {
-            Err(format!(
-                "Profile apply failed ({err}); rollback needs attention: {}",
-                rb_errors.join("; ")
-            ))
-        };
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn write_and_verify_layer_restore(
@@ -2913,7 +2924,7 @@ fn wake_receiver_with_signature(
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    Err("Keyboard did not answer within 5s. Wake the keyboard and try again.".into())
+    Err("Keyboard did not answer. Wake the keyboard and try again.".into())
 }
 
 fn with_receiver_read_retry<T>(
@@ -3071,6 +3082,7 @@ fn read_complete_macro_table_awake(device: &hidapi::HidDevice) -> Result<Vec<u8>
 fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>, String> {
     with_receiver_read_retry(device, || {
         let request = crate::protocol::receiver_key_layer_read_request(layer)?;
+        let key_len = active_model().key_table_len;
         let result = read_receiver_payload_with_request(
             device,
             request,
@@ -3090,7 +3102,6 @@ fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>
         let payload = (0..total)
             .flat_map(|sequence| result.packets.get(&sequence).into_iter().flatten().copied())
             .collect::<Vec<_>>();
-        let key_len = active_model().key_table_len;
         if payload.len() < key_len {
             return Err(format!(
                 "Key layer {layer} returned {} bytes; expected at least {key_len} for {}.",
@@ -3098,7 +3109,10 @@ fn read_key_layer_table(device: &hidapi::HidDevice, layer: u8) -> Result<Vec<u8>
                 active_model().display_name
             ));
         }
-        Ok(payload)
+        // Keep the model's key table length only. The wire reply can include a
+        // reserved tail (504 bytes on G75 Pro for a 384-byte table); stored
+        // snapshots and saved profiles expect the exact key-table length.
+        Ok(payload[..key_len].to_vec())
     })
 }
 
@@ -3273,12 +3287,16 @@ fn read_receiver_payload_with_request(
 
     while attempts < RETRY_ATTEMPTS && started.elapsed() < RETRY_TOTAL {
         attempts += 1;
+        // Drop stale input reports before starting a new request, matching the
+        // reference MchoseHub transport. Leftovers from an interrupted read or
+        // write ACK must not be mistaken for this request's reply.
+        clear_receiver_inbox(device);
         crate::device::send_hid_output_report(device, &request).map_err(|error| {
             format!("Receiver read command 0x{command:02X} send failed: {error}")
         })?;
 
-        // Give the first attempt the full wake window. Later attempts only need
-        // to recover the packets that the first burst lost.
+        // Give the first attempt the full response window. Later attempts only
+        // need to recover the packets that the first burst lost.
         let attempt_timeout = if attempts == 1 {
             RESPONSE_TIMEOUT
         } else {

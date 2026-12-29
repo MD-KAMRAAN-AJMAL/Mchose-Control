@@ -92,7 +92,16 @@ of fixed 350 ms sleeps, while the intentional ≥1.2 s `send_config_payload` wri
 remains. Live G75 Pro revalidation on 2026-12-29: `--probe-wired` ~0.45 s total;
 guarded `--test-rgb` ~3.69 s with original restore verified. Receiver timing changes
 (single wake/perf warm-up, no redundant wake in `read_secondary_state`, macro read helper
-reuse) are not live-tested because no 2.4 GHz dongle was attached. Only Default Layer
+reuse) were subsequently live-tested on a physical G75 Pro 2.4 GHz dongle (2026-12-29):
+`--probe-receiver-link` ~0.10 s, `--probe-receiver-macro` ~0.24–0.25 s,
+`--probe-receiver-state` ~1.0 s, and the guarded `--test-receiver-parity-ops` passed all
+readbacks with originals restored. Dongle reads now clear stale input reports before
+every request (matching MchoseHub), await the first reply for 1 s rather than 5 s (fail
+fast when asleep/out of range), and key-layer snapshots are truncated to
+`key_table_len` (the G75 Pro wire reply is 504 bytes for a 384-byte table, which
+previously broke wireless saved-profile validation). UI operations
+(`write_macros_and_assign`, `apply_profile_blocks`, `restore_layer_defaults`, Mac layout
+presets) reuse the cached receiver handle via `with_receiver`. Only Default Layer
 (layer 0) key/macro assignments force `macSwitch = 0` (and key bindings only when the
 key actually changes); Fn/Fn2 assignments preserve Mac mode, matching the existing
 wired behavior (Fn/Fn2 Mac-mode independence is not live-verified). Lighting,
@@ -450,8 +459,10 @@ Typical read request (`protocol/receiver.rs::read_request`):
 - Parser validates checksum, count/sequence bounds, payload length ≤14, and the
   services layer filters replies by expected layer/page nibble.
 - Read assembly retries and merges packets across attempts:
-  - Dongle path: retries up to 40 attempts / 20 s total, 150 ms gap, 2 s per retry
-    window, 180 ms idle stop, first attempt up to 5 s.
+  - Dongle path: clears the input inbox before each attempt, retries up to 40
+    attempts / 20 s total, 150 ms gap, 1 s retry/silent window, 180 ms idle stop, first
+    attempt up to 1 s (an awake G75 Pro answers in milliseconds; sleeping is silent, so
+    fail fast and re-wake rather than stalling).
   - BLE path (**currently disabled**): live diagnostics found most notifications in a
     multi-packet BLE reply are dropped; only repeated requests recover the union, which
     is slow and can lag input (see §1/§8). The legacy code in
@@ -527,8 +538,10 @@ unless noted. Non-G75 Pro values are schema-derived and unverified.
     slots (96–126 depending on model); no verified key↔LED index mapping exists yet.
 - **Key layer read — `model.key_table_len` bytes of key records** (`0x41` read):
   - G75 Pro: 96 records = 384-byte key table (the live reply was 36 packets × 14 =
-    504 bytes, with the trailing area zero). Other models use 96/102/103/113/126
-    records (384/408/412/452/504-byte tables); the app reads `key_table_len` bytes.
+    504 bytes, with the trailing area zero; `read_key_layer_table` now stores only the
+    leading `key_table_len` bytes so snapshots/profile validation match). Other models
+    use 96/102/103/113/126 records (384/408/412/452/504-byte tables); the app reads
+    `key_table_len` bytes.
   - G75 Pro layout: 82 physical keys in `keyList` order with spacing/reserved slots;
     observed default mapping Layer 0 has 83 populated records, Layer 1 has 32
     populated (Fn media/function layer), Layer 2 empty. HID A usage `0x04` lives at
@@ -899,8 +912,17 @@ Key facts extracted:
   (custom-mode write/verify 0.07 s; RGB and performance writes each ~1.2 s due to the
   intentional throttle) and restored originals exactly. `--test-brightness` refused its
   safety check because the keyboard’s current steady-mode brightness was 1 rather than
-  the test’s expected 2 (the guard behaved as designed). Receiver timing changes were
-  not live-tested; no 2.4 GHz dongle was attached.
+  the test’s expected 2 (the guard behaved as designed).
+- **Dongle timing/bug fixes (2026-12-29, physical G75 Pro 2.4 GHz dongle):** read-only
+  probes: signature/link ~0.10 s, macro ~0.24–0.25 s, full state ~1.0 s, keymap
+  ~1.3 s. `--test-receiver-parity-ops` passed (42.3 s total including ≥1.2 s write
+  throttle + 250 ms settle per block and full restore): effect color, single LED, Mac
+  layout preset/Windows restore, and profile apply/original restore all readback
+  verified; this also confirms the key-layer truncation fix makes wireless profile
+  validation succeed. Reference comparison: MchoseHub clears its inbox before every
+  read attempt and write packet; our dongle read now does the same. Our packet stream is
+  ~4–5 ms/packet (radio-bound), and our ACK/settle gaps stay faster than MchoseHub
+  (600 ms ACK window, 1.2 s write gap, 250 ms settle vs 5 s ACK, 1.5 s gap).
 - **Windows 11 ARM64 VM validation (2026-12-25, physical G75 Pro 2.4 GHz dongle
   passed through):** cross-built native ARM64 release binary (static MSVC CRT, GUI
   subsystem) and Inno Setup 6.7.4 installer installed, hash-verified, listed the
@@ -958,6 +980,10 @@ Key facts extracted:
   guarantee commit; allow settle/readback retries. Wired read polling (4 ms inside a
   160 ms window) and readback polling (`read_until_matches`, 12 ms / 900 ms) must keep
   the echo/stale/length/two-matching-stable-reply checks and the write throttle intact.
+  Dongle reads clear the input inbox before each request so stale packets cannot
+  contaminate a read; keep this and fail fast on silent first responses (1 s), re-waking
+  instead of blocking 5 s. Key-layer reads return the complete wire reply but snapshots
+  store exactly `key_table_len` bytes (the reserved tail must not leak into profiles).
 - **Never assume keyboard input reports are 8 bytes.** 2.4 GHz dongle keyboard
   collections deliver standard reports as 8 bytes (`[modifier, 0, key1..key6]`);
   Bluetooth LE keyboard collections deliver the same report as 9 bytes prefixed with

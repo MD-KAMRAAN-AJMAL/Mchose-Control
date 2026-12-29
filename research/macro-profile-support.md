@@ -14,8 +14,13 @@
 > Fn/Fn2 Mac-mode independence is inferred from the Layer 0 gate and existing wired
 > behavior; it was not live-tested on hardware. Wired reads/readbacks now poll rather
 > than sleep fixed intervals (probe ~0.45 s, guarded RGB test ~3.69 s on 2026-12-29);
-> receiver timing changes were not live-tested because no dongle was attached. GPUI was
-> updated to 0.3.0 on Rust 1.101.0.
+> dongle timing changes were live-tested on the physical G75 Pro 2.4 GHz dongle
+> (2026-12-29): state read ~1.0 s, link ~0.10 s, macro ~0.25 s, keymap ~1.30 s;
+> `--test-receiver-parity-ops` passed with all blocks restored/readback verified. Dongle
+> reads clear the input inbox before each request, fail fast on a silent first reply
+> (1 s), and key-layer snapshots are truncated to `key_table_len` (the 504-byte wire
+> reply previously broke wireless saved-profile validation). GPUI was updated to 0.3.0
+> on Rust 1.101.0.
 
 ## Wired USB-C
 
