@@ -24,7 +24,6 @@ export const PROBE_IDS = [
 
 export type ProbeId = (typeof PROBE_IDS)[number];
 export type ProbeStatus = 'pass' | 'fail' | 'skipped';
-export type ProbeOutcome = ProbeStatus;
 export type TransportKind = 'receiver' | 'wired';
 export type ReportStatus = 'passed' | 'partial' | 'failed';
 export type DetectionSource = 'wireless-signature' | 'product-string' | 'fallback';
@@ -821,8 +820,4 @@ export function validateSharedReport(raw: unknown): ValidationResult {
     ok: true,
     report,
   };
-}
-
-export function isProbeId(value: string): value is ProbeId {
-  return (PROBE_IDS as readonly string[]).includes(value);
 }

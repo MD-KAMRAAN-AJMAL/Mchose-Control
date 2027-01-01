@@ -57,6 +57,13 @@ function containsSubsequence(haystack: readonly string[], needle: readonly strin
   return false;
 }
 
+function uniqueLongestModel(matches: Array<{ model: ModelSpec; length: number }>): ModelSpec | null {
+  if (matches.length === 0) return null;
+  const maxLen = Math.max(...matches.map((entry) => entry.length));
+  const best = matches.filter((entry) => entry.length === maxLen).map((entry) => entry.model);
+  return best.length === 1 ? best[0]! : null;
+}
+
 /**
  * Faithful port of `ModelSpec::from_product_string` from `src/model.rs`.
  * Returns null for unknown or ambiguous names so callers can use the
@@ -73,9 +80,7 @@ export function fromProductString(product: string): ModelSpec | null {
     }
   }
   if (matched.length > 0) {
-    const maxLen = Math.max(...matched.map((entry) => entry.length));
-    const best = matched.filter((entry) => entry.length === maxLen).map((entry) => entry.model);
-    return best.length === 1 ? best[0]! : null;
+    return uniqueLongestModel(matched);
   }
 
   const compactProduct = productTokens.join('');
@@ -85,10 +90,7 @@ export function fromProductString(product: string): ModelSpec | null {
     if (needle.length === 0 || !compactProduct.includes(needle)) continue;
     compactMatches.push({ model, length: needle.length });
   }
-  if (compactMatches.length === 0) return null;
-  const maxLen = Math.max(...compactMatches.map((entry) => entry.length));
-  const best = compactMatches.filter((entry) => entry.length === maxLen).map((entry) => entry.model);
-  return best.length === 1 ? best[0]! : null;
+  return uniqueLongestModel(compactMatches);
 }
 
 export type DetectionSource = 'wireless-signature' | 'product-string' | 'fallback';
@@ -237,18 +239,24 @@ export function brightnessPresets(model: ModelSpec): number[] {
   return model.usesDiscreteBrightness ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : [0, 20, 40, 60, 80, 100];
 }
 
-export function formatBrightness(model: ModelSpec, value: number): string {
+function formatBrightnessValue(
+  model: ModelSpec,
+  value: number,
+  levelSuffix: string,
+  invalidSuffix: string,
+): string {
   if (model.usesDiscreteBrightness) {
-    return value >= 1 && value <= 9 ? `${value} / 9` : `${value} (saved level)`;
+    return value >= 1 && value <= 9 ? `${value}${levelSuffix}` : `${value}${invalidSuffix}`;
   }
   return `${value}%`;
 }
 
+export function formatBrightness(model: ModelSpec, value: number): string {
+  return formatBrightnessValue(model, value, ' / 9', ' (saved level)');
+}
+
 export function formatBrightnessCompact(model: ModelSpec, value: number): string {
-  if (model.usesDiscreteBrightness) {
-    return value >= 1 && value <= 9 ? `${value}/9` : `${value} (saved)`;
-  }
-  return `${value}%`;
+  return formatBrightnessValue(model, value, '/9', ' (saved)');
 }
 
 export function formatSleep(raw: number): string {
@@ -265,9 +273,6 @@ export function validatePerformanceBlock(
   const fixAt = model.perfLen - 2;
   if (block[fixAt] !== 0x5a || block[fixAt + 1] !== 0xa5) {
     return "Your keyboard sent settings data this page doesn't recognize.";
-  }
-  if (block.length <= model.perfLightMode) {
-    return 'The settings data from your keyboard is incomplete.';
   }
   const mode = block[model.perfLightMode]!;
   const slot = lightSlot(model, mode);
@@ -616,9 +621,4 @@ export function describeKeyBinding(record: Uint8Array): KeyBindingDescription {
     detail: "This key uses an action this preview can't describe yet.",
     hex,
   };
-}
-
-/** Maps a decoded key binding to a printable HID usage when it is a basic key. */
-export function basicHidUsageLabel(usage: number): string | null {
-  return BASIC_HID[usage] ?? null;
 }

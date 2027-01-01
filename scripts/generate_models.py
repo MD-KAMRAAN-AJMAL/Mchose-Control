@@ -12,7 +12,6 @@ Run from the repository root:
 
 import json
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +22,7 @@ OUT_RS = ROOT / "src" / "model_data.rs"
 
 GROUP_B = {"G98_Pro", "G98_V2", "G87_V2", "UT98", "Z75", "Z75S"}
 MAC_SWITCH_TWO = {"G87", "G98", "X75", "G75_Pro", "G75_V2", "KX75", "GX87", "GX87_V2"}
+VERIFIED = {"G75_Pro"}
 ROW_STARTS = {"backquote", "Tab", "Caps", "Left_Shift", "Left_Ctrl"}
 
 
@@ -154,17 +154,21 @@ def rust_display_name(model_id):
     return model_id.replace("_", " ")
 
 
-def generate():
+def build_model_data():
+    """Derive and validate the shared per-model protocol data once.
+
+    Both the Rust and TypeScript generators consume this structure so they
+    validate the same schema invariants and cannot drift from each other.
+    """
     data = json.loads(MODELS_JSON.read_text())
     signatures = {v: k for k, v in json.loads(SIGNATURES_JSON.read_text()).items()}
     g75_labels, g75_mods = parse_g75_labels()
 
-    models_src = []
-    prelude_src = []
-    for idx, (model_id, schema) in enumerate(data["models"].items()):
-        layout = data["layouts"][model_id]
-        board = layout["board"]
-        key_names = [f["n"] for f in schema["keyList"]]
+    entries = []
+    for model_id, schema in data["models"].items():
+        layout_schema = data["layouts"][model_id]
+        board = layout_schema["board"]
+        key_names = [field["n"] for field in schema["keyList"]]
         key_records = len(key_names)
 
         perf_total, perf, slots = walk_perf(normalize_perf(schema["getPerformance"]))
@@ -183,9 +187,11 @@ def generate():
                 if offset + 3 <= light_len:
                     color_slots.append((mode, offset))
 
-        diy_total, diy_named = walk_arrays(schema["getDiyLight"])
+        diy_total, _ = walk_arrays(schema["getDiyLight"])
         rgb_len = diy_total - 6
         led_count = schema["getDiyLight"][1]["len"]
+        if rgb_len != led_count * 3:
+            raise SystemExit(f"{model_id}: RGB layout mismatch ({rgb_len} != {led_count} * 3)")
 
         effect_slots = sorted(
             (mode, item["brightness"], item["pair"])
@@ -202,7 +208,7 @@ def generate():
         # slots) + any non-keyList tail fields (usually space15, but G87 uses
         # space12) + fix (2). The header (command + space0) is supplied by the
         # transport layer; key_space15 holds the tail bytes before fix.
-        key_common = layout["keyWriteCommon"]
+        key_common = layout_schema["keyWriteCommon"]
         set_fields = [
             field["n"]
             for field in schema["setKeySetting"]
@@ -223,32 +229,31 @@ def generate():
             raise SystemExit(f"{model_id}: key layer exceeds 519-byte wired payload")
 
         sig = signatures.get(model_id)
-        if sig is not None:
-            sig_bytes = [int(sig[i : i + 2], 16) for i in range(0, 12, 2)]
-            if len(sig_bytes) != 6:
-                raise SystemExit(f"{model_id}: bad signature {sig}")
-        else:
-            sig_bytes = None
+        if sig is None:
+            raise SystemExit(f"{model_id}: missing wireless signature")
+        sig_hex = sig.lower()
+        sig_bytes = [int(sig_hex[i : i + 2], 16) for i in range(0, 12, 2)]
+        if len(sig_bytes) != 6:
+            raise SystemExit(f"{model_id}: bad signature {sig}")
 
         # Build layout entries.
-        layout_ident = "LAYOUT_" + model_id.upper()
         rows = 0
         prev_right = 0
         row_first = True
-        physical = []
-        for i, key in enumerate(board):
+        layout = []
+        for index, key in enumerate(board):
             name = key["key"]
             if name not in key_names:
                 # Non-remappable knobs on G75 V2 are not part of the key table.
                 continue
-            if i > 0 and name in ROW_STARTS:
+            if index > 0 and name in ROW_STARTS:
                 rows += 1
                 prev_right = 0
                 row_first = True
             slot = key_names.index(name)
-            if model_id == "G75_Pro" and len(physical) < len(g75_labels):
-                label = g75_labels[len(physical)]
-                is_modifier = g75_mods[len(physical)]
+            if model_id == "G75_Pro" and len(layout) < len(g75_labels):
+                label = g75_labels[len(layout)]
+                is_modifier = g75_mods[len(layout)]
             else:
                 label = key["name"]
                 first = label[:1]
@@ -258,7 +263,7 @@ def generate():
                     len(label) > 1 and not is_fn_key
                 ) or label in ("↑", "↓", "←", "→")
             margin_left = 0 if row_first else key["left"] + prev_right
-            physical.append(
+            layout.append(
                 {
                     "slot": slot,
                     "row": rows,
@@ -275,40 +280,90 @@ def generate():
 
         if rows != 5:
             raise SystemExit(f"{model_id}: expected 6 rows, got {rows + 1}")
-        if len(set(k["slot"] for k in physical)) != len(physical):
+        if len(set(key["slot"] for key in layout)) != len(layout):
             raise SystemExit(f"{model_id}: duplicate slots in layout")
-
-        for entry in physical:
+        for key in layout:
             for code_key in ("default_code", "default_fn_code"):
-                if len(entry[code_key]) != 4:
+                if len(key[code_key]) != 4:
                     raise SystemExit(f"{model_id}: bad code length")
+
+        entries.append(
+            {
+                "id": model_id,
+                "display_name": rust_display_name(model_id),
+                "verified": model_id in VERIFIED,
+                "signature_hex": sig_hex,
+                "signature_bytes": sig_bytes,
+                "report_id": 9 if model_id in GROUP_B else 6,
+                "custom_light_mode": 19 if model_id in GROUP_B else 21,
+                "mac_switch_on": 2 if model_id in MAC_SWITCH_TWO else 1,
+                "supports_latency_one": model_id == "Z75",
+                "uses_discrete_brightness": model_id == "G75_Pro",
+                "key_records": key_records,
+                "key_table_len": key_table_len,
+                "key_space15": key_space15,
+                "key_space15_len": len(key_space15),
+                "key_wire_len": key_wire_len,
+                "perf_len": 128,
+                "perf": perf,
+                "light_len": light_len,
+                "rgb_len": rgb_len,
+                "led_count": led_count,
+                "effect_slots": [
+                    {"mode": mode, "brightness": brightness, "pair": pair}
+                    for mode, brightness, pair in effect_slots
+                ],
+                "color_slots": [
+                    {"mode": mode, "offset": offset} for mode, offset in color_slots
+                ],
+                "layout": layout,
+            }
+        )
+    meta = {
+        "schemaSource": data.get("source"),
+        "schemaSha256": data.get("sha256"),
+        "schemaFetched": data.get("fetched"),
+    }
+    return entries, meta
+
+
+def generate():
+    entries, _meta = build_model_data()
+
+    models_src = []
+    prelude_src = []
+    for entry in entries:
+        model_id = entry["id"]
+        perf = entry["perf"]
+        layout_ident = "LAYOUT_" + model_id.upper()
 
         def codes(code):
             return "[" + ", ".join(str(x) for x in code) + "]"
 
         entries_src = []
-        for entry in physical:
+        for key in entry["layout"]:
             entries_src.append(
                 "    PhysicalKey {\n"
-                f"        slot: {entry['slot']},\n"
-                f"        row: {entry['row']},\n"
-                f"        label: {rust_str(entry['label'])},\n"
-                f"        width: {entry['width']:.0f}.,\n"
-                f"        margin_left: {entry['margin_left']:.0f}.,\n"
-                f"        is_modifier: {'true' if entry['is_modifier'] else 'false'},\n"
-                f"        default_code: {codes(entry['default_code'])},\n"
-                f"        default_fn_code: {codes(entry['default_fn_code'])},\n"
+                f"        slot: {key['slot']},\n"
+                f"        row: {key['row']},\n"
+                f"        label: {rust_str(key['label'])},\n"
+                f"        width: {key['width']:.0f}.,\n"
+                f"        margin_left: {key['margin_left']:.0f}.,\n"
+                f"        is_modifier: {'true' if key['is_modifier'] else 'false'},\n"
+                f"        default_code: {codes(key['default_code'])},\n"
+                f"        default_fn_code: {codes(key['default_fn_code'])},\n"
                 "    },"
             )
 
         effect_src = ", ".join(
-            f"EffectSlot {{ mode: {mode}, brightness: {brightness} }}"
-            for mode, brightness, _ in effect_slots
+            f"EffectSlot {{ mode: {slot['mode']}, brightness: {slot['brightness']} }}"
+            for slot in entry["effect_slots"]
         )
         color_src = ", ".join(
-            f"ColorSlot {{ mode: {mode}, offset: {offset} }}"
-            for mode, offset in color_slots
+            f"ColorSlot {{ mode: {slot['mode']}, offset: {slot['offset']} }}"
+            for slot in entry["color_slots"]
         )
+        sig_bytes = entry["signature_bytes"]
         sig_src = (
             "Some(["
             + ", ".join(str(b) for b in sig_bytes)
@@ -330,19 +385,19 @@ static COLORS_{model_id.upper()}: &[ColorSlot] = &[{color_src}];
         models_src.append(
             f"""ModelSpec {{
     id: {rust_str(model_id)},
-    display_name: {rust_str(rust_display_name(model_id))},
+    display_name: {rust_str(entry['display_name'])},
     wireless_signature: {sig_src},
-    verified: {'true' if model_id == 'G75_Pro' else 'false'},
-    report_id: {9 if model_id in GROUP_B else 6},
-    custom_light_mode: {19 if model_id in GROUP_B else 21},
-    mac_switch_on: {2 if model_id in MAC_SWITCH_TWO else 1},
-    supports_latency_one: {'true' if model_id == 'Z75' else 'false'},
-    key_records: {key_records},
-    key_table_len: {key_table_len},
-    key_space15_len: {len(key_space15)},
-    key_wire_len: {key_wire_len},
-    key_space15: {rust_bytes(key_space15)},
-    perf_len: 128,
+    verified: {'true' if entry['verified'] else 'false'},
+    report_id: {entry['report_id']},
+    custom_light_mode: {entry['custom_light_mode']},
+    mac_switch_on: {entry['mac_switch_on']},
+    supports_latency_one: {'true' if entry['supports_latency_one'] else 'false'},
+    key_records: {entry['key_records']},
+    key_table_len: {entry['key_table_len']},
+    key_space15_len: {entry['key_space15_len']},
+    key_wire_len: {entry['key_wire_len']},
+    key_space15: {rust_bytes(entry['key_space15'])},
+    perf_len: {entry['perf_len']},
     perf_fix: [0x5a, 0xa5],
     perf_polling: {f"Some({perf['rateVal']})" if 'rateVal' in perf else 'None'},
     perf_latency: {perf['latencySwitch']},
@@ -352,9 +407,9 @@ static COLORS_{model_id.upper()}: &[ColorSlot] = &[{color_src}];
     perf_sleep: {perf['sleepTimeVal']},
     perf_mac_switch: {perf['macSwitch']},
     perf_mode: {f"Some({mode_offset})" if mode_offset is not None else 'None'},
-    light_len: {light_len},
-    rgb_len: {rgb_len},
-    led_count: {led_count},
+    light_len: {entry['light_len']},
+    rgb_len: {entry['rgb_len']},
+    led_count: {entry['led_count']},
     effect_slots: EFFECTS_{model_id.upper()},
     color_slots: COLORS_{model_id.upper()},
     layout: {layout_ident},

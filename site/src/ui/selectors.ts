@@ -12,14 +12,6 @@ export function hasSnapshotData(snapshot: DiagnosticsSnapshot): boolean {
   );
 }
 
-export function formatPercent(raw: number): string {
-  return `${Math.min(100, Math.max(0, raw))}%`;
-}
-
-export function removeTrailingSlash(value: string): string {
-  return value.replace(/\/+$/, '');
-}
-
 export interface BatterySummary {
   pct: number;
   low: boolean;
@@ -90,10 +82,6 @@ export function osModeShort(macActive: boolean): string {
   return macActive ? 'Mac' : 'Windows';
 }
 
-export function sleepLabel(raw: number): string {
-  return raw === 0 ? 'Never' : `${Math.floor(raw / 2)} min`;
-}
-
 export function sleepMinutesLabel(raw: number): string {
   if (raw === 0) return 'Never';
   return `${Math.floor(raw / 2)} min`;
@@ -107,16 +95,6 @@ export function selectedPhysicalKey(state: UiState) {
   const layout = state.model.model.layout;
   return (
     layout.find((key) => key.slot === state.selectedKeySlot) ??
-    layout.find((key) => key.slot === 9) ??
-    layout[0] ??
-    null
-  );
-}
-
-export function selectedLedKey(state: UiState) {
-  const layout = state.model.model.layout;
-  return (
-    layout.find((key) => key.slot === state.selectedLedSlot) ??
     layout.find((key) => key.slot === 9) ??
     layout[0] ??
     null

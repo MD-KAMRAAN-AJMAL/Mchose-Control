@@ -4,6 +4,7 @@ import {
   RECEIVER_READ_COMMANDS,
   RECEIVER_REPORT_ID,
   RECEIVER_REPORT_LEN,
+  RECEIVER_TIMING,
   assembleReceiverPayload,
   buildReceiverKeyLayerReadRequest,
   buildReceiverReadRequest,
@@ -101,6 +102,11 @@ function report(frame: Uint8Array): { reportId: number; data: Uint8Array } {
 }
 
 describe('receiver checksum and request framing', () => {
+  it('mirrors the current Rust dongle response and retry windows', () => {
+    expect(RECEIVER_TIMING.responseTimeoutMs).toBe(1000);
+    expect(RECEIVER_TIMING.retryWindowMs).toBe(1000);
+  });
+
   it('builds 20-byte fixed read requests with the report ID included in the checksum', () => {
     const signature = buildReceiverReadRequest(RECEIVER_READ_COMMANDS.signature);
     expect(signature).toHaveLength(RECEIVER_REPORT_LEN + 1);

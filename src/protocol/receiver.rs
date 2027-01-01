@@ -134,15 +134,8 @@ pub(crate) fn parse_packet_any(raw: &[u8]) -> Result<ReceiverPacket, String> {
             "Receiver packet header is invalid (count={count}, sequence={sequence}, payload={length})."
         ));
     }
-    let expected_checksum = if has_report_id {
-        checksum(&raw[..REPORT_LEN])
-    } else {
-        let mut sum = REPORT_ID;
-        for byte in &data[..REPORT_LEN - 1] {
-            sum = sum.wrapping_add(*byte);
-        }
-        sum
-    };
+    // Both frame shapes carry the same checksum: report ID plus the 18 data bytes.
+    let expected_checksum = checksum(&data[..REPORT_LEN - 1]).wrapping_add(REPORT_ID);
     if data[REPORT_LEN - 1] != expected_checksum {
         return Err(format!(
             "Receiver reply checksum mismatch: expected 0x{expected_checksum:02X}, got 0x{:02X}.",
@@ -217,6 +210,30 @@ mod tests {
         assert_eq!(parsed.sequence, 0);
         assert_eq!(parsed.layer_or_page, 1);
         assert_eq!(parsed.payload, vec![0; CHUNK_LEN]);
+    }
+
+    #[test]
+    fn packet_parser_accepts_bare_and_report_id_frames_with_the_same_checksum() {
+        let mut bare = [0u8; REPORT_LEN];
+        bare[0] = MACRO_READ_COMMAND;
+        bare[1] = 1;
+        bare[3] = 3;
+        bare[4..7].copy_from_slice(&[1, 2, 3]);
+        bare[REPORT_LEN - 1] = checksum(&bare[..REPORT_LEN - 1]).wrapping_add(REPORT_ID);
+
+        let parsed = parse_packet_any(&bare).expect("bare 19-byte frame should parse");
+        assert_eq!(parsed.command, MACRO_READ_COMMAND);
+        assert_eq!(parsed.payload, vec![1, 2, 3]);
+
+        let mut prefixed = [0u8; REPORT_LEN + 1];
+        prefixed[0] = REPORT_ID;
+        prefixed[1..].copy_from_slice(&bare);
+        let parsed = parse_packet_any(&prefixed).expect("prefixed 20-byte frame should parse");
+        assert_eq!(parsed.command, MACRO_READ_COMMAND);
+        assert_eq!(parsed.payload, vec![1, 2, 3]);
+
+        prefixed[REPORT_LEN] ^= 0x01;
+        assert!(parse_packet_any(&prefixed).is_err());
     }
 
     #[test]

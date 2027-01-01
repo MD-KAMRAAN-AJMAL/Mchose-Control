@@ -121,7 +121,7 @@ export function renderKeys(state: UiState): string {
     <div class="legend">
       ${sectionLabel('LEGEND')}
       ${legendRow('var(--accent-surface)', 'var(--accent)', 'Selected key')}
-      ${legendRow('var(--keycap-bg)', 'var(--accent-bright)', 'Changed key')}
+      ${legendRow('var(--keycap-bg)', 'var(--accent)', 'Changed key')}
       ${legendRow('var(--keycap-bg)', 'var(--green)', 'Macro key')}
     </div>`,
     'selected-card',

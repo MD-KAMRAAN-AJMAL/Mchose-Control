@@ -53,11 +53,6 @@ export const WIRED_READS = {
     header: Uint8Array.from(WIRED_LIGHTING_HEADER),
     expectedLen: (model: ModelSpec) => model.lightLen,
   },
-  keyLayer: {
-    // Use `wiredKeyLayerHeader(layer)` for a specific layer.
-    header: Uint8Array.from([0x83, 0x00, 0x00, 0x01, 0x00, 0xf8, 0x01]),
-    expectedLen: (model: ModelSpec) => model.keyTableLen,
-  },
   rgb: {
     header: Uint8Array.from(WIRED_RGB_HEADER),
     expectedLen: (model: ModelSpec) => model.rgbLen,
@@ -237,10 +232,6 @@ export interface WiredReadOutcome {
   attempts: number;
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /**
  * Read one wired block transactionally (read-only): up to six request/response
  * attempts, two matching stable replies, rejecting short/mismatched/stale
@@ -288,5 +279,3 @@ export async function readWiredBlock(
     lastReceived,
   );
 }
-
-export { defaultSleep as defaultWiredSleep };

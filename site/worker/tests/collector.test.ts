@@ -78,17 +78,6 @@ function memoryStore(seed: StoredReportInput[] = []): MemoryStore {
     countCalls: [],
     failSave: null,
     failCount: null,
-    async save(entry) {
-      if (state.failSave) throw state.failSave;
-      state.saved.push(entry);
-    },
-    async countRecentByIpHash(ipHash, sinceIso) {
-      state.countCalls.push({ ipHash, sinceIso });
-      if (state.failCount) throw state.failCount;
-      return state.saved.filter(
-        (entry) => entry.ipHash === ipHash && entry.receivedAt >= sinceIso,
-      ).length;
-    },
     async saveIfUnderLimit(entry, sinceIso, max) {
       state.countCalls.push({ ipHash: entry.ipHash, sinceIso });
       if (state.failCount) throw state.failCount;
@@ -620,7 +609,7 @@ describe('D1ReportStore', () => {
       ipHash: 'a'.repeat(64),
       report: validReport(),
     };
-    await store.save(entry);
+    expect(await store.saveIfUnderLimit(entry, '2026-12-25T11:00:00.000Z', 3)).toBe('saved');
     expect(calls).toHaveLength(1);
     expect(calls[0]!.query).toMatch(/INSERT INTO reports/);
     expect(calls[0]!.values).toEqual([
@@ -634,28 +623,21 @@ describe('D1ReportStore', () => {
       'G75_Pro',
       1,
       JSON.stringify(entry.report),
+      'a'.repeat(64),
+      '2026-12-25T11:00:00.000Z',
+      3,
     ]);
     expect(calls[0]!.values[9]).toBe(JSON.stringify(validReport()));
 
     const unverified = validReport();
     unverified.model.verified = false;
     const { db: db2, calls: calls2 } = fakeDb();
-    await new D1ReportStore(db2).save({ ...entry, report: unverified });
+    await new D1ReportStore(db2).saveIfUnderLimit(
+      { ...entry, report: unverified },
+      '2026-12-25T11:00:00.000Z',
+      3,
+    );
     expect(calls2[0]!.values[8]).toBe(0);
-  });
-
-  it('counts recent reports per IP hash and coerces string counts', async () => {
-    const { db, calls } = fakeDb({ count: '3' });
-    const store = new D1ReportStore(db);
-    expect(await store.countRecentByIpHash('abc', '2026-12-25T11:00:00.000Z')).toBe(3);
-    expect(calls[0]!.query).toMatch(/SELECT COUNT\(\*\) AS count FROM reports/);
-    expect(calls[0]!.values).toEqual(['abc', '2026-12-25T11:00:00.000Z']);
-
-    const { db: db2 } = fakeDb(null);
-    expect(await new D1ReportStore(db2).countRecentByIpHash('abc', '2026-12-25T11:00:00.000Z')).toBe(0);
-
-    const { db: db3 } = fakeDb({ count: 0 });
-    expect(await new D1ReportStore(db3).countRecentByIpHash('abc', '2026-12-25T11:00:00.000Z')).toBe(0);
   });
 
   it('enforces the rate limit atomically in one conditional D1 insert', async () => {

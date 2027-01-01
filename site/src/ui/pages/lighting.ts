@@ -27,25 +27,51 @@ import type { UiState } from '../types';
 interface Swatch {
   label: string;
   hex: string;
-  varName: string;
 }
 
 const EFFECT_SWATCHES: readonly Swatch[] = [
-  { label: 'Red', hex: '#ff0000', varName: '--swatch-red' },
-  { label: 'Orange', hex: '#ff8200', varName: '--swatch-orange' },
-  { label: 'Yellow', hex: '#ffe600', varName: '--swatch-yellow' },
-  { label: 'Green', hex: '#00ff00', varName: '--swatch-green' },
-  { label: 'Cyan', hex: '#00ffff', varName: '--swatch-cyan' },
-  { label: 'Blue', hex: '#0053ff', varName: '--swatch-blue' },
-  { label: 'Purple', hex: '#aa00ff', varName: '--swatch-purple' },
-  { label: 'Pink', hex: '#ff00aa', varName: '--swatch-pink' },
-  { label: 'White', hex: '#ffffff', varName: '--swatch-white' },
+  { label: 'Red', hex: '#ff0000' },
+  { label: 'Orange', hex: '#ff8200' },
+  { label: 'Yellow', hex: '#ffe600' },
+  { label: 'Green', hex: '#00ff00' },
+  { label: 'Cyan', hex: '#00ffff' },
+  { label: 'Blue', hex: '#0053ff' },
+  { label: 'Purple', hex: '#aa00ff' },
+  { label: 'Pink', hex: '#ff00aa' },
+  { label: 'White', hex: '#ffffff' },
 ];
 
 const BRUSHES: readonly Swatch[] = [
   ...EFFECT_SWATCHES,
-  { label: 'Off (Black)', hex: '#000000', varName: '--swatch-off' },
+  { label: 'Off (Black)', hex: '#000000' },
 ];
+
+type Bar = readonly [x: number, height: number, opacity: number];
+type Dot = readonly [x: number, y: number, radius: number, opacity: number];
+
+function barsSvg(
+  bars: readonly Bar[],
+  xOffset: number,
+  width: number,
+  radius: number,
+  yForHeight: (height: number) => number,
+): string {
+  return bars
+    .map(
+      ([x, height, opacity]) =>
+        `<rect x="${x + xOffset}" y="${yForHeight(height)}" width="${width}" height="${height}" rx="${radius}" fill="var(--accent)" opacity="${opacity}"/>`,
+    )
+    .join('');
+}
+
+function dotsSvg(dots: readonly Dot[]): string {
+  return dots
+    .map(
+      ([x, y, radius, opacity]) =>
+        `<circle cx="${x}" cy="${y}" r="${radius}" fill="var(--accent)" opacity="${opacity}"/>`,
+    )
+    .join('');
+}
 
 function effectPreview(mode: number, customMode: number): string {
   const accent = 'var(--accent)';
@@ -57,7 +83,7 @@ function effectPreview(mode: number, customMode: number): string {
           const col = idx % 3;
           const row = Math.floor(idx / 3);
           const color = EFFECT_SWATCHES[(idx + 3) % EFFECT_SWATCHES.length]!;
-          return `<rect x="${38 + col * 8}" y="${4 + row * 8}" width="6.5" height="6.5" rx="2" fill="var(${color.varName})"/>`;
+          return `<rect x="${38 + col * 8}" y="${4 + row * 8}" width="6.5" height="6.5" rx="2" fill="${color.hex}"/>`;
         })
         .join('');
     }
@@ -75,7 +101,7 @@ function effectPreview(mode: number, customMode: number): string {
         return [0, 1, 2, 3, 4, 5, 6]
           .map(
             (idx) =>
-              `<rect x="${28 + idx * 6}" y="11" width="6" height="8" fill="var(${EFFECT_SWATCHES[idx]!.varName})"/>`,
+              `<rect x="${28 + idx * 6}" y="11" width="6" height="8" fill="${EFFECT_SWATCHES[idx]!.hex}"/>`,
           )
           .join('');
       case 4:
@@ -83,25 +109,26 @@ function effectPreview(mode: number, customMode: number): string {
           <circle cx="48" cy="15" r="4" fill="${accent}"/>
           <circle cx="66" cy="15" r="3.4" fill="${accent}" opacity="0.45"/>`;
       case 5:
-        return [
-          [36, 16, 0.45],
-          [44, 10, 0.85],
-          [52, 18, 1],
-          [60, 14, 0.7],
-          [68, 8, 0.4],
-        ]
-          .map(
-            ([x, h, o]) =>
-              `<rect x="${x! - 1.6}" y="${15 - h! / 2}" width="3.2" height="${h}" rx="1.6" fill="${accent}" opacity="${o}"/>`,
-          )
-          .join('');
+        return barsSvg(
+          [
+            [36, 16, 0.45],
+            [44, 10, 0.85],
+            [52, 18, 1],
+            [60, 14, 0.7],
+            [68, 8, 0.4],
+          ],
+          -1.6,
+          3.2,
+          1.6,
+          (height) => 15 - height / 2,
+        );
       case 6:
       case 7:
         return `<circle cx="48" cy="15" r="11" fill="none" stroke="${accent}" stroke-width="1.4" opacity="0.24"/>
           <circle cx="48" cy="15" r="7" fill="none" stroke="${accent}" stroke-width="1.6" opacity="0.55"/>
           <circle cx="48" cy="15" r="2.6" fill="${accent}"/>`;
       case 8:
-        return [
+        return dotsSvg([
           [22, 8, 1.4, 0.55],
           [33, 20, 2.2, 0.9],
           [46, 6, 1.3, 0.5],
@@ -109,11 +136,7 @@ function effectPreview(mode: number, customMode: number): string {
           [70, 9, 1.7, 0.7],
           [80, 22, 1.3, 0.45],
           [26, 24, 1.1, 0.35],
-        ]
-          .map(
-            ([x, y, r, o]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${accent}" opacity="${o}"/>`,
-          )
-          .join('');
+        ]);
       case 10:
         return `<rect x="20" y="9" width="14" height="3.4" rx="1.7" fill="${accent}" opacity="0.9"/>
           <rect x="38" y="9" width="8" height="3.4" rx="1.7" fill="${accent}" opacity="0.5"/>
@@ -124,21 +147,22 @@ function effectPreview(mode: number, customMode: number): string {
           <rect x="60" y="17" width="8" height="3.4" rx="1.7" fill="${accent}" opacity="0.5"/>
           <rect x="73" y="17" width="8" height="3.4" rx="1.7" fill="${accent}" opacity="0.9"/>`;
       case 11:
-        return [
-          [28, 6, 0.45],
-          [34, 12, 0.65],
-          [40, 18, 0.9],
-          [46, 12, 1],
-          [52, 8, 0.85],
-          [58, 14, 0.7],
-          [64, 20, 0.9],
-          [70, 10, 0.55],
-        ]
-          .map(
-            ([x, h, o]) =>
-              `<rect x="${x! - 1.5}" y="${15 - h! / 2}" width="3" height="${h}" rx="1.5" fill="${accent}" opacity="${o}"/>`,
-          )
-          .join('');
+        return barsSvg(
+          [
+            [28, 6, 0.45],
+            [34, 12, 0.65],
+            [40, 18, 0.9],
+            [46, 12, 1],
+            [52, 8, 0.85],
+            [58, 14, 0.7],
+            [64, 20, 0.9],
+            [70, 10, 0.55],
+          ],
+          -1.5,
+          3,
+          1.5,
+          (height) => 15 - height / 2,
+        );
       case 12:
         return `<circle cx="44" cy="16" r="6.2" fill="${accent}" opacity="0.55"/>
           <circle cx="53" cy="12.5" r="8.2" fill="${accent}" opacity="0.24"/>`;
@@ -158,18 +182,19 @@ function effectPreview(mode: number, customMode: number): string {
           <rect x="46.6" y="15" width="2.8" height="12" rx="1.4" fill="${accent}" opacity="0.75"/>
           <rect x="46.6" y="3" width="2.8" height="12" rx="1.4" fill="${accent}" opacity="0.75"/>`;
       case 16:
-        return [
-          [32, 18, 0.95],
-          [41, 14, 0.8],
-          [50, 10, 0.6],
-          [59, 7, 0.42],
-          [68, 4, 0.28],
-        ]
-          .map(
-            ([x, h, o]) =>
-              `<rect x="${x}" y="${22 - h!}" width="4.2" height="${h}" rx="2" fill="${accent}" opacity="${o}"/>`,
-          )
-          .join('');
+        return barsSvg(
+          [
+            [32, 18, 0.95],
+            [41, 14, 0.8],
+            [50, 10, 0.6],
+            [59, 7, 0.42],
+            [68, 4, 0.28],
+          ],
+          0,
+          4.2,
+          2,
+          (height) => 22 - height,
+        );
       case 17:
         return `<circle cx="48" cy="8" r="4.4" fill="${accent}" opacity="0.5"/>
           <circle cx="59" cy="15" r="4.4" fill="${accent}" opacity="0.5"/>
@@ -215,17 +240,20 @@ function summaryLine(state: UiState): string {
   return `<div class="effect-summary"><span class="dot ${synced ? 'accent' : 'muted'}"></span><span>${escapeHtml(text)}</span></div>`;
 }
 
+function swatchContents(swatch: Swatch): string {
+  return `<span class="swatch-dot" style="background:${swatch.hex}"></span>
+    <span>${escapeHtml(swatch.label)}</span>`;
+}
+
 function swatchButton(swatch: Swatch, active: boolean, action: string): string {
   return `<button type="button" class="swatch-button${active ? ' selected' : ''}" data-action="${action}" data-brush="${escapeAttr(swatch.hex)}" aria-pressed="${active}">
-    <span class="swatch-dot" style="background:var(${swatch.varName})"></span>
-    <span>${escapeHtml(swatch.label)}</span>
+    ${swatchContents(swatch)}
   </button>`;
 }
 
 function staticSwatch(swatch: Swatch, active: boolean): string {
   return `<span class="swatch-button is-static${active ? ' selected' : ''}" aria-pressed="${active}">
-    <span class="swatch-dot" style="background:var(${swatch.varName})"></span>
-    <span>${escapeHtml(swatch.label)}</span>
+    ${swatchContents(swatch)}
   </span>`;
 }
 

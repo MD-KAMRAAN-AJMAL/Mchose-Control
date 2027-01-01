@@ -30,6 +30,16 @@ function detectionLabel(detection: string): string {
   }
 }
 
+function transportLabel(transport: UiState['transport']): string {
+  return transport === 'wired'
+    ? 'USB-C wired'
+    : transport === 'receiver'
+      ? '2.4 GHz receiver'
+      : 'Not connected';
+}
+
+const READ_KEYBOARD_HINT = 'Read the keyboard to see this';
+
 function probeStateLabel(status: SharedProbeResult['status']): string {
   switch (status) {
     case 'pass':
@@ -99,15 +109,9 @@ function summaryCells(state: UiState): string[] {
     }`,
   });
 
-  const transport =
-    state.transport === 'wired'
-      ? 'USB-C wired'
-      : state.transport === 'receiver'
-        ? '2.4 GHz receiver'
-        : 'Not connected';
   cells.push({
     label: 'Connection',
-    value: transport,
+    value: transportLabel(state.transport),
     detail:
       state.transport === 'wired'
         ? 'Connected with a USB-C cable'
@@ -125,17 +129,17 @@ function summaryCells(state: UiState): string[] {
         : `Brightness ${perf.brightnessLabel} · ${perf.lightingMulticolor ? 'Multi-color' : 'Single color'} · Speed ${perf.lightingSpeed + 1}`
       : synced
         ? "Couldn't be read"
-        : 'Read the keyboard to see this',
+        : READ_KEYBOARD_HINT,
   });
 
   cells.push({
     label: 'Response speed',
     value: perf ? perf.pollingRate : '—',
-    detail: perf ? `Response setting: ${perf.latency}` : 'Read the keyboard to see this',
+    detail: perf ? `Response setting: ${perf.latency}` : READ_KEYBOARD_HINT,
   });
 
   let batteryValue = '—';
-  let batteryDetail = 'Read the keyboard to see this';
+  let batteryDetail = READ_KEYBOARD_HINT;
   if (state.transport === 'wired' && synced) {
     batteryValue = 'USB-C power';
     batteryDetail = 'Stays powered while plugged in';
@@ -148,7 +152,7 @@ function summaryCells(state: UiState): string[] {
   cells.push({
     label: 'Sleep timeout',
     value: perf ? formatSleep(perf.sleepRaw) : '—',
-    detail: perf ? 'How long the keyboard waits before sleeping' : 'Read the keyboard to see this',
+    detail: perf ? 'How long the keyboard waits before sleeping' : READ_KEYBOARD_HINT,
   });
 
   const layerCounts = [0, 1, 2].map((index) => layers[index]?.populated ?? '—');
@@ -156,7 +160,7 @@ function summaryCells(state: UiState): string[] {
   cells.push({
     label: 'Key actions',
     value: anyLayer ? `${layerCounts.join(' / ')} keys set` : '—',
-    detail: anyLayer ? 'Default / Fn / Fn2 keys with an action' : 'Read the keyboard to see this',
+    detail: anyLayer ? 'Default / Fn / Fn2 keys with an action' : READ_KEYBOARD_HINT,
   });
 
   cells.push({
@@ -166,7 +170,7 @@ function summaryCells(state: UiState): string[] {
       ? rgb.nonZeroLeds > 0
         ? 'Some keys have custom colors saved'
         : 'All key lights are off'
-      : 'Read the keyboard to see this',
+      : READ_KEYBOARD_HINT,
   });
 
   cells.push({
@@ -174,7 +178,7 @@ function summaryCells(state: UiState): string[] {
     value: macro ? `${macro.entries} saved` : '—',
     detail: macro
       ? 'Only the count is kept — names and key sequences are never included'
-      : 'Read the keyboard to see this',
+      : READ_KEYBOARD_HINT,
   });
 
   const modeTest = state.report?.lightingModeTest ?? state.lastLightingModeTest;
@@ -317,12 +321,7 @@ export function renderReport(state: UiState): string {
       ? statusChip('G75 Pro · tested on real hardware', 'green')
       : statusChip('G75 Pro guess · model not confirmed', 'amber');
 
-  const transportLabel =
-    state.transport === 'wired'
-      ? 'USB-C wired'
-      : state.transport === 'receiver'
-        ? '2.4 GHz receiver'
-        : 'Not connected';
+  const transport = transportLabel(state.transport);
 
   const notices: string[] = [];
   if (state.controlStatus === 'error' && state.message) {
@@ -350,7 +349,7 @@ export function renderReport(state: UiState): string {
     `<div class="report-status-row">
       <div class="report-status-main">
         <div class="report-status-text">Keyboard check report</div>
-        ${statusChip(transportLabel, state.transport ? 'accent' : 'muted')}
+        ${statusChip(transport, state.transport ? 'accent' : 'muted')}
         ${profileChip}
       </div>
       <div class="actions-row">

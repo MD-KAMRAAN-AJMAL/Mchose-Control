@@ -13,7 +13,6 @@ export const RECEIVER_REPORT_ID = 0x13;
 /** Bytes in one receiver frame excluding the report ID. */
 export const RECEIVER_REPORT_LEN = 19;
 export const RECEIVER_CHUNK_LEN = 14;
-export const RECEIVER_MACRO_TABLE_LEN = 512;
 
 export const RECEIVER_PERFORMANCE_WRITE_COMMAND = 0x04;
 export const RECEIVER_PERFORMANCE_LEN = 128;
@@ -63,10 +62,10 @@ export const RECEIVER_WRITE_TIMING: ReceiverWriteTiming = {
 
 /** Mirrors `src/services/receiver.rs` dongle timing constants. */
 export const RECEIVER_TIMING: ReceiverTiming = {
-  responseTimeoutMs: 5000,
+  responseTimeoutMs: 1000,
   retryAttempts: 40,
   retryGapMs: 150,
-  retryWindowMs: 2000,
+  retryWindowMs: 1000,
   retryIdleMs: 180,
   retryTotalMs: 20000,
 };
@@ -423,7 +422,7 @@ function rawFrameFromEvent(event: ReceiverInputFrame): Uint8Array {
 
 /**
  * Read one receiver command, mirroring the dongle assembly/retry loop in
- * `services/receiver.rs`: first attempt waits up to 5 s, retries wait 2 s with
+ * `services/receiver.rs`: first attempt waits up to 1 s, retries wait 1 s with
  * a 150 ms gap, stop early after 180 ms of idle time once data has arrived,
  * and cap retries at 40 attempts / 20 s. All packets must be present; repeated
  * packets with conflicting payloads or a changing packet count fail the read.

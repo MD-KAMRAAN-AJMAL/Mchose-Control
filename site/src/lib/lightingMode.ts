@@ -80,8 +80,14 @@ export interface RestorePerformanceResult {
   error?: string;
 }
 
-let lastReceiverWriteAt: number | null = null;
-let lastWiredWriteAt: number | null = null;
+interface WriteClock {
+  lastWriteAt: number | null;
+}
+
+// Write-gap timestamps are deliberately kept separate per transport: a wired
+// write must never delay or advance the receiver write clock (and vice versa).
+const receiverWriteClock: WriteClock = { lastWriteAt: null };
+const wiredWriteClock: WriteClock = { lastWriteAt: null };
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -96,27 +102,43 @@ function elapsedSince(now: () => number, started: number): number {
 }
 
 async function waitForWriteSlot(
-  transport: TransportKind,
+  clock: WriteClock,
   gapMs: number,
   now: () => number,
   sleep: (ms: number) => Promise<void>,
 ): Promise<void> {
-  const previous = transport === 'receiver' ? lastReceiverWriteAt : lastWiredWriteAt;
+  const previous = clock.lastWriteAt;
   if (previous !== null && gapMs > 0) {
     const elapsed = now() - previous;
     if (elapsed >= 0 && elapsed < gapMs) {
       await sleep(gapMs - elapsed);
     }
   }
-  const stamp = now();
-  if (transport === 'receiver') lastReceiverWriteAt = stamp;
-  else lastWiredWriteAt = stamp;
+  clock.lastWriteAt = now();
 }
 
-/** Test helper to clear the shared write-gap timestamps between unit tests. */
+/** Test helper to clear both transports' write-gap timestamps between unit tests. */
 export function resetLightingWriteClock(): void {
-  lastReceiverWriteAt = null;
-  lastWiredWriteAt = null;
+  receiverWriteClock.lastWriteAt = null;
+  wiredWriteClock.lastWriteAt = null;
+}
+
+interface PerformanceTransport {
+  readonly clock: WriteClock;
+  readonly writeGapMs: number;
+  readonly settleMs: number;
+  read(now: () => number, sleep: (ms: number) => Promise<void>): Promise<Uint8Array>;
+  write(
+    block: Uint8Array,
+    now: () => number,
+    sleep: (ms: number) => Promise<void>,
+  ): Promise<void>;
+}
+
+interface WriteAttempt {
+  matched: boolean;
+  readback: Uint8Array | null;
+  error?: string;
 }
 
 async function readReceiverPerf(
@@ -141,49 +163,26 @@ async function readReceiverPerf(
   return assembled.data;
 }
 
-async function writeAndVerifyReceiverPerf(
+function receiverPerformanceTransport(
   io: ReceiverWriteIo,
   model: ModelSpec,
-  block: Uint8Array,
   options: LightingWriteOptions,
-): Promise<{ matched: boolean; readback: Uint8Array | null; error?: string }> {
+): PerformanceTransport {
   const writeTiming: ReceiverWriteTiming = {
     ...RECEIVER_WRITE_TIMING,
     ...options.receiverWriteTiming,
   };
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? defaultSleep;
-  await waitForWriteSlot('receiver', writeTiming.writeGapMs, now, sleep);
-  try {
-    await writeReceiverPerformanceBlock(io, block, {
-      timing: writeTiming,
-      now,
-      sleep,
-    });
-  } catch (error) {
-    return { matched: false, readback: null, error: truncateError(errorMessage(error), 300) };
-  }
-  await sleep(writeTiming.settleMs);
-  let readback: Uint8Array;
-  try {
-    readback = await readReceiverPerf(io, model, options);
-  } catch (error) {
-    return { matched: false, readback: null, error: truncateError(errorMessage(error), 300) };
-  }
-  if (!bytesEqual(readback, block)) {
-    return {
-      matched: false,
-      readback,
-      error: 'The keyboard readback did not match the lighting setting we sent.',
-    };
-  }
-  return { matched: true, readback };
+  return {
+    clock: receiverWriteClock,
+    writeGapMs: writeTiming.writeGapMs,
+    settleMs: writeTiming.settleMs,
+    read: () => readReceiverPerf(io, model, options),
+    write: (block, now, sleep) =>
+      writeReceiverPerformanceBlock(io, block, { timing: writeTiming, now, sleep }),
+  };
 }
 
-async function readWiredPerf(
-  io: WiredWriteIo,
-  model: ModelSpec,
-): Promise<Uint8Array> {
+async function readWiredPerf(io: WiredWriteIo, model: ModelSpec): Promise<Uint8Array> {
   const header = Uint8Array.from(WIRED_PERFORMANCE_HEADER);
   const outcome = await readWiredBlock(io, model.reportId, header, model.perfLen);
   const error = validatePerformanceBlock(outcome.data, model);
@@ -191,27 +190,38 @@ async function readWiredPerf(
   return outcome.data;
 }
 
-async function writeAndVerifyWiredPerf(
+function wiredPerformanceTransport(
   io: WiredWriteIo,
   model: ModelSpec,
+  options: LightingWriteOptions,
+): PerformanceTransport {
+  return {
+    clock: wiredWriteClock,
+    writeGapMs: options.wiredWriteGapMs ?? WIRED_WRITE_GAP_MS,
+    settleMs: options.wiredSettleMs ?? WIRED_WRITE_SETTLE_MS,
+    read: () => readWiredPerf(io, model),
+    write: (block) =>
+      io.sendPerformanceWrite(buildWiredPerformanceWriteFrame(model.reportId, block)),
+  };
+}
+
+async function writeAndVerifyPerf(
+  transport: PerformanceTransport,
   block: Uint8Array,
   options: LightingWriteOptions,
-): Promise<{ matched: boolean; readback: Uint8Array | null; error?: string }> {
-  const gapMs = options.wiredWriteGapMs ?? WIRED_WRITE_GAP_MS;
-  const settleMs = options.wiredSettleMs ?? WIRED_WRITE_SETTLE_MS;
+): Promise<WriteAttempt> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? defaultSleep;
-  const frame = buildWiredPerformanceWriteFrame(model.reportId, block);
-  await waitForWriteSlot('wired', gapMs, now, sleep);
+  await waitForWriteSlot(transport.clock, transport.writeGapMs, now, sleep);
   try {
-    await io.sendPerformanceWrite(frame);
+    await transport.write(block, now, sleep);
   } catch (error) {
     return { matched: false, readback: null, error: truncateError(errorMessage(error), 300) };
   }
-  await sleep(settleMs);
+  await sleep(transport.settleMs);
   let readback: Uint8Array;
   try {
-    readback = await readWiredPerf(io, model);
+    readback = await transport.read(now, sleep);
   } catch (error) {
     return { matched: false, readback: null, error: truncateError(errorMessage(error), 300) };
   }
@@ -228,13 +238,12 @@ async function writeAndVerifyWiredPerf(
 async function runLightingSwitch(
   model: ModelSpec,
   targetMode: number,
-  readPerf: () => Promise<Uint8Array>,
-  writeAndVerify: (block: Uint8Array) => Promise<{ matched: boolean; readback: Uint8Array | null; error?: string }>,
+  transport: PerformanceTransport,
   options: LightingWriteOptions,
 ): Promise<LightingModeSwitchResult> {
   const now = options.now ?? Date.now;
   const started = now();
-  const original = await readPerf();
+  const original = await transport.read(now, options.sleep ?? defaultSleep);
   const fromMode = original[model.perfLightMode] ?? 0;
   const fromLightType = original[model.perfLightType] ?? 0;
   const updated = applyLightingModeToBlock(original, model, targetMode);
@@ -261,7 +270,7 @@ async function runLightingSwitch(
     };
   }
 
-  const writeAttempt = await writeAndVerify(updated);
+  const writeAttempt = await writeAndVerifyPerf(transport, updated, options);
   if (writeAttempt.matched && writeAttempt.readback) {
     return {
       status: 'applied',
@@ -280,7 +289,7 @@ async function runLightingSwitch(
   }
 
   // Write or readback failed: restore the captured original block and verify.
-  const restoreAttempt = await writeAndVerify(original);
+  const restoreAttempt = await writeAndVerifyPerf(transport, original, options);
   const baseError = writeAttempt.error ?? 'Could not confirm the lighting change.';
   const error = restoreAttempt.matched
     ? `${baseError} Previous lighting settings were restored and verified.`
@@ -306,6 +315,26 @@ async function runLightingSwitch(
   };
 }
 
+async function runRestorePerformance(
+  model: ModelSpec,
+  original: Uint8Array,
+  transport: PerformanceTransport,
+  options: LightingWriteOptions,
+): Promise<RestorePerformanceResult> {
+  const error = validatePerformanceBlock(original, model);
+  if (error) throw new Error(error);
+  const now = options.now ?? Date.now;
+  const started = now();
+  const attempt = await writeAndVerifyPerf(transport, original, options);
+  return {
+    restored: attempt.matched,
+    restoreVerified: attempt.matched,
+    performance: attempt.matched && attempt.readback ? decodePerformance(attempt.readback, model) : null,
+    elapsedMs: elapsedSince(now, started),
+    ...(attempt.matched ? {} : { error: attempt.error ?? 'Previous lighting settings could not be verified.' }),
+  };
+}
+
 export async function applyReceiverLightingMode(
   io: ReceiverWriteIo,
   model: ModelSpec,
@@ -315,8 +344,7 @@ export async function applyReceiverLightingMode(
   return runLightingSwitch(
     model,
     targetMode,
-    () => readReceiverPerf(io, model, options),
-    (block) => writeAndVerifyReceiverPerf(io, model, block, options),
+    receiverPerformanceTransport(io, model, options),
     options,
   );
 }
@@ -330,8 +358,7 @@ export async function applyWiredLightingMode(
   return runLightingSwitch(
     model,
     targetMode,
-    () => readWiredPerf(io, model),
-    (block) => writeAndVerifyWiredPerf(io, model, block, options),
+    wiredPerformanceTransport(io, model, options),
     options,
   );
 }
@@ -342,18 +369,12 @@ export async function restoreReceiverPerformance(
   original: Uint8Array,
   options: LightingWriteOptions = {},
 ): Promise<RestorePerformanceResult> {
-  const error = validatePerformanceBlock(original, model);
-  if (error) throw new Error(error);
-  const now = options.now ?? Date.now;
-  const started = now();
-  const attempt = await writeAndVerifyReceiverPerf(io, model, original, options);
-  return {
-    restored: attempt.matched,
-    restoreVerified: attempt.matched,
-    performance: attempt.matched && attempt.readback ? decodePerformance(attempt.readback, model) : null,
-    elapsedMs: elapsedSince(now, started),
-    ...(attempt.matched ? {} : { error: attempt.error ?? 'Previous lighting settings could not be verified.' }),
-  };
+  return runRestorePerformance(
+    model,
+    original,
+    receiverPerformanceTransport(io, model, options),
+    options,
+  );
 }
 
 export async function restoreWiredPerformance(
@@ -362,18 +383,26 @@ export async function restoreWiredPerformance(
   original: Uint8Array,
   options: LightingWriteOptions = {},
 ): Promise<RestorePerformanceResult> {
-  const error = validatePerformanceBlock(original, model);
-  if (error) throw new Error(error);
-  const now = options.now ?? Date.now;
-  const started = now();
-  const attempt = await writeAndVerifyWiredPerf(io, model, original, options);
-  return {
-    restored: attempt.matched,
-    restoreVerified: attempt.matched,
-    performance: attempt.matched && attempt.readback ? decodePerformance(attempt.readback, model) : null,
-    elapsedMs: elapsedSince(now, started),
-    ...(attempt.matched ? {} : { error: attempt.error ?? 'Previous lighting settings could not be verified.' }),
-  };
+  return runRestorePerformance(
+    model,
+    original,
+    wiredPerformanceTransport(io, model, options),
+    options,
+  );
+}
+
+async function withOpenedTransport<T, I extends WiredTransport | ReceiverTransport>(
+  device: HidDeviceLike,
+  create: (device: HidDeviceLike) => I,
+  run: (io: I) => Promise<T>,
+): Promise<T> {
+  await openHidDevice(device);
+  const io = create(device);
+  try {
+    return await run(io);
+  } finally {
+    io.markDisconnected();
+  }
 }
 
 export async function switchDeviceLightingMode(
@@ -383,21 +412,17 @@ export async function switchDeviceLightingMode(
   targetMode: number,
   options: LightingWriteOptions = {},
 ): Promise<LightingModeSwitchResult> {
-  await openHidDevice(device);
-  if (transport === 'wired') {
-    const io = new WiredTransport(device);
-    try {
-      return await applyWiredLightingMode(io, model, targetMode, options);
-    } finally {
-      io.markDisconnected();
-    }
-  }
-  const io = new ReceiverTransport(device);
-  try {
-    return await applyReceiverLightingMode(io, model, targetMode, options);
-  } finally {
-    io.markDisconnected();
-  }
+  return transport === 'wired'
+    ? withOpenedTransport(
+        device,
+        (target) => new WiredTransport(target),
+        (io) => applyWiredLightingMode(io, model, targetMode, options),
+      )
+    : withOpenedTransport(
+        device,
+        (target) => new ReceiverTransport(target),
+        (io) => applyReceiverLightingMode(io, model, targetMode, options),
+      );
 }
 
 export async function restoreDevicePerformance(
@@ -407,19 +432,15 @@ export async function restoreDevicePerformance(
   original: Uint8Array,
   options: LightingWriteOptions = {},
 ): Promise<RestorePerformanceResult> {
-  await openHidDevice(device);
-  if (transport === 'wired') {
-    const io = new WiredTransport(device);
-    try {
-      return await restoreWiredPerformance(io, model, original, options);
-    } finally {
-      io.markDisconnected();
-    }
-  }
-  const io = new ReceiverTransport(device);
-  try {
-    return await restoreReceiverPerformance(io, model, original, options);
-  } finally {
-    io.markDisconnected();
-  }
+  return transport === 'wired'
+    ? withOpenedTransport(
+        device,
+        (target) => new WiredTransport(target),
+        (io) => restoreWiredPerformance(io, model, original, options),
+      )
+    : withOpenedTransport(
+        device,
+        (target) => new ReceiverTransport(target),
+        (io) => restoreReceiverPerformance(io, model, original, options),
+      );
 }

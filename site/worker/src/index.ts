@@ -50,8 +50,6 @@ export interface StoredReportInput {
 export type SaveOutcome = 'saved' | 'limited';
 
 export interface ReportStore {
-  save(entry: StoredReportInput): Promise<void>;
-  countRecentByIpHash(ipHash: string, sinceIso: string): Promise<number>;
   /**
    * Atomically persist `entry` only when fewer than `max` reports already
    * exist for `entry.ipHash` since `sinceIso`. D1 performs the count and
@@ -73,40 +71,6 @@ export class D1ReportStore implements ReportStore {
 
   constructor(db: D1DatabaseLike) {
     this.db = db;
-  }
-
-  async save(entry: StoredReportInput): Promise<void> {
-    await this.db
-      .prepare(
-        `INSERT INTO reports (
-          id, received_at, ip_hash, schema_version, site_version, status,
-          transport, model_id, model_verified, payload_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        entry.id,
-        entry.receivedAt,
-        entry.ipHash,
-        entry.report.schemaVersion,
-        entry.report.siteVersion,
-        entry.report.status,
-        entry.report.transport,
-        entry.report.model.id,
-        entry.report.model.verified ? 1 : 0,
-        JSON.stringify(entry.report),
-      )
-      .run();
-  }
-
-  async countRecentByIpHash(ipHash: string, sinceIso: string): Promise<number> {
-    const row = await this.db
-      .prepare(
-        `SELECT COUNT(*) AS count FROM reports
-         WHERE ip_hash = ? AND received_at >= ?`,
-      )
-      .bind(ipHash, sinceIso)
-      .first<{ count?: number | string }>();
-    return Number(row?.count ?? 0);
   }
 
   async saveIfUnderLimit(entry: StoredReportInput, sinceIso: string, max: number): Promise<SaveOutcome> {

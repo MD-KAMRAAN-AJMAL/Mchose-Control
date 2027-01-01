@@ -79,5 +79,12 @@ try {
     }
 }
 finally {
-    Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $pfxPath -PathType Leaf) {
+        try {
+            Remove-Item -LiteralPath $pfxPath -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Warning "Could not remove temporary signing certificate $pfxPath`: $($_.Exception.Message)"
+        }
+    }
 }

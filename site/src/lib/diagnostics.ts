@@ -38,8 +38,6 @@ import type {
 import type { MacroTableSummary } from './protocol/macroTable';
 import { truncateError } from './hex';
 
-export interface ProbeResult extends SharedProbeResult {}
-
 export interface DiagnosticsSnapshot {
   battery: BatteryInfo | null;
   performance: PerformanceInfo | null;
@@ -72,11 +70,7 @@ export function emptySnapshot(): DiagnosticsSnapshot {
   };
 }
 
-export function probeCommandLabel(
-  transport: TransportKind,
-  id: ProbeId,
-  model: ResolvedModel,
-): string {
+export function probeCommandLabel(transport: TransportKind, id: ProbeId): string {
   if (transport === 'wired') {
     switch (id) {
       case 'signature':
@@ -119,8 +113,6 @@ export function probeCommandLabel(
     case 'macro':
       return '0x43';
   }
-  // Keep the model parameter meaningful for future model-specific labels.
-  void model;
 }
 
 export function makeProbe(
@@ -136,8 +128,8 @@ export function makeProbe(
     elapsedMs?: number;
     error?: string;
   } = {},
-): ProbeResult {
-  const result: ProbeResult = {
+): SharedProbeResult {
+  const result: SharedProbeResult = {
     id,
     command,
     status,
@@ -192,8 +184,6 @@ export function browserEnvironment(): {
   } else if (ua.includes('Chromium/')) {
     family = 'Chromium';
     major = pick(/Chromium\/(\d+)/);
-  } else if (ua === '') {
-    family = 'Unknown';
   }
 
   let os: OsFamily = 'Unknown';

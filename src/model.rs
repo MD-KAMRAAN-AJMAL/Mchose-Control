@@ -108,6 +108,20 @@ pub(crate) struct ModelSpec {
     pub(crate) layout: &'static [PhysicalKey],
 }
 
+fn unique_longest_model(matches: Vec<(&'static ModelSpec, usize)>) -> Option<&'static ModelSpec> {
+    let max_len = matches.iter().map(|(_, len)| *len).max()?;
+    let mut best = matches
+        .into_iter()
+        .filter(|(_, len)| *len == max_len)
+        .map(|(model, _)| model);
+    let first = best.next()?;
+    if best.next().is_some() {
+        None
+    } else {
+        Some(first)
+    }
+}
+
 impl ModelSpec {
     pub(crate) fn by_id(id: &str) -> Option<&'static ModelSpec> {
         MODELS
@@ -176,17 +190,7 @@ impl ModelSpec {
             }
         }
         if !matched.is_empty() {
-            let max_len = matched.iter().map(|(_, len)| *len).max().unwrap_or(0);
-            let mut best = matched
-                .into_iter()
-                .filter(|(_, len)| *len == max_len)
-                .map(|(model, _)| model);
-            let first = best.next()?;
-            return if best.next().is_some() {
-                None
-            } else {
-                Some(first)
-            };
+            return unique_longest_model(matched);
         }
 
         // Compact product strings without separators, e.g. "MCHOSEK99V2" or
@@ -205,24 +209,7 @@ impl ModelSpec {
             }
             compact_matches.push((model, needle.len()));
         }
-        if compact_matches.is_empty() {
-            return None;
-        }
-        let max_len = compact_matches
-            .iter()
-            .map(|(_, len)| *len)
-            .max()
-            .unwrap_or(0);
-        let mut best = compact_matches
-            .into_iter()
-            .filter(|(_, len)| *len == max_len)
-            .map(|(model, _)| model);
-        let first = best.next()?;
-        if best.next().is_some() {
-            None
-        } else {
-            Some(first)
-        }
+        unique_longest_model(compact_matches)
     }
 
     pub(crate) fn supports_mode(&self, mode: u8) -> bool {
@@ -272,10 +259,10 @@ impl ModelSpec {
         }
     }
 
-    pub(crate) fn format_brightness(&self, value: u8) -> String {
+    fn format_brightness_impl(&self, value: u8, level_separator: &str) -> String {
         if self.uses_discrete_brightness() {
             if (1..=9).contains(&value) {
-                format!("{value} / 9")
+                format!("{value}{level_separator}9")
             } else {
                 format!("{value} (raw)")
             }
@@ -284,16 +271,12 @@ impl ModelSpec {
         }
     }
 
+    pub(crate) fn format_brightness(&self, value: u8) -> String {
+        self.format_brightness_impl(value, " / ")
+    }
+
     pub(crate) fn format_brightness_compact(&self, value: u8) -> String {
-        if self.uses_discrete_brightness() {
-            if (1..=9).contains(&value) {
-                format!("{value}/9")
-            } else {
-                format!("{value} (raw)")
-            }
-        } else {
-            format!("{value}%")
-        }
+        self.format_brightness_impl(value, "/")
     }
 
     /// Build the wire payload for one key layer from its key table
@@ -339,10 +322,9 @@ impl ModelSpec {
                 "This keyboard did not return the verified performance-block signature.".into(),
             );
         }
-        if block.len() <= self.perf_light_mode {
+        let Some(&mode) = block.get(self.perf_light_mode) else {
             return Err("Performance block is too short for the lightMode field.".into());
-        }
-        let mode = block[self.perf_light_mode];
+        };
         if let Some(slot) = self.light_slot(mode)
             && let Some(value) = block.get(slot)
             && *value > 100

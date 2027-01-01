@@ -415,7 +415,7 @@ describe('2.4 GHz receiver diagnostics runner', () => {
     for (const probe of result.probes.slice(2)) {
       expect(probe.error).toMatch(/no reply from the 2.4 GHz receiver; wake the keyboard/);
     }
-    // Only signature and battery were sent; no extra 5-second wake windows.
+    // Only signature and battery were sent; no extra 1-second wake windows.
     expect(io.sent.map((frame) => frame[1])).toEqual([0x05, 0x4a]);
     const report = reportFromRun(result, '2026-12-25T12:00:00.000Z');
     expect(report.status).toBe('failed');

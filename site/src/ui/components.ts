@@ -47,20 +47,6 @@ export function hairline(): string {
   return '<div class="hairline" aria-hidden="true"></div>';
 }
 
-export function pillSpan(label: string, selected = false): string {
-  return `<span class="pill${selected ? ' selected' : ''}">${escapeHtml(label)}</span>`;
-}
-
-export function pillButton(
-  label: string,
-  action: string,
-  attrs: string,
-  selected = false,
-  extraClass = '',
-): string {
-  return `<button type="button" class="pill pill-button${selected ? ' selected' : ''}${extraClass ? ` ${extraClass}` : ''}" data-action="${escapeAttr(action)}" ${attrs} aria-pressed="${selected}">${escapeHtml(label)}</button>`;
-}
-
 export function button(
   label: string,
   action: string,
