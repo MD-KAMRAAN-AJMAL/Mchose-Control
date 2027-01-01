@@ -840,13 +840,16 @@ Key facts extracted:
 - `cargo update` refreshed the remaining graph within `Cargo.toml` constraints.
   In `site/`, `npm audit` reports 0 vulnerabilities; only major upgrades
   (`typescript 7.1.2`, `@types/node 26.6.12`) are available and were not applied.
-- OSV scan of `Cargo.lock` still reports 5 unmaintained advisories, none with a fixed
-  version available: `ttf-parser 0.25.1` (RUSTSEC-2026-0192, used by `gpui 0.3.0` on all
-  targets) and Linux-only `zbus_names 4.3.5` / `zvariant 5.15.1` /
-  `zvariant_derive 5.15.1` via `zbus 5.19.1` in `gpui_platform_linux`/accesskit/ashpd
+- `cargo audit` of `Cargo.lock` reports only 5 unmaintained advisories (warnings), none
+  with a fixed version available: `ttf-parser 0.25.1` (RUSTSEC-2026-0192, used by
+  `gpui 0.3.0` on all targets) and Linux-only `zbus_names 4.3.5` / `zvariant 5.15.3` /
+  `zvariant_derive 5.15.1` via `zbus 5.19.3` in `gpui_platform_linux`/accesskit/ashpd
   (RUSTSEC-2026-0370/0371/0372). `paste 1.0.15` (RUSTSEC-2024-0436) remains in
   `Cargo.lock` via the optional/unused `image -> ravif -> rav1e` graph; `cargo tree`
-  confirms it is not selected for macOS, Windows, or Linux builds.
+  confirms it is not selected for macOS, Windows, or Linux builds. The 2027-01 RustSec
+  vulnerabilities in `zbus 5.19.1`/`6.9.0`, `zvariant 5.15.1` and `zgvariant 2.0.0`
+  were resolved by lockfile updates to `zbus 5.19.3`/`6.12.0`, `zvariant 5.15.3` and
+  `zgvariant 2.1.0`.
 
 ### Resolved investigation notes
 
