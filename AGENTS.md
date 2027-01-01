@@ -838,8 +838,9 @@ Key facts extracted:
   `taffy 0.9 -> grid 0.18` and `rustybuzz 0.14`/`async-std` advisory dependencies from
   the graph.
 - `cargo update` refreshed the remaining graph within `Cargo.toml` constraints.
-  In `site/`, `npm audit` reports 0 vulnerabilities; only major upgrades
-  (`typescript 7.1.2`, `@types/node 26.6.12`) are available and were not applied.
+  In `site/`, `npm audit` reports 0 vulnerabilities and the major upgrades
+  (`typescript 7.1.2`, `@types/node 26.6.12`) were applied via Dependabot PRs
+  #2/#3; site typecheck, 144 tests, and build passed on Node 22.
 - `cargo audit` of `Cargo.lock` reports only 5 unmaintained advisories (warnings), none
   with a fixed version available: `ttf-parser 0.25.1` (RUSTSEC-2026-0192, used by
   `gpui 0.3.0` on all targets) and Linux-only `zbus_names 4.3.5` / `zvariant 5.15.3` /
