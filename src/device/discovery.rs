@@ -1,3 +1,7 @@
+use super::{
+    BLUETOOTH_PRODUCT_ID, BLUETOOTH_VENDOR_ID, RECEIVER_PRODUCT_ID, RECEIVER_USAGE_PAGE,
+    RECEIVER_VENDOR_ID, WIRED_PRODUCT_ID, WIRED_USAGE_PAGE, WIRED_VENDOR_ID,
+};
 use hidapi::HidApi;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,15 +19,15 @@ pub(crate) struct DeviceSummary {
 
 impl DeviceSummary {
     pub(crate) fn is_bluetooth_g75(&self) -> bool {
-        self.vendor_id == 0x3554 && self.product_id == 0xfa07
+        self.vendor_id == BLUETOOTH_VENDOR_ID && self.product_id == BLUETOOTH_PRODUCT_ID
     }
 
     pub(crate) fn is_receiver_g75(&self) -> bool {
-        self.vendor_id == 0x41e4 && self.product_id == 0x2001
+        self.vendor_id == RECEIVER_VENDOR_ID && self.product_id == RECEIVER_PRODUCT_ID
     }
 
     pub(crate) fn is_wired_g75(&self) -> bool {
-        self.vendor_id == 0x258a && self.product_id == 0x010c
+        self.vendor_id == WIRED_VENDOR_ID && self.product_id == WIRED_PRODUCT_ID
     }
 }
 
@@ -77,14 +81,19 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
                     .into_iter()
                     .collect::<Vec<_>>()
                     .join(" · ");
-                let is_bluetooth = vendor_id == 0x3554 && product_id == 0xfa07;
+                let is_bluetooth =
+                    vendor_id == BLUETOOTH_VENDOR_ID && product_id == BLUETOOTH_PRODUCT_ID;
                 let permission = if is_bluetooth {
                     "Bluetooth disabled · low reliability · use 2.4 GHz receiver or USB-C"
                         .to_string()
-                } else if (vendor_id == 0x258a && product_id == 0x010c)
-                    || (vendor_id == 0x41e4 && product_id == 0x2001)
+                } else if (vendor_id == WIRED_VENDOR_ID && product_id == WIRED_PRODUCT_ID)
+                    || (vendor_id == RECEIVER_VENDOR_ID && product_id == RECEIVER_PRODUCT_ID)
                 {
-                    let target_page = if vendor_id == 0x41e4 { 0xff02 } else { 0xff00 };
+                    let target_page = if vendor_id == RECEIVER_VENDOR_ID {
+                        RECEIVER_USAGE_PAGE
+                    } else {
+                        WIRED_USAGE_PAGE
+                    };
                     usage_records
                         .iter()
                         .find(|(_, page, _)| *page == target_page)
@@ -97,7 +106,7 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
                             })
                         })
                         .map(|d| match api.open_path(d.path()) {
-                            Ok(_) if vendor_id == 0x41e4 => {
+                            Ok(_) if vendor_id == RECEIVER_VENDOR_ID => {
                                 let model = if crate::model::active_is_detected() {
                                     crate::model::active().display_name
                                 } else {
@@ -128,15 +137,19 @@ pub(crate) fn scan_devices() -> Vec<DeviceSummary> {
             },
         )
         .collect();
-    let wired_present = api
-        .device_list()
-        .any(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00);
-    let receiver_present = api
-        .device_list()
-        .any(|d| d.vendor_id() == 0x41e4 && d.product_id() == 0x2001 && d.usage_page() == 0xff02);
+    let wired_present = api.device_list().any(|d| {
+        d.vendor_id() == WIRED_VENDOR_ID
+            && d.product_id() == WIRED_PRODUCT_ID
+            && d.usage_page() == WIRED_USAGE_PAGE
+    });
+    let receiver_present = api.device_list().any(|d| {
+        d.vendor_id() == RECEIVER_VENDOR_ID
+            && d.product_id() == RECEIVER_PRODUCT_ID
+            && d.usage_page() == RECEIVER_USAGE_PAGE
+    });
     let bt_present = api
         .device_list()
-        .any(|d| d.vendor_id() == 0x3554 && d.product_id() == 0xfa07);
+        .any(|d| d.vendor_id() == BLUETOOTH_VENDOR_ID && d.product_id() == BLUETOOTH_PRODUCT_ID);
     crate::device::set_wired_present(wired_present);
     if !receiver_present || bt_present {
         crate::device::invalidate_receiver_cache();

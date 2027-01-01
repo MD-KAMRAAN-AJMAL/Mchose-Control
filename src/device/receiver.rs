@@ -1,10 +1,9 @@
-use crate::device::BLUETOOTH_DISABLED_MESSAGE;
+use super::{
+    BLUETOOTH_DISABLED_MESSAGE, RECEIVER_PRODUCT_ID, RECEIVER_USAGE_PAGE, RECEIVER_VENDOR_ID,
+};
 use hidapi::{HidApi, HidDevice};
 use std::sync::Mutex;
 
-const VENDOR_ID: u16 = 0x41e4;
-const PRODUCT_ID: u16 = 0x2001;
-const USAGE_PAGE: u16 = 0xff02;
 const KEYBOARD_USAGE_PAGE: u16 = 0x0001;
 const KEYBOARD_USAGE: u16 = 0x0006;
 
@@ -79,28 +78,33 @@ pub(crate) fn send_hid_output_report(
     device.write(data).map(|_| ())
 }
 
-pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
-    // Bluetooth configuration is temporarily disabled because BLE read replies
-    // drop most packets and repeated requests can lag keyboard input. A dongle
-    // can stay plugged in while the keyboard is in Bluetooth mode, so when a
-    // Bluetooth G75 Pro is present refuse to guess and explain how to reconnect.
+/// Bluetooth configuration is temporarily disabled because BLE read replies
+/// drop most packets and repeated requests can lag keyboard input. A dongle
+/// can stay plugged in while the keyboard is in Bluetooth mode, so when a
+/// Bluetooth G75 Pro is present refuse to guess and explain how to reconnect.
+fn ensure_receiver_transport_allowed() -> Result<(), String> {
     if force_bluetooth_transport()
         || (!force_receiver_transport() && crate::device::has_bluetooth_device())
     {
         return Err(BLUETOOTH_DISABLED_MESSAGE.to_string());
     }
+    Ok(())
+}
+
+pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
+    ensure_receiver_transport_allowed()?;
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;
     let candidates: Vec<_> = api
         .device_list()
         .filter(|info| {
-            info.vendor_id() == VENDOR_ID
-                && info.product_id() == PRODUCT_ID
-                && info.usage_page() == USAGE_PAGE
+            info.vendor_id() == RECEIVER_VENDOR_ID
+                && info.product_id() == RECEIVER_PRODUCT_ID
+                && info.usage_page() == RECEIVER_USAGE_PAGE
         })
         .collect();
     if candidates.is_empty() {
         return Err(format!(
-            "No MCHOSE 2.4 GHz receiver found ({VENDOR_ID:04X}:{PRODUCT_ID:04X}, usage page {USAGE_PAGE:04X})."
+            "No MCHOSE 2.4 GHz receiver found ({RECEIVER_VENDOR_ID:04X}:{RECEIVER_PRODUCT_ID:04X}, usage page {RECEIVER_USAGE_PAGE:04X})."
         ));
     }
     if candidates.len() != 1 {
@@ -127,17 +131,13 @@ pub(crate) fn open_receiver() -> Result<(HidApi, HidDevice, String), String> {
 }
 
 pub(crate) fn open_receiver_keyboard_inputs() -> Result<(HidApi, Vec<HidDevice>, String), String> {
-    if force_bluetooth_transport()
-        || (!force_receiver_transport() && crate::device::has_bluetooth_device())
-    {
-        return Err(BLUETOOTH_DISABLED_MESSAGE.to_string());
-    }
+    ensure_receiver_transport_allowed()?;
     let api = HidApi::new().map_err(|error| format!("HID initialization failed: {error}"))?;
     let candidates: Vec<_> = api
         .device_list()
         .filter(|info| {
-            info.vendor_id() == VENDOR_ID
-                && info.product_id() == PRODUCT_ID
+            info.vendor_id() == RECEIVER_VENDOR_ID
+                && info.product_id() == RECEIVER_PRODUCT_ID
                 && info.usage_page() == KEYBOARD_USAGE_PAGE
                 && info.usage() == KEYBOARD_USAGE
         })

@@ -1,3 +1,4 @@
+use super::{BLUETOOTH_PRODUCT_ID, BLUETOOTH_VENDOR_ID};
 use hidapi::HidApi;
 
 /// MCHOSE keyboards over Bluetooth Low Energy HID (macOS exposes `3554:FA07`,
@@ -12,13 +13,11 @@ use hidapi::HidApi;
 /// why Bluetooth mode is disabled.
 pub(crate) const BLUETOOTH_DISABLED_MESSAGE: &str = "Bluetooth mode is temporarily disabled because Bluetooth is unreliable on this keyboard (settings reads drop packets and can lag typing). Connect this keyboard over its 2.4 GHz receiver or USB-C.";
 
-const VENDOR_ID: u16 = 0x3554;
-const PRODUCT_ID: u16 = 0xfa07;
-
 pub(crate) fn has_bluetooth_device() -> bool {
     let Ok(api) = HidApi::new() else {
         return false;
     };
-    api.device_list()
-        .any(|info| info.vendor_id() == VENDOR_ID && info.product_id() == PRODUCT_ID)
+    api.device_list().any(|info| {
+        info.vendor_id() == BLUETOOTH_VENDOR_ID && info.product_id() == BLUETOOTH_PRODUCT_ID
+    })
 }

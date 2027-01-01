@@ -1,3 +1,4 @@
+use super::{WIRED_PRODUCT_ID, WIRED_USAGE_PAGE, WIRED_VENDOR_ID};
 use hidapi::{HidApi, HidDevice};
 use std::sync::Mutex;
 
@@ -30,9 +31,11 @@ pub(crate) fn has_wired_device() -> bool {
     let Ok(api) = HidApi::new() else {
         return false;
     };
-    let present = api
-        .device_list()
-        .any(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00);
+    let present = api.device_list().any(|d| {
+        d.vendor_id() == WIRED_VENDOR_ID
+            && d.product_id() == WIRED_PRODUCT_ID
+            && d.usage_page() == WIRED_USAGE_PAGE
+    });
     *WIRED_PRESENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(present);
     present
 }
@@ -68,7 +71,11 @@ pub(crate) fn open_wired_device() -> Result<(HidApi, HidDevice, String), String>
     let api = HidApi::new().map_err(|e| e.to_string())?;
     let candidates: Vec<_> = api
         .device_list()
-        .filter(|d| d.vendor_id() == 0x258a && d.product_id() == 0x010c && d.usage_page() == 0xff00)
+        .filter(|d| {
+            d.vendor_id() == WIRED_VENDOR_ID
+                && d.product_id() == WIRED_PRODUCT_ID
+                && d.usage_page() == WIRED_USAGE_PAGE
+        })
         .collect();
     if candidates.is_empty() {
         return Err("No 258A:010C vendor HID collection (FF00) found".into());
@@ -93,9 +100,8 @@ pub(crate) fn open_wired_device() -> Result<(HidApi, HidDevice, String), String>
     // Model-specific wired descriptors are progressively named by product
     // string; the G75 Pro returns a generic USB product string, so an unmatched
     // string falls back to the verified G75 Pro profile.
-    match crate::model::apply_product_string(product) {
-        Some(_) => {}
-        None => crate::model::reset_active(),
+    if crate::model::apply_product_string(product).is_none() {
+        crate::model::reset_active();
     }
     let device = api
         .open_path(info.path())

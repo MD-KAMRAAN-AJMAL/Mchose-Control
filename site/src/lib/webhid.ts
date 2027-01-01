@@ -228,20 +228,24 @@ export class ReceiverTransport implements ReceiverWriteIo {
     this.queue.length = 0;
   }
 
-  async sendRequest(frame: Uint8Array): Promise<void> {
+  private async sendGuardedFrame(
+    frame: Uint8Array,
+    validate: (frame: Uint8Array) => string | null,
+  ): Promise<void> {
     if (this.disconnected) throw new Error('Keyboard disconnected.');
-    const error = validateReceiverReadRequest(frame);
+    const error = validate(frame);
     if (error) throw new Error(error);
     // WebHID data excludes the report ID; the guard above already verified
     // the 20-byte frame including 0x13 and its checksum.
     await this.device.sendReport(RECEIVER_REPORT_ID, frame.slice(1));
   }
 
+  async sendRequest(frame: Uint8Array): Promise<void> {
+    await this.sendGuardedFrame(frame, validateReceiverReadRequest);
+  }
+
   async sendPerformanceWritePacket(frame: Uint8Array): Promise<void> {
-    if (this.disconnected) throw new Error('Keyboard disconnected.');
-    const error = validateReceiverPerformanceWritePacket(frame);
-    if (error) throw new Error(error);
-    await this.device.sendReport(RECEIVER_REPORT_ID, frame.slice(1));
+    await this.sendGuardedFrame(frame, validateReceiverPerformanceWritePacket);
   }
 
   nextFrame(timeoutMs: number): Promise<ReceiverInputFrame | null> {

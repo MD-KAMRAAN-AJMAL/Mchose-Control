@@ -160,28 +160,25 @@ pub(crate) fn send_rgb_block(device: &hidapi::HidDevice, block: &[u8]) -> Result
     send_config_payload(device, &payload, "per-key RGB")
 }
 
-/// Write wired macro table chunks (`command 0x05`, 512-byte chunks) per M HUB `setMacro`.
+/// Write the wired macro table (`command 0x05`, one zero-padded 512-byte block) per M HUB `setMacro`.
 pub(crate) fn send_macro_block(device: &hidapi::HidDevice, payload: &[u8]) -> Result<(), String> {
-    let mut padded = vec![0u8; crate::protocol::RECEIVER_MACRO_TABLE_LEN];
-    let copy_len = payload.len().min(padded.len());
-    padded[..copy_len].copy_from_slice(&payload[..copy_len]);
-    let total_chunks = padded.len().div_ceil(512).max(1) as u8;
-    for (chunk_idx, chunk) in padded.chunks(512).enumerate() {
-        let len_le = (chunk.len() as u16).to_le_bytes();
-        let mut packet = vec![
-            0x05,
-            0x00,
-            0x00,
-            total_chunks,
-            chunk_idx as u8,
-            len_le[0],
-            len_le[1],
-        ];
-        packet.extend_from_slice(chunk);
-        packet.resize(519, 0);
-        send_config_payload(device, &packet, "wired macro")?;
+    let packet = macro_block_payload(payload)?;
+    send_config_payload(device, &packet, "wired macro")
+}
+
+fn macro_block_payload(payload: &[u8]) -> Result<Vec<u8>, String> {
+    const MACRO_BLOCK_LEN: usize = crate::protocol::RECEIVER_MACRO_TABLE_LEN;
+    if payload.len() > MACRO_BLOCK_LEN {
+        return Err(format!(
+            "refusing to write oversized macro table {} (max {MACRO_BLOCK_LEN})",
+            payload.len()
+        ));
     }
-    Ok(())
+    let len_le = (MACRO_BLOCK_LEN as u16).to_le_bytes();
+    let mut packet = vec![0x05, 0x00, 0x00, 0x01, 0x00, len_le[0], len_le[1]];
+    packet.extend_from_slice(payload);
+    packet.resize(7 + MACRO_BLOCK_LEN, 0);
+    Ok(packet)
 }
 
 fn send_config_payload(
@@ -211,4 +208,20 @@ fn send_config_payload(
     device
         .send_feature_report(&report)
         .map_err(|error| format!("{label} write failed: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macro_block_payload_pads_to_one_fixed_block_and_rejects_overflow() {
+        let packet = macro_block_payload(&[1, 2, 3]).expect("small payload should pad");
+        assert_eq!(packet.len(), 519);
+        assert_eq!(&packet[..7], &[0x05, 0x00, 0x00, 0x01, 0x00, 0x00, 0x02]);
+        assert_eq!(&packet[7..10], &[1, 2, 3]);
+        assert!(packet[10..].iter().all(|byte| *byte == 0));
+
+        assert!(macro_block_payload(&vec![0u8; 513]).is_err());
+    }
 }
