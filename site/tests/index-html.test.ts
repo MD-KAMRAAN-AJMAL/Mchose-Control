@@ -24,13 +24,14 @@ describe('static document hardening', () => {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data:",
       "font-src 'self'",
-      "connect-src 'self' https: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
+      "connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:* ws://localhost:* ws://127.0.0.1:*",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",
     ]) {
       expect(csp).toContain(directive);
     }
+    expect(csp).toContain('http://[::1]:*');
     expect(csp).not.toMatch(/unsafe-eval|script-src[^;]*unsafe-inline/);
   });
 

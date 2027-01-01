@@ -174,7 +174,7 @@ uninstall() {
     else
         rm -f "$BIN_DIR/$APP" "$DESKTOP_DIR/$APP.desktop" \
             "$ICON_DIR/$APP.png" "$DOC_DIR/README.md" "$DOC_DIR/LICENSE" \
-            "$DOC_DIR/99-$APP.rules"
+            "$DOC_DIR/99-$APP.rules" || die "could not remove files"
         rmdir "$DOC_DIR" 2>/dev/null || true
     fi
 

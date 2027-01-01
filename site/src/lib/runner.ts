@@ -427,7 +427,7 @@ export async function runReceiverDiagnostics(
 
   // If neither the signature nor the battery read elicited any reply, the
   // keyboard is asleep/off or the dongle is idle. Mark the remaining probes
-  // skipped instead of spending another 5-second wake window on each one.
+  // skipped instead of spending another 1-second wake window on each one.
   if (!anyReceiverReply) {
     const skippedReason = 'Skipped: no reply from the 2.4 GHz receiver; wake the keyboard and sync again.';
     const pending: Array<{ id: ProbeId; expected: number }> = [
