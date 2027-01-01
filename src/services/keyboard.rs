@@ -751,6 +751,10 @@ impl KeyboardService {
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
+        Self::apply_mac_custom_layout_with(&device)
+    }
+
+    fn apply_mac_custom_layout_with<D: WiredDeviceIo + ?Sized>(device: &D) -> Result<(), String> {
         let model = active_model();
         let perf_len = model.perf_len;
         let key_len = model.key_table_len;
@@ -758,94 +762,73 @@ impl KeyboardService {
         let win_lock = model.perf_win_lock;
 
         // Capture originals for rollback
-        let original_perf = read_vendor_block_with_header(&device, &PERFORMANCE_READ, perf_len)?;
+        let original_perf = device.read_block(&PERFORMANCE_READ, perf_len)?;
         validate_performance_block(&original_perf)?;
         let key_header = [0x83, 0, 0, 1, 0, 0xf8, 1];
-        let original_keys = read_vendor_block_with_header(&device, &key_header, key_len)?;
+        let original_keys = device.read_block(&key_header, key_len)?;
 
-        let mut perf_touched = false;
-        let mut keys_touched = false;
-
-        let operation: Result<(), String> = (|| {
-            // 1. Switch to Windows/Custom mode (macSwitch = 0)
-            perf_touched = true;
-            modify_verified_block(
-                &device,
-                PERFORMANCE_READ,
-                perf_len,
-                validate_performance_block,
-                |block| {
-                    block[mac_switch] = 0;
-                    block[win_lock] = 0; // Also unlock Win key
-                    Ok(())
-                },
-                send_performance_block,
-                "Windows/Custom mode",
-            )?;
-
-            // 2. Set Option on slot 11, Command on slot 17
-            keys_touched = true;
-            modify_verified_block(
-                &device,
-                key_header,
-                key_len,
-                |_| Ok(()),
-                |block| {
-                    block[11 * 4..11 * 4 + 4].copy_from_slice(&[0, 4, 0, 0]); // Option
-                    block[17 * 4..17 * 4 + 4].copy_from_slice(&[0, 8, 0, 0]); // Command
-                    Ok(())
-                },
-                |device, block| send_key_layer_block(device, 0, block),
-                "Mac custom layout key mapping",
-            )?;
-            Ok(())
-        })();
-
-        if let Err(operation_error) = operation {
-            let mut rollback_errors = Vec::new();
-            if keys_touched
-                && let Err(error) = modify_verified_block(
-                    &device,
-                    key_header,
-                    key_len,
-                    |_| Ok(()),
-                    |block| {
-                        *block = original_keys;
-                        Ok(())
-                    },
-                    |device, block| send_key_layer_block(device, 0, block),
-                    "key map rollback",
-                )
-            {
-                rollback_errors.push(format!("key map: {error}"));
-            }
-            if perf_touched
-                && let Err(error) = modify_verified_block(
-                    &device,
+        run_transaction(
+            device,
+            |transaction| {
+                // 1. Switch to Windows/Custom mode (macSwitch = 0)
+                transaction.arm_block(
+                    "performance",
+                    "performance rollback",
+                    BlockTarget::Performance.backup(
+                        PERFORMANCE_READ,
+                        perf_len,
+                        original_perf.clone(),
+                        true,
+                    ),
+                );
+                modify_verified_block(
+                    device,
                     PERFORMANCE_READ,
                     perf_len,
                     validate_performance_block,
                     |block| {
-                        *block = original_perf;
+                        block[mac_switch] = 0;
+                        block[win_lock] = 0; // Also unlock Win key
                         Ok(())
                     },
-                    send_performance_block,
-                    "performance rollback",
-                )
-            {
-                rollback_errors.push(format!("performance: {error}"));
-            }
-            if rollback_errors.is_empty() {
-                return Err(format!(
-                    "Apply Mac custom layout failed ({operation_error}); previous device data was restored and verified."
-                ));
-            }
-            return Err(format!(
-                "Apply Mac custom layout failed ({operation_error}); restore needs attention: {}.",
-                rollback_errors.join("; ")
-            ));
-        }
-        Ok(())
+                    |device, block| device.write_performance(block),
+                    "Windows/Custom mode",
+                )?;
+
+                // 2. Set Option on slot 11, Command on slot 17
+                transaction.arm_block(
+                    "key map",
+                    "key map rollback",
+                    BlockTarget::KeyLayer(0).backup(key_header, key_len, original_keys, false),
+                );
+                modify_verified_block(
+                    device,
+                    key_header,
+                    key_len,
+                    |_| Ok(()),
+                    |block| {
+                        block[11 * 4..11 * 4 + 4].copy_from_slice(&[0, 4, 0, 0]); // Option
+                        block[17 * 4..17 * 4 + 4].copy_from_slice(&[0, 8, 0, 0]); // Command
+                        Ok(())
+                    },
+                    |device, block| device.write_key_layer(0, block),
+                    "Mac custom layout key mapping",
+                )?;
+                Ok(())
+            },
+            |operation_error, rollback_errors| {
+                if rollback_errors.is_empty() {
+                    format!(
+                        "Apply Mac custom layout failed ({operation_error}); previous device data was restored and verified."
+                    )
+                } else {
+                    format!(
+                        "Apply Mac custom layout failed ({operation_error}); restore needs attention: {}.",
+                        rollback_errors.join("; ")
+                    )
+                }
+            },
+        )
     }
 
     /// Restore standard Layer 0 bottom-left Win (slot 11) and Alt (slot 17)
@@ -856,99 +839,82 @@ impl KeyboardService {
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
+        Self::restore_win_modifiers_with(&device)
+    }
+
+    fn restore_win_modifiers_with<D: WiredDeviceIo + ?Sized>(device: &D) -> Result<(), String> {
         let model = active_model();
         let perf_len = model.perf_len;
         let key_len = model.key_table_len;
         let mac_switch = model.perf_mac_switch;
 
         // Capture originals for rollback
-        let original_perf = read_vendor_block_with_header(&device, &PERFORMANCE_READ, perf_len)?;
+        let original_perf = device.read_block(&PERFORMANCE_READ, perf_len)?;
         validate_performance_block(&original_perf)?;
         let key_header = [0x83, 0, 0, 1, 0, 0xf8, 1];
-        let original_keys = read_vendor_block_with_header(&device, &key_header, key_len)?;
+        let original_keys = device.read_block(&key_header, key_len)?;
 
-        let mut perf_touched = false;
-        let mut keys_touched = false;
-
-        let operation: Result<(), String> = (|| {
-            // Ensure Windows/Custom mode so restored bindings execute
-            perf_touched = true;
-            modify_verified_block(
-                &device,
-                PERFORMANCE_READ,
-                perf_len,
-                validate_performance_block,
-                |block| {
-                    block[mac_switch] = 0;
-                    Ok(())
-                },
-                send_performance_block,
-                "Windows/Custom mode",
-            )?;
-
-            // Restore Win on slot 11, Alt on slot 17
-            keys_touched = true;
-            modify_verified_block(
-                &device,
-                key_header,
-                key_len,
-                |_| Ok(()),
-                |block| {
-                    block[11 * 4..11 * 4 + 4].copy_from_slice(&[0, 8, 0, 0]); // Win
-                    block[17 * 4..17 * 4 + 4].copy_from_slice(&[0, 4, 0, 0]); // Alt
-                    Ok(())
-                },
-                |device, block| send_key_layer_block(device, 0, block),
-                "Windows modifiers restore",
-            )?;
-            Ok(())
-        })();
-
-        if let Err(operation_error) = operation {
-            let mut rollback_errors = Vec::new();
-            if keys_touched
-                && let Err(error) = modify_verified_block(
-                    &device,
-                    key_header,
-                    key_len,
-                    |_| Ok(()),
-                    |block| {
-                        *block = original_keys;
-                        Ok(())
-                    },
-                    |device, block| send_key_layer_block(device, 0, block),
-                    "key map rollback",
-                )
-            {
-                rollback_errors.push(format!("key map: {error}"));
-            }
-            if perf_touched
-                && let Err(error) = modify_verified_block(
-                    &device,
+        run_transaction(
+            device,
+            |transaction| {
+                // Ensure Windows/Custom mode so restored bindings execute
+                transaction.arm_block(
+                    "performance",
+                    "performance rollback",
+                    BlockTarget::Performance.backup(
+                        PERFORMANCE_READ,
+                        perf_len,
+                        original_perf.clone(),
+                        true,
+                    ),
+                );
+                modify_verified_block(
+                    device,
                     PERFORMANCE_READ,
                     perf_len,
                     validate_performance_block,
                     |block| {
-                        *block = original_perf;
+                        block[mac_switch] = 0;
                         Ok(())
                     },
-                    send_performance_block,
-                    "performance rollback",
-                )
-            {
-                rollback_errors.push(format!("performance: {error}"));
-            }
-            if rollback_errors.is_empty() {
-                return Err(format!(
-                    "Restore Windows modifiers failed ({operation_error}); previous device data was restored and verified."
-                ));
-            }
-            return Err(format!(
-                "Restore Windows modifiers failed ({operation_error}); restore needs attention: {}.",
-                rollback_errors.join("; ")
-            ));
-        }
-        Ok(())
+                    |device, block| device.write_performance(block),
+                    "Windows/Custom mode",
+                )?;
+
+                // Restore Win on slot 11, Alt on slot 17
+                transaction.arm_block(
+                    "key map",
+                    "key map rollback",
+                    BlockTarget::KeyLayer(0).backup(key_header, key_len, original_keys, false),
+                );
+                modify_verified_block(
+                    device,
+                    key_header,
+                    key_len,
+                    |_| Ok(()),
+                    |block| {
+                        block[11 * 4..11 * 4 + 4].copy_from_slice(&[0, 8, 0, 0]); // Win
+                        block[17 * 4..17 * 4 + 4].copy_from_slice(&[0, 4, 0, 0]); // Alt
+                        Ok(())
+                    },
+                    |device, block| device.write_key_layer(0, block),
+                    "Windows modifiers restore",
+                )?;
+                Ok(())
+            },
+            |operation_error, rollback_errors| {
+                if rollback_errors.is_empty() {
+                    format!(
+                        "Restore Windows modifiers failed ({operation_error}); previous device data was restored and verified."
+                    )
+                } else {
+                    format!(
+                        "Restore Windows modifiers failed ({operation_error}); restore needs attention: {}.",
+                        rollback_errors.join("; ")
+                    )
+                }
+            },
+        )
     }
 
     pub(crate) fn apply_profile(profile: &LocalProfile) -> Result<(), String> {
@@ -957,6 +923,13 @@ impl KeyboardService {
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
+        Self::apply_profile_with(&device, profile)
+    }
+
+    fn apply_profile_with<D: WiredDeviceIo + ?Sized>(
+        device: &D,
+        profile: &LocalProfile,
+    ) -> Result<(), String> {
         // Product-string model resolution happens on open, so validate the
         // saved profile against the model that actually answered.
         let model = active_model();
@@ -967,167 +940,114 @@ impl KeyboardService {
         let rgb_len = model.rgb_len;
 
         // Snapshot all 6 blocks upfront so partial failures can restore atomically.
-        let orig_perf = read_vendor_block_with_header(&device, &PERFORMANCE_READ, perf_len)?;
+        let orig_perf = device.read_block(&PERFORMANCE_READ, perf_len)?;
         validate_performance_block(&orig_perf)?;
-        let orig_light = read_vendor_block_with_header(&device, &LIGHTING_READ, light_len)?;
+        let orig_light = device.read_block(&LIGHTING_READ, light_len)?;
         let mut orig_layers = Vec::with_capacity(3);
         for layer in 0..3u8 {
-            orig_layers.push(read_vendor_block_with_header(
-                &device,
-                &[0x83, layer, 0, 1, 0, 0xf8, 1],
-                key_len,
-            )?);
+            orig_layers.push(device.read_block(&[0x83, layer, 0, 1, 0, 0xf8, 1], key_len)?);
         }
-        let orig_rgb =
-            read_vendor_block_with_header(&device, &[0x86, 0, 0, 1, 0, 0x7a, 1], rgb_len)?;
+        let rgb_header = [0x86, 0, 0, 1, 0, 0x7a, 1];
+        let orig_rgb = device.read_block(&rgb_header, rgb_len)?;
 
-        let mut perf_touched = false;
-        let mut light_touched = false;
-        let mut layers_touched = [false; 3];
-        let mut rgb_touched = false;
-
-        let op: Result<(), String> = (|| {
-            perf_touched = true;
-            modify_verified_block(
-                &device,
-                PERFORMANCE_READ,
-                perf_len,
-                validate_performance_block,
-                |block| {
-                    *block = profile.raw_performance.clone();
-                    Ok(())
-                },
-                send_performance_block,
-                "profile performance",
-            )?;
-            light_touched = true;
-            modify_verified_block(
-                &device,
-                LIGHTING_READ,
-                light_len,
-                |_| Ok(()),
-                |block| {
-                    *block = profile.raw_lighting.clone();
-                    Ok(())
-                },
-                send_lighting_block,
-                "profile lighting colors",
-            )?;
-            for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
-                layers_touched[layer_idx] = true;
-                let layer = layer_idx as u8;
-                let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+        run_transaction(
+            device,
+            |transaction| {
+                transaction.arm_block(
+                    "performance",
+                    "profile performance rollback",
+                    BlockTarget::Performance.backup(PERFORMANCE_READ, perf_len, orig_perf, true),
+                );
                 modify_verified_block(
-                    &device,
-                    header,
-                    key_len,
-                    |_| Ok(()),
-                    |block| {
-                        *block = layer_data.clone();
-                        Ok(())
-                    },
-                    |device, block| send_key_layer_block(device, layer, block),
-                    "profile key layer",
-                )?;
-            }
-            rgb_touched = true;
-            modify_verified_block(
-                &device,
-                [0x86, 0, 0, 1, 0, 0x7a, 1],
-                rgb_len,
-                |_| Ok(()),
-                |block| {
-                    *block = profile.raw_rgb.clone();
-                    Ok(())
-                },
-                send_rgb_block,
-                "profile per-key RGB",
-            )
-            .map(|_| ())
-        })();
-
-        if let Err(err) = op {
-            let mut rb_errors = Vec::new();
-            if rgb_touched
-                && let Err(e) = modify_verified_block(
-                    &device,
-                    [0x86, 0, 0, 1, 0, 0x7a, 1],
-                    rgb_len,
-                    |_| Ok(()),
-                    |b| {
-                        *b = orig_rgb;
-                        Ok(())
-                    },
-                    send_rgb_block,
-                    "profile RGB rollback",
-                )
-            {
-                rb_errors.push(format!("rgb: {e}"));
-            }
-            for layer_idx in (0..3).rev() {
-                if layers_touched[layer_idx] {
-                    let layer = layer_idx as u8;
-                    let orig = orig_layers[layer_idx].clone();
-                    if let Err(e) = modify_verified_block(
-                        &device,
-                        [0x83, layer, 0, 1, 0, 0xf8, 1],
-                        key_len,
-                        |_| Ok(()),
-                        |b| {
-                            *b = orig;
-                            Ok(())
-                        },
-                        |d, b| send_key_layer_block(d, layer, b),
-                        "profile key layer rollback",
-                    ) {
-                        rb_errors.push(format!("layer {layer}: {e}"));
-                    }
-                }
-            }
-            if light_touched
-                && let Err(e) = modify_verified_block(
-                    &device,
-                    LIGHTING_READ,
-                    light_len,
-                    |_| Ok(()),
-                    |b| {
-                        *b = orig_light;
-                        Ok(())
-                    },
-                    send_lighting_block,
-                    "profile lighting rollback",
-                )
-            {
-                rb_errors.push(format!("lighting: {e}"));
-            }
-            if perf_touched
-                && let Err(e) = modify_verified_block(
-                    &device,
+                    device,
                     PERFORMANCE_READ,
                     perf_len,
                     validate_performance_block,
-                    |b| {
-                        *b = orig_perf;
+                    |block| {
+                        *block = profile.raw_performance.clone();
                         Ok(())
                     },
-                    send_performance_block,
-                    "profile performance rollback",
-                )
-            {
-                rb_errors.push(format!("performance: {e}"));
-            }
-            return if rb_errors.is_empty() {
-                Err(format!(
-                    "Profile apply failed ({err}); previous configuration restored and verified."
-                ))
-            } else {
-                Err(format!(
-                    "Profile apply failed ({err}); rollback incomplete: {}",
-                    rb_errors.join("; ")
-                ))
-            };
-        }
-        Ok(())
+                    |device, block| device.write_performance(block),
+                    "profile performance",
+                )?;
+
+                transaction.arm_block(
+                    "lighting",
+                    "profile lighting rollback",
+                    BlockTarget::Lighting.backup(LIGHTING_READ, light_len, orig_light, false),
+                );
+                modify_verified_block(
+                    device,
+                    LIGHTING_READ,
+                    light_len,
+                    |_| Ok(()),
+                    |block| {
+                        *block = profile.raw_lighting.clone();
+                        Ok(())
+                    },
+                    |device, block| device.write_lighting(block),
+                    "profile lighting colors",
+                )?;
+
+                for (layer_idx, layer_data) in profile.raw_layers.iter().enumerate() {
+                    let layer = layer_idx as u8;
+                    let header = [0x83, layer, 0, 1, 0, 0xf8, 1];
+                    transaction.arm_block(
+                        format!("layer {layer}"),
+                        "profile key layer rollback",
+                        BlockTarget::KeyLayer(layer).backup(
+                            header,
+                            key_len,
+                            orig_layers[layer_idx].clone(),
+                            false,
+                        ),
+                    );
+                    modify_verified_block(
+                        device,
+                        header,
+                        key_len,
+                        |_| Ok(()),
+                        |block| {
+                            *block = layer_data.clone();
+                            Ok(())
+                        },
+                        |device, block| device.write_key_layer(layer, block),
+                        "profile key layer",
+                    )?;
+                }
+
+                transaction.arm_block(
+                    "rgb",
+                    "profile RGB rollback",
+                    BlockTarget::Rgb.backup(rgb_header, rgb_len, orig_rgb, false),
+                );
+                modify_verified_block(
+                    device,
+                    rgb_header,
+                    rgb_len,
+                    |_| Ok(()),
+                    |block| {
+                        *block = profile.raw_rgb.clone();
+                        Ok(())
+                    },
+                    |device, block| device.write_rgb(block),
+                    "profile per-key RGB",
+                )?;
+                Ok(())
+            },
+            |operation_error, rollback_errors| {
+                if rollback_errors.is_empty() {
+                    format!(
+                        "Profile apply failed ({operation_error}); previous configuration restored and verified."
+                    )
+                } else {
+                    format!(
+                        "Profile apply failed ({operation_error}); rollback incomplete: {}",
+                        rollback_errors.join("; ")
+                    )
+                }
+            },
+        )
     }
 
     pub(crate) fn write_macros_and_assign(
@@ -1151,6 +1071,18 @@ impl KeyboardService {
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
         let (_api, device, _) = open_wired_device()?;
+        Self::write_macros_and_assign_with(&device, drafts, selected_name, layer, key_slot, mode)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_macros_and_assign_with<D: WiredDeviceIo + ?Sized>(
+        device: &D,
+        drafts: &[LocalMacro],
+        selected_name: &str,
+        layer: u8,
+        key_slot: usize,
+        mode: u8,
+    ) -> Result<(), String> {
         // Product-string model resolution happens on open.
         let model = active_model();
         if key_slot >= model.key_records {
@@ -1167,7 +1099,7 @@ impl KeyboardService {
         // Read the existing macro table through M HUB's getMacro header
         // (0x82) to retain a restorable baseline. Without this read we cannot
         // preserve or verify the existing macro table, so refuse to write.
-        let original_macros = read_vendor_macro_table(&device, 512).map_err(|error| {
+        let original_macros = device.read_macro_table(512).map_err(|error| {
             format!(
                 "Could not read the existing wired macro table ({error}); refusing to overwrite it without a restorable backup."
             )
@@ -1198,11 +1130,11 @@ impl KeyboardService {
 
         // Capture original key layer for rollback
         let key_header = [0x83, layer, 0, 1, 0, 0xf8, 1];
-        let original_keys = read_vendor_block_with_header(&device, &key_header, key_len)?;
+        let original_keys = device.read_block(&key_header, key_len)?;
 
         // Capture original performance block if layer 0 (for macSwitch)
         let original_perf = if layer_requires_windows_custom_mode(layer) {
-            let perf = read_vendor_block_with_header(&device, &PERFORMANCE_READ, perf_len)?;
+            let perf = device.read_block(&PERFORMANCE_READ, perf_len)?;
             validate_performance_block(&perf)?;
             Some(perf)
         } else {
@@ -1210,133 +1142,96 @@ impl KeyboardService {
         };
 
         // Transactional write: macro table, key assignment, macSwitch (if layer 0)
-        let mut macro_touched = false;
-        let mut keys_touched = false;
-        let mut perf_touched = false;
-
-        let operation: Result<(), String> = (|| {
-            macro_touched = true;
-            send_macro_block(&device, &encoded)?;
-            // Verify macro table readback through the same 0x82 getMacro read.
-            let mut expected_macros = vec![0u8; 512];
-            expected_macros[..encoded.len().min(512)]
-                .copy_from_slice(&encoded[..encoded.len().min(512)]);
-            let macro_readback = read_until_matches(&expected_macros, || {
-                read_vendor_macro_table(&device, 512)
-                    .map_err(|error| format!("Could not verify macro table readback: {error}"))
-            })?;
-            if macro_readback != expected_macros {
-                let first_diff = macro_readback
-                    .iter()
-                    .zip(expected_macros.iter())
-                    .position(|(actual, expected)| actual != expected);
-                if let Some(offset) = first_diff {
-                    return Err(format!(
-                        "Macro table readback differed at offset {offset}: expected 0x{:02X}, received 0x{:02X}.",
-                        expected_macros.get(offset).copied().unwrap_or(0),
-                        macro_readback.get(offset).copied().unwrap_or(0)
-                    ));
+        run_transaction(
+            device,
+            |transaction| {
+                transaction.arm_macro_table(original_macros.clone());
+                device.write_macro(&encoded)?;
+                // Verify macro table readback through the same 0x82 getMacro read.
+                let mut expected_macros = vec![0u8; 512];
+                expected_macros[..encoded.len().min(512)]
+                    .copy_from_slice(&encoded[..encoded.len().min(512)]);
+                let macro_readback = read_until_matches(&expected_macros, || {
+                    device
+                        .read_macro_table(512)
+                        .map_err(|error| format!("Could not verify macro table readback: {error}"))
+                })?;
+                if macro_readback != expected_macros {
+                    let first_diff = macro_readback
+                        .iter()
+                        .zip(expected_macros.iter())
+                        .position(|(actual, expected)| actual != expected);
+                    if let Some(offset) = first_diff {
+                        return Err(format!(
+                            "Macro table readback differed at offset {offset}: expected 0x{:02X}, received 0x{:02X}.",
+                            expected_macros.get(offset).copied().unwrap_or(0),
+                            macro_readback.get(offset).copied().unwrap_or(0)
+                        ));
+                    }
+                    return Err("Macro table readback did not match written data.".into());
                 }
-                return Err("Macro table readback did not match written data.".into());
-            }
 
-            keys_touched = true;
-            modify_verified_block(
-                &device,
-                key_header,
-                key_len,
-                |_| Ok(()),
-                |block| {
-                    block[key_slot * 4..key_slot * 4 + 4].copy_from_slice(&assignment);
-                    Ok(())
-                },
-                |device, block| send_key_layer_block(device, layer, block),
-                "macro key assignment",
-            )?;
-
-            // If layer 0, ensure macSwitch = 0 for Layer 0 macros to execute
-            if layer_requires_windows_custom_mode(layer)
-                && let Some(perf) = &original_perf
-                && perf[mac_switch] != 0
-            {
-                perf_touched = true;
+                transaction.arm_block(
+                    "key map",
+                    "key map rollback",
+                    BlockTarget::KeyLayer(layer).backup(key_header, key_len, original_keys, false),
+                );
                 modify_verified_block(
-                    &device,
-                    PERFORMANCE_READ,
-                    perf_len,
-                    validate_performance_block,
-                    |block| {
-                        block[mac_switch] = 0;
-                        Ok(())
-                    },
-                    send_performance_block,
-                    "Windows/Custom mode",
-                )?;
-            }
-            Ok(())
-        })();
-
-        // Rollback on any failure
-        if let Err(operation_error) = operation {
-            let mut rollback_errors = Vec::new();
-            if perf_touched
-                && let Some(perf) = original_perf
-                && let Err(error) = modify_verified_block(
-                    &device,
-                    PERFORMANCE_READ,
-                    perf_len,
-                    validate_performance_block,
-                    |block| {
-                        *block = perf;
-                        Ok(())
-                    },
-                    send_performance_block,
-                    "performance rollback",
-                )
-            {
-                rollback_errors.push(format!("performance: {error}"));
-            }
-            if keys_touched
-                && let Err(error) = modify_verified_block(
-                    &device,
+                    device,
                     key_header,
                     key_len,
                     |_| Ok(()),
                     |block| {
-                        *block = original_keys;
+                        block[key_slot * 4..key_slot * 4 + 4].copy_from_slice(&assignment);
                         Ok(())
                     },
-                    |device, block| send_key_layer_block(device, layer, block),
-                    "key map rollback",
-                )
-            {
-                rollback_errors.push(format!("key map: {error}"));
-            }
-            if macro_touched
-                && let Err(error) = send_macro_block(&device, &original_macros).and_then(|_| {
-                    read_until_matches(&original_macros, || read_vendor_macro_table(&device, 512))
-                        .and_then(|readback| {
-                            if readback == original_macros {
-                                Ok(())
-                            } else {
-                                Err("Macro table restore differed from captured data.".into())
-                            }
-                        })
-                })
-            {
-                rollback_errors.push(format!("macro table: {error}"));
-            }
-            if rollback_errors.is_empty() {
-                return Err(format!(
-                    "Macro save/assignment failed ({operation_error}); previous device data was restored and verified."
-                ));
-            }
-            return Err(format!(
-                "Macro save/assignment failed ({operation_error}); restore needs attention: {}.",
-                rollback_errors.join("; ")
-            ));
-        }
-        Ok(())
+                    |device, block| device.write_key_layer(layer, block),
+                    "macro key assignment",
+                )?;
+
+                // If layer 0, ensure macSwitch = 0 for Layer 0 macros to execute
+                if layer_requires_windows_custom_mode(layer)
+                    && let Some(perf) = &original_perf
+                    && perf[mac_switch] != 0
+                {
+                    transaction.arm_block(
+                        "performance",
+                        "performance rollback",
+                        BlockTarget::Performance.backup(
+                            PERFORMANCE_READ,
+                            perf_len,
+                            perf.clone(),
+                            true,
+                        ),
+                    );
+                    modify_verified_block(
+                        device,
+                        PERFORMANCE_READ,
+                        perf_len,
+                        validate_performance_block,
+                        |block| {
+                            block[mac_switch] = 0;
+                            Ok(())
+                        },
+                        |device, block| device.write_performance(block),
+                        "Windows/Custom mode",
+                    )?;
+                }
+                Ok(())
+            },
+            |operation_error, rollback_errors| {
+                if rollback_errors.is_empty() {
+                    format!(
+                        "Macro save/assignment failed ({operation_error}); previous device data was restored and verified."
+                    )
+                } else {
+                    format!(
+                        "Macro save/assignment failed ({operation_error}); restore needs attention: {}.",
+                        rollback_errors.join("; ")
+                    )
+                }
+            },
+        )
     }
 
     pub(crate) fn set_all_per_key_colors(rgb: [u8; 3]) -> Result<SnapshotPatch, String> {
@@ -1344,21 +1239,37 @@ impl KeyboardService {
             return super::receiver::set_all_per_key_colors(rgb);
         }
         let _transaction = DEVICE_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
-        with_wired_device(|device, _| {
-            let model = active_model();
-            let perf_len = model.perf_len;
-            let rgb_len = model.rgb_len;
-            let led_count = model.led_count;
-            let light_type = model.perf_light_type;
-            let light_mode = model.perf_light_mode;
-            let custom_mode = model.custom_light_mode;
-            let original_perf = read_vendor_block_with_header(device, &PERFORMANCE_READ, perf_len)?;
-            validate_performance_block(&original_perf)?;
-            let mut perf_touched = false;
-            let mut verified_perf = original_perf.clone();
-            let op: Result<Vec<u8>, String> = (|| {
+        with_wired_device(|device, _| Self::set_all_per_key_colors_with(device, rgb))
+    }
+
+    fn set_all_per_key_colors_with<D: WiredDeviceIo + ?Sized>(
+        device: &D,
+        rgb: [u8; 3],
+    ) -> Result<SnapshotPatch, String> {
+        let model = active_model();
+        let perf_len = model.perf_len;
+        let rgb_len = model.rgb_len;
+        let led_count = model.led_count;
+        let light_type = model.perf_light_type;
+        let light_mode = model.perf_light_mode;
+        let custom_mode = model.custom_light_mode;
+        let original_perf = device.read_block(&PERFORMANCE_READ, perf_len)?;
+        validate_performance_block(&original_perf)?;
+        let mut verified_perf = original_perf.clone();
+        let verified_rgb = run_transaction(
+            device,
+            |transaction| {
                 if original_perf[light_type] != 1 || original_perf[light_mode] != custom_mode {
-                    perf_touched = true;
+                    transaction.arm_block(
+                        "performance",
+                        "performance rollback",
+                        BlockTarget::Performance.backup(
+                            PERFORMANCE_READ,
+                            perf_len,
+                            original_perf.clone(),
+                            true,
+                        ),
+                    );
                     verified_perf = modify_verified_block_from(
                         device,
                         PERFORMANCE_READ,
@@ -1370,7 +1281,7 @@ impl KeyboardService {
                             block[light_mode] = custom_mode;
                             Ok(())
                         },
-                        send_performance_block,
+                        |device, block| device.write_performance(block),
                         "custom lighting mode",
                     )?;
                 }
@@ -1385,45 +1296,27 @@ impl KeyboardService {
                         }
                         Ok(())
                     },
-                    send_rgb_block,
+                    |device, block| device.write_rgb(block),
                     "all per-key RGB",
                 )
-            })();
-            match op {
-                Ok(verified_rgb) => Ok(SnapshotPatch {
-                    performance: Some(verified_perf),
-                    rgb: Some(verified_rgb),
-                    ..SnapshotPatch::default()
-                }),
-                Err(err) => {
-                    let mut rollback_errors = Vec::new();
-                    if perf_touched
-                        && let Err(error) = modify_verified_block(
-                            device,
-                            PERFORMANCE_READ,
-                            perf_len,
-                            validate_performance_block,
-                            |b| {
-                                *b = original_perf;
-                                Ok(())
-                            },
-                            send_performance_block,
-                            "performance rollback",
-                        )
-                    {
-                        rollback_errors.push(format!("performance: {error}"));
-                    }
-                    if rollback_errors.is_empty() {
-                        return Err(format!(
-                            "All per-key RGB failed ({err}); original performance block restored and verified."
-                        ));
-                    }
-                    Err(format!(
-                        "All per-key RGB failed ({err}); rollback needs attention: {}",
+            },
+            |operation_error, rollback_errors| {
+                if rollback_errors.is_empty() {
+                    format!(
+                        "All per-key RGB failed ({operation_error}); original performance block restored and verified."
+                    )
+                } else {
+                    format!(
+                        "All per-key RGB failed ({operation_error}); rollback needs attention: {}",
                         rollback_errors.join("; ")
-                    ))
+                    )
                 }
-            }
+            },
+        )?;
+        Ok(SnapshotPatch {
+            performance: Some(verified_perf),
+            rgb: Some(verified_rgb),
+            ..SnapshotPatch::default()
         })
     }
 
@@ -1616,6 +1509,201 @@ fn modify_performance(
     })
 }
 
+/// Minimal wired transport surface used by the verified-write helpers. The
+/// production implementation forwards to the HID protocol functions; unit
+/// tests implement it with an in-memory fake for rollback failure injection.
+trait WiredDeviceIo {
+    fn read_block(&self, header: &[u8], length: usize) -> Result<Vec<u8>, String>;
+    fn read_macro_table(&self, length: usize) -> Result<Vec<u8>, String>;
+    fn write_performance(&self, block: &[u8]) -> Result<(), String>;
+    fn write_lighting(&self, block: &[u8]) -> Result<(), String>;
+    fn write_key_layer(&self, layer: u8, block: &[u8]) -> Result<(), String>;
+    fn write_rgb(&self, block: &[u8]) -> Result<(), String>;
+    fn write_macro(&self, payload: &[u8]) -> Result<(), String>;
+}
+
+impl WiredDeviceIo for hidapi::HidDevice {
+    fn read_block(&self, header: &[u8], length: usize) -> Result<Vec<u8>, String> {
+        read_vendor_block_with_header(self, header, length)
+    }
+
+    fn read_macro_table(&self, length: usize) -> Result<Vec<u8>, String> {
+        read_vendor_macro_table(self, length)
+    }
+
+    fn write_performance(&self, block: &[u8]) -> Result<(), String> {
+        send_performance_block(self, block)
+    }
+
+    fn write_lighting(&self, block: &[u8]) -> Result<(), String> {
+        send_lighting_block(self, block)
+    }
+
+    fn write_key_layer(&self, layer: u8, block: &[u8]) -> Result<(), String> {
+        send_key_layer_block(self, layer, block)
+    }
+
+    fn write_rgb(&self, block: &[u8]) -> Result<(), String> {
+        send_rgb_block(self, block)
+    }
+
+    fn write_macro(&self, payload: &[u8]) -> Result<(), String> {
+        send_macro_block(self, payload)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BlockTarget {
+    Performance,
+    Lighting,
+    KeyLayer(u8),
+    Rgb,
+}
+
+impl BlockTarget {
+    fn write<D: WiredDeviceIo + ?Sized>(self, device: &D, block: &[u8]) -> Result<(), String> {
+        match self {
+            Self::Performance => device.write_performance(block),
+            Self::Lighting => device.write_lighting(block),
+            Self::KeyLayer(layer) => device.write_key_layer(layer, block),
+            Self::Rgb => device.write_rgb(block),
+        }
+    }
+}
+
+struct BlockBackup {
+    header: [u8; 7],
+    length: usize,
+    original: Vec<u8>,
+    validate_performance: bool,
+    target: BlockTarget,
+}
+
+impl BlockTarget {
+    fn backup(
+        self,
+        header: [u8; 7],
+        length: usize,
+        original: Vec<u8>,
+        validate_performance: bool,
+    ) -> BlockBackup {
+        BlockBackup {
+            header,
+            length,
+            original,
+            validate_performance,
+            target: self,
+        }
+    }
+}
+
+enum RollbackStep {
+    Block {
+        prefix: String,
+        label: &'static str,
+        backup: BlockBackup,
+    },
+    MacroTable {
+        original: Vec<u8>,
+    },
+}
+
+impl RollbackStep {
+    fn prefix(&self) -> &str {
+        match self {
+            Self::Block { prefix, .. } => prefix,
+            Self::MacroTable { .. } => "macro table",
+        }
+    }
+
+    fn run<D: WiredDeviceIo + ?Sized>(self, device: &D) -> Result<(), String> {
+        match self {
+            Self::Block { label, backup, .. } => {
+                modify_verified_block(
+                    device,
+                    backup.header,
+                    backup.length,
+                    |block| {
+                        if backup.validate_performance {
+                            validate_performance_block(block)
+                        } else {
+                            Ok(())
+                        }
+                    },
+                    |block| {
+                        *block = backup.original.clone();
+                        Ok(())
+                    },
+                    |device, block| backup.target.write(device, block),
+                    label,
+                )?;
+                Ok(())
+            }
+            Self::MacroTable { original } => {
+                device.write_macro(&original)?;
+                let readback = read_until_matches(&original, || device.read_macro_table(512))?;
+                if readback == original {
+                    Ok(())
+                } else {
+                    Err("Macro table restore differed from captured data.".into())
+                }
+            }
+        }
+    }
+}
+
+/// Ordered rollback stack for a multi-block wired write. Steps are armed
+/// before their write is attempted, so a failure (including a readback
+/// verification failure) unwinds every touched block in reverse order using
+/// the cached original bytes.
+struct BlockTransaction {
+    steps: Vec<RollbackStep>,
+}
+
+impl BlockTransaction {
+    fn new() -> Self {
+        Self { steps: Vec::new() }
+    }
+
+    fn arm_block(&mut self, prefix: impl Into<String>, label: &'static str, backup: BlockBackup) {
+        self.steps.push(RollbackStep::Block {
+            prefix: prefix.into(),
+            label,
+            backup,
+        });
+    }
+
+    fn arm_macro_table(&mut self, original: Vec<u8>) {
+        self.steps.push(RollbackStep::MacroTable { original });
+    }
+
+    fn rollback<D: WiredDeviceIo + ?Sized>(self, device: &D) -> Vec<String> {
+        let mut errors = Vec::new();
+        for step in self.steps.into_iter().rev() {
+            let prefix = step.prefix().to_string();
+            if let Err(error) = step.run(device) {
+                errors.push(format!("{prefix}: {error}"));
+            }
+        }
+        errors
+    }
+}
+
+fn run_transaction<T, D: WiredDeviceIo + ?Sized>(
+    device: &D,
+    operation: impl FnOnce(&mut BlockTransaction) -> Result<T, String>,
+    format_error: impl FnOnce(&str, &[String]) -> String,
+) -> Result<T, String> {
+    let mut transaction = BlockTransaction::new();
+    match operation(&mut transaction) {
+        Ok(value) => Ok(value),
+        Err(operation_error) => {
+            let rollback_errors = transaction.rollback(device);
+            Err(format_error(&operation_error, &rollback_errors))
+        }
+    }
+}
+
 const READBACK_VERIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(900);
 const READBACK_VERIFY_POLL: std::time::Duration = std::time::Duration::from_millis(12);
 
@@ -1640,20 +1728,17 @@ fn read_until_matches(
     }
 }
 
-fn write_vendor_block_verified(
-    device: &hidapi::HidDevice,
+fn write_vendor_block_verified<D: WiredDeviceIo + ?Sized>(
+    device: &D,
     header: [u8; 7],
     length: usize,
     block: &[u8],
-    write: impl Fn(&hidapi::HidDevice, &[u8]) -> Result<(), String>,
+    write: impl Fn(&D, &[u8]) -> Result<(), String>,
     label: &str,
 ) -> Result<(), String> {
     let write_result = write(device, block);
-    let readback = write_result.and_then(|_| {
-        read_until_matches(block, || {
-            read_vendor_block_with_header(device, &header, length)
-        })
-    });
+    let readback =
+        write_result.and_then(|_| read_until_matches(block, || device.read_block(&header, length)));
     match readback {
         Ok(value) if value == block => Ok(()),
         Ok(_) => Err(format!(
@@ -1663,30 +1748,30 @@ fn write_vendor_block_verified(
     }
 }
 
-fn modify_verified_block(
-    device: &hidapi::HidDevice,
+fn modify_verified_block<D: WiredDeviceIo + ?Sized>(
+    device: &D,
     header: [u8; 7],
     length: usize,
     validate: impl Fn(&[u8]) -> Result<(), String>,
     mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
-    write: impl Fn(&hidapi::HidDevice, &[u8]) -> Result<(), String>,
+    write: impl Fn(&D, &[u8]) -> Result<(), String>,
     label: &str,
 ) -> Result<Vec<u8>, String> {
-    let original = read_vendor_block_with_header(device, &header, length)?;
+    let original = device.read_block(&header, length)?;
     modify_verified_block_from(
         device, header, length, &original, validate, mutate, write, label,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn modify_verified_block_from(
-    device: &hidapi::HidDevice,
+fn modify_verified_block_from<D: WiredDeviceIo + ?Sized>(
+    device: &D,
     header: [u8; 7],
     length: usize,
     original: &[u8],
     validate: impl Fn(&[u8]) -> Result<(), String>,
     mutate: impl FnOnce(&mut Vec<u8>) -> Result<(), String>,
-    write: impl Fn(&hidapi::HidDevice, &[u8]) -> Result<(), String>,
+    write: impl Fn(&D, &[u8]) -> Result<(), String>,
     label: &str,
 ) -> Result<Vec<u8>, String> {
     validate(original)?;
@@ -1696,20 +1781,14 @@ fn modify_verified_block_from(
         return Ok(updated);
     }
     let write_result = write(device, &updated);
-    let readback = write_result.and_then(|_| {
-        read_until_matches(&updated, || {
-            read_vendor_block_with_header(device, &header, length)
-        })
-    });
+    let readback = write_result
+        .and_then(|_| read_until_matches(&updated, || device.read_block(&header, length)));
     if matches!(&readback, Ok(value) if value == &updated) {
         return Ok(updated);
     }
     let restore_write = write(device, original);
-    let restoration = restore_write.and_then(|_| {
-        read_until_matches(original, || {
-            read_vendor_block_with_header(device, &header, length)
-        })
-    });
+    let restoration = restore_write
+        .and_then(|_| read_until_matches(original, || device.read_block(&header, length)));
     match restoration {
         Ok(value) if value == original => Err(format!(
             "{label} readback failed ({readback:?}); saved block restored and verified."
@@ -2271,6 +2350,171 @@ mod tests {
         }
     }
 
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    struct FakeState {
+        blocks: BTreeMap<String, Vec<u8>>,
+        ops: Vec<String>,
+        fail_writes: BTreeMap<String, usize>,
+        ignore_writes: BTreeSet<String>,
+    }
+
+    struct FakeWiredIo {
+        state: RefCell<FakeState>,
+    }
+
+    impl FakeWiredIo {
+        fn new(model: &ModelSpec) -> Self {
+            let mut blocks = BTreeMap::new();
+            let mut perf = vec![0u8; model.perf_len];
+            perf[0] = 0x11;
+            perf[model.perf_light_mode] = 1;
+            perf[model.perf_mac_switch] = model.mac_switch_on;
+            if let Some(slot) = model.light_slot(1) {
+                perf[slot] = 5;
+            }
+            perf[model.perf_len - 2..].copy_from_slice(&model.perf_fix);
+            blocks.insert("performance".into(), perf);
+            blocks.insert("lighting".into(), vec![0x22; model.light_len]);
+            for layer in 0..3u8 {
+                blocks.insert(
+                    format!("layer {layer}"),
+                    vec![0x30 + layer; model.key_table_len],
+                );
+            }
+            blocks.insert("rgb".into(), vec![0x44; model.rgb_len]);
+            blocks.insert("macro".into(), vec![0u8; 512]);
+            Self {
+                state: RefCell::new(FakeState {
+                    blocks,
+                    ops: Vec::new(),
+                    fail_writes: BTreeMap::new(),
+                    ignore_writes: BTreeSet::new(),
+                }),
+            }
+        }
+
+        fn fail_write_once(&self, name: &str) {
+            *self
+                .state
+                .borrow_mut()
+                .fail_writes
+                .entry(name.to_string())
+                .or_default() += 1;
+        }
+
+        fn ignore_writes(&self, name: &str) {
+            self.state
+                .borrow_mut()
+                .ignore_writes
+                .insert(name.to_string());
+        }
+
+        fn ops(&self) -> Vec<String> {
+            self.state.borrow().ops.clone()
+        }
+
+        fn blocks(&self) -> BTreeMap<String, Vec<u8>> {
+            self.state.borrow().blocks.clone()
+        }
+
+        fn header_name(header: &[u8]) -> String {
+            if header == &PERFORMANCE_READ[..] {
+                "performance".into()
+            } else if header == &LIGHTING_READ[..] {
+                "lighting".into()
+            } else if header.len() >= 2 && header[0] == 0x83 {
+                format!("layer {}", header[1])
+            } else if header == &[0x86, 0, 0, 1, 0, 0x7a, 1][..] {
+                "rgb".into()
+            } else if header.first() == Some(&0x82) {
+                "macro".into()
+            } else {
+                panic!("unexpected fake read header {header:02x?}");
+            }
+        }
+
+        fn read_named(&self, name: &str) -> Result<Vec<u8>, String> {
+            let mut state = self.state.borrow_mut();
+            state.ops.push(format!("read {name}"));
+            state
+                .blocks
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("missing fake block {name}"))
+        }
+
+        fn write_named(&self, name: &str, block: &[u8]) -> Result<(), String> {
+            let mut state = self.state.borrow_mut();
+            state.ops.push(format!("write {name}"));
+            if let Some(remaining) = state.fail_writes.get_mut(name)
+                && *remaining > 0
+            {
+                *remaining -= 1;
+                return Err(format!("simulated {name} write failure"));
+            }
+            if !state.ignore_writes.contains(name) {
+                state.blocks.insert(name.to_string(), block.to_vec());
+            }
+            Ok(())
+        }
+    }
+
+    impl WiredDeviceIo for FakeWiredIo {
+        fn read_block(&self, header: &[u8], _length: usize) -> Result<Vec<u8>, String> {
+            self.read_named(&Self::header_name(header))
+        }
+
+        fn read_macro_table(&self, _length: usize) -> Result<Vec<u8>, String> {
+            self.read_named("macro")
+        }
+
+        fn write_performance(&self, block: &[u8]) -> Result<(), String> {
+            self.write_named("performance", block)
+        }
+
+        fn write_lighting(&self, block: &[u8]) -> Result<(), String> {
+            self.write_named("lighting", block)
+        }
+
+        fn write_key_layer(&self, layer: u8, block: &[u8]) -> Result<(), String> {
+            self.write_named(&format!("layer {layer}"), block)
+        }
+
+        fn write_rgb(&self, block: &[u8]) -> Result<(), String> {
+            self.write_named("rgb", block)
+        }
+
+        fn write_macro(&self, payload: &[u8]) -> Result<(), String> {
+            let mut block = vec![0u8; 512];
+            let len = payload.len().min(512);
+            block[..len].copy_from_slice(&payload[..len]);
+            self.write_named("macro", &block)
+        }
+    }
+
+    fn rollback_profile() -> LocalProfile {
+        let mut profile = g75_profile(Some("G75_Pro"));
+        profile.raw_performance[0] = 0x7f;
+        profile.raw_lighting.fill(0x55);
+        for (index, layer) in profile.raw_layers.iter_mut().enumerate() {
+            layer.fill(0x60 + index as u8);
+        }
+        profile.raw_rgb.fill(0x77);
+        profile
+    }
+
+    fn collapsed_ops(ops: &[String]) -> Vec<String> {
+        let mut collapsed: Vec<String> = Vec::new();
+        for op in ops {
+            if collapsed.last() != Some(op) {
+                collapsed.push(op.clone());
+            }
+        }
+        collapsed
+    }
+
     #[test]
     fn profile_validation_rejects_model_mismatch_and_wrong_block_sizes() {
         let _guard = crate::model::ACTIVE_TEST_LOCK
@@ -2485,6 +2729,256 @@ mod tests {
         assert_eq!(snapshot.brightness, 9);
         assert_eq!(snapshot.led_colors[0], 0x440000);
         assert_eq!(snapshot.device_macro_names, vec!["M1".to_string()]);
+        crate::model::reset_active();
+    }
+
+    #[test]
+    fn profile_mid_transaction_write_failure_rolls_back_in_reverse_order() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::model::reset_active();
+        let model = crate::model::active();
+        let io = FakeWiredIo::new(model);
+        let initial = io.blocks();
+        let profile = rollback_profile();
+        io.fail_write_once("layer 2");
+
+        let error = KeyboardService::apply_profile_with(&io, &profile)
+            .expect_err("write failure must fail the transaction");
+
+        assert_eq!(
+            error,
+            "Profile apply failed (profile key layer readback failed (Err(\"simulated layer 2 write failure\")); saved block restored and verified.); previous configuration restored and verified."
+        );
+        assert_eq!(
+            io.ops(),
+            vec![
+                "read performance",
+                "read lighting",
+                "read layer 0",
+                "read layer 1",
+                "read layer 2",
+                "read rgb",
+                "read performance",
+                "write performance",
+                "read performance",
+                "read lighting",
+                "write lighting",
+                "read lighting",
+                "read layer 0",
+                "write layer 0",
+                "read layer 0",
+                "read layer 1",
+                "write layer 1",
+                "read layer 1",
+                "read layer 2",
+                "write layer 2",
+                "write layer 2",
+                "read layer 2",
+                "read layer 2",
+                "read layer 1",
+                "write layer 1",
+                "read layer 1",
+                "read layer 0",
+                "write layer 0",
+                "read layer 0",
+                "read lighting",
+                "write lighting",
+                "read lighting",
+                "read performance",
+                "write performance",
+                "read performance",
+            ]
+        );
+        assert_eq!(io.blocks(), initial);
+        crate::model::reset_active();
+    }
+
+    #[test]
+    fn profile_verification_failure_rolls_back_in_reverse_order_and_restores_cached_blocks() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::model::reset_active();
+        let model = crate::model::active();
+        let io = FakeWiredIo::new(model);
+        let initial = io.blocks();
+        let profile = rollback_profile();
+        io.ignore_writes("rgb");
+
+        let error = KeyboardService::apply_profile_with(&io, &profile)
+            .expect_err("verification failure must fail the transaction");
+
+        assert!(
+            error.starts_with("Profile apply failed (profile per-key RGB readback failed (Ok([")
+        );
+        assert!(error.ends_with(
+            "saved block restored and verified.); previous configuration restored and verified."
+        ));
+        assert_eq!(
+            collapsed_ops(&io.ops()),
+            vec![
+                "read performance",
+                "read lighting",
+                "read layer 0",
+                "read layer 1",
+                "read layer 2",
+                "read rgb",
+                "read performance",
+                "write performance",
+                "read performance",
+                "read lighting",
+                "write lighting",
+                "read lighting",
+                "read layer 0",
+                "write layer 0",
+                "read layer 0",
+                "read layer 1",
+                "write layer 1",
+                "read layer 1",
+                "read layer 2",
+                "write layer 2",
+                "read layer 2",
+                "read rgb",
+                "write rgb",
+                "read rgb",
+                "write rgb",
+                "read rgb",
+                "read layer 2",
+                "write layer 2",
+                "read layer 2",
+                "read layer 1",
+                "write layer 1",
+                "read layer 1",
+                "read layer 0",
+                "write layer 0",
+                "read layer 0",
+                "read lighting",
+                "write lighting",
+                "read lighting",
+                "read performance",
+                "write performance",
+                "read performance",
+            ]
+        );
+        assert_eq!(io.blocks(), initial);
+        crate::model::reset_active();
+    }
+
+    #[test]
+    fn macro_assignment_write_failure_rolls_back_performance_keys_and_macro_table() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::model::reset_active();
+        let model = crate::model::active();
+        let io = FakeWiredIo::new(model);
+        let initial = io.blocks();
+        io.fail_write_once("performance");
+        let draft = crate::services::local_library::LocalMacro {
+            name: "Probe".into(),
+            default_delay_ms: 50,
+            steps: vec![crate::services::local_library::MacroStep::Key("B".into())],
+        };
+
+        let error = KeyboardService::write_macros_and_assign_with(&io, &[draft], "Probe", 0, 9, 1)
+            .expect_err("write failure must fail the macro transaction");
+
+        assert_eq!(
+            error,
+            "Macro save/assignment failed (Windows/Custom mode readback failed (Err(\"simulated performance write failure\")); saved block restored and verified.); previous device data was restored and verified."
+        );
+        assert_eq!(
+            io.ops(),
+            vec![
+                "read macro",
+                "read layer 0",
+                "read performance",
+                "write macro",
+                "read macro",
+                "read layer 0",
+                "write layer 0",
+                "read layer 0",
+                "read performance",
+                "write performance",
+                "write performance",
+                "read performance",
+                "read performance",
+                "read layer 0",
+                "write layer 0",
+                "read layer 0",
+                "write macro",
+                "read macro",
+            ]
+        );
+        assert_eq!(io.blocks(), initial);
+        crate::model::reset_active();
+    }
+
+    #[test]
+    fn per_key_colors_failure_rolls_back_only_the_touched_performance_block() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::model::reset_active();
+        let model = crate::model::active();
+        let io = FakeWiredIo::new(model);
+        let initial = io.blocks();
+        io.fail_write_once("rgb");
+
+        let error = match KeyboardService::set_all_per_key_colors_with(&io, [1, 2, 3]) {
+            Ok(_) => panic!("write failure must fail the per-key RGB transaction"),
+            Err(error) => error,
+        };
+
+        assert_eq!(
+            error,
+            "All per-key RGB failed (all per-key RGB readback failed (Err(\"simulated rgb write failure\")); saved block restored and verified.); original performance block restored and verified."
+        );
+        assert_eq!(
+            io.ops(),
+            vec![
+                "read performance",
+                "write performance",
+                "read performance",
+                "read rgb",
+                "write rgb",
+                "write rgb",
+                "read rgb",
+                "read performance",
+                "write performance",
+                "read performance",
+            ]
+        );
+        assert_eq!(io.blocks(), initial);
+        crate::model::reset_active();
+    }
+
+    #[test]
+    fn per_key_colors_returns_cached_verified_perf_and_filled_rgb_patch() {
+        let _guard = crate::model::ACTIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::model::reset_active();
+        let model = crate::model::active();
+        let io = FakeWiredIo::new(model);
+
+        let patch = KeyboardService::set_all_per_key_colors_with(&io, [1, 2, 3])
+            .expect("per-key RGB write should verify");
+
+        let perf = patch.performance.expect("performance patch");
+        assert_eq!(perf[model.perf_light_type], 1);
+        assert_eq!(perf[model.perf_light_mode], model.custom_light_mode);
+        let rgb = patch.rgb.expect("rgb patch");
+        assert_eq!(rgb.len(), model.rgb_len);
+        for channel in 0..3 {
+            assert!(
+                rgb[channel * model.led_count..(channel + 1) * model.led_count]
+                    .iter()
+                    .all(|value| *value == channel as u8 + 1)
+            );
+        }
         crate::model::reset_active();
     }
 }
