@@ -617,8 +617,3 @@ export function describeKeyBinding(record: Uint8Array): KeyBindingDescription {
     hex,
   };
 }
-
-/** Maps a decoded key binding to a printable HID usage when it is a basic key. */
-export function basicHidUsageLabel(usage: number): string | null {
-  return BASIC_HID[usage] ?? null;
-}

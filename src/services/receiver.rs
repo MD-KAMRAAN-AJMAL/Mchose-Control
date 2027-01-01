@@ -29,16 +29,6 @@ const RETRY_GAP: Duration = Duration::from_millis(150);
 const RETRY_WINDOW: Duration = Duration::from_secs(1);
 const RETRY_IDLE: Duration = Duration::from_millis(180);
 const RETRY_TOTAL: Duration = Duration::from_secs(20);
-/// Bluetooth HID drops packets when the keyboard bursts a multi-packet reply.
-/// Nothing on the host side recovers a dropped notification, so a Bluetooth
-/// read keeps asking at roughly the connection interval and assembles the
-/// reply from the union of every packet that does arrive.
-const BLE_REQUEST_INTERVAL: Duration = Duration::from_millis(15);
-const BLE_READ_POLL_MS: i32 = 4;
-const BLE_READ_NO_REPLY: Duration = Duration::from_millis(2500);
-const BLE_READ_STALL: Duration = Duration::from_secs(8);
-const BLE_READ_TOTAL: Duration = Duration::from_secs(20);
-const BLE_TRANSIENT_ERRORS: usize = 8;
 const ACK_ATTEMPTS: usize = 6;
 const ACK_WINDOW: Duration = Duration::from_millis(600);
 const ACK_GAP: Duration = Duration::from_millis(60);
@@ -3268,15 +3258,6 @@ fn read_receiver_payload_with_request(
     accepted_replies: &[u8],
     expected_nibble: Option<u8>,
 ) -> Result<ReadResult, String> {
-    if is_bluetooth_device(device) {
-        return read_receiver_payload_bluetooth(
-            device,
-            request,
-            command,
-            accepted_replies,
-            expected_nibble,
-        );
-    }
     let started = Instant::now();
     let mut count = None;
     let mut packets = BTreeMap::new();
@@ -3390,112 +3371,6 @@ fn is_bluetooth_device(device: &hidapi::HidDevice) -> bool {
     device
         .get_device_info()
         .is_ok_and(|info| matches!(info.bus_type(), hidapi::BusType::Bluetooth))
-}
-
-fn read_receiver_payload_bluetooth(
-    device: &hidapi::HidDevice,
-    request: [u8; 20],
-    command: u8,
-    accepted_replies: &[u8],
-    expected_nibble: Option<u8>,
-) -> Result<ReadResult, String> {
-    // Drop any notifications still queued from the previous read so they
-    // cannot be mistaken for the reply to this request.
-    clear_receiver_inbox(device);
-    let started = Instant::now();
-    let mut count = None;
-    let mut packets = BTreeMap::new();
-    let mut raw_packets = Vec::new();
-    let mut observed_reports = Vec::new();
-    let mut next_send = started;
-    let mut last_progress = started;
-    let mut complete = false;
-    let mut consecutive_send_errors = 0usize;
-    let mut consecutive_read_errors = 0usize;
-
-    while !complete && started.elapsed() < BLE_READ_TOTAL {
-        if Instant::now() >= next_send {
-            match crate::device::send_hid_output_report(device, &request) {
-                Ok(()) => consecutive_send_errors = 0,
-                Err(error) => {
-                    consecutive_send_errors += 1;
-                    if consecutive_send_errors >= BLE_TRANSIENT_ERRORS {
-                        return Err(format!(
-                            "Receiver read command 0x{command:02X} send failed: {error}"
-                        ));
-                    }
-                }
-            }
-            next_send = Instant::now() + BLE_REQUEST_INTERVAL;
-        }
-
-        let mut report = [0u8; 64];
-        match device.read_timeout(&mut report, BLE_READ_POLL_MS) {
-            Ok(0) => {
-                consecutive_read_errors = 0;
-            }
-            Ok(received) => {
-                consecutive_read_errors = 0;
-                if observed_reports.len() < 8 {
-                    observed_reports.push(report[..received].to_vec());
-                }
-                if let Ok(parsed) = crate::protocol::parse_receiver_packet_any(&report[..received])
-                {
-                    let accepted = accepted_replies.contains(&parsed.command)
-                        && expected_nibble.is_none_or(|expected| parsed.layer_or_page == expected);
-                    if accepted {
-                        if count.is_some_and(|expected| expected != parsed.count) {
-                            return Err(format!(
-                                "Receiver command 0x{command:02X} changed packet count during one read."
-                            ));
-                        }
-                        count = Some(parsed.count);
-                        if parsed.count == 0 {
-                            raw_packets.push(parsed.raw);
-                            complete = true;
-                        } else if let Some(previous) = packets.get(&parsed.sequence) {
-                            if previous != &parsed.payload {
-                                return Err(format!(
-                                    "Receiver command 0x{command:02X} packet {} changed during the same read: first {previous:02x?}, then {:02x?}.",
-                                    parsed.sequence, parsed.payload
-                                ));
-                            }
-                        } else {
-                            packets.insert(parsed.sequence, parsed.payload);
-                            raw_packets.push(parsed.raw);
-                            last_progress = Instant::now();
-                            if packets.len() == parsed.count {
-                                complete = true;
-                            }
-                        }
-                    }
-                }
-            }
-            Err(error) => {
-                consecutive_read_errors += 1;
-                if consecutive_read_errors >= BLE_TRANSIENT_ERRORS {
-                    return Err(format!(
-                        "Reading receiver command 0x{command:02X} failed: {error}"
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-
-        let elapsed = started.elapsed();
-        if count.is_none() && elapsed >= BLE_READ_NO_REPLY
-            || last_progress.elapsed() >= BLE_READ_STALL
-        {
-            break;
-        }
-    }
-
-    Ok(ReadResult {
-        count,
-        packets,
-        raw_packets,
-        observed_reports,
-    })
 }
 
 #[cfg(test)]

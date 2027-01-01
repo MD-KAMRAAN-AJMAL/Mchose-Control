@@ -29,8 +29,7 @@ export function configuredEndpoint(): string | null {
     const loopback =
       url.hostname === 'localhost' ||
       url.hostname === '127.0.0.1' ||
-      url.hostname === '[::1]' ||
-      url.hostname === '::1';
+      url.hostname === '[::1]';
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return null;
     if (url.username || url.password) return null;
     return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
@@ -100,8 +99,7 @@ export async function submitSharedReport(
       mode: 'cors',
       ...(signal ? { signal } : {}),
     });
-  } catch (error) {
-    void error;
+  } catch {
     throw new Error("Couldn't reach the sharing service. Check your internet connection and try again.");
   }
   if (!response.ok) {

@@ -16,14 +16,6 @@ fn report_id() -> u8 {
     model::active().report_id
 }
 
-pub(crate) fn read_vendor_block(
-    device: &hidapi::HidDevice,
-    header: [u8; 7],
-    length: usize,
-) -> Result<Vec<u8>, String> {
-    read_vendor_block_with_header(device, &header, length)
-}
-
 pub(crate) fn read_vendor_macro_table(
     device: &hidapi::HidDevice,
     length: usize,
@@ -34,7 +26,7 @@ pub(crate) fn read_vendor_macro_table(
 const REPLY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(4);
 const REPLY_WINDOW: std::time::Duration = std::time::Duration::from_millis(160);
 
-fn read_vendor_block_with_header(
+pub(crate) fn read_vendor_block_with_header(
     device: &hidapi::HidDevice,
     header: &[u8],
     length: usize,

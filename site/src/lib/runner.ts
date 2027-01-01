@@ -21,7 +21,6 @@ import {
   makeProbe,
   probeCommandLabel,
   type DiagnosticsSnapshot,
-  type ProbeResult,
 } from './diagnostics';
 import { truncateError } from './hex';
 import {
@@ -133,7 +132,7 @@ export async function runWiredDiagnostics(
 ): Promise<RunResult> {
   const reportId = model.model.reportId;
   const snapshot = emptySnapshot();
-  const probes: ProbeResult[] = [];
+  const probes: SharedProbeResult[] = [];
   let rawPerformance: Uint8Array | null = null;
   const state = { transport: 'wired' as const, model, probes, snapshot };
   let activeProbe: ProbeId | null = null;
@@ -151,19 +150,9 @@ export async function runWiredDiagnostics(
     id: ProbeId,
     header: Uint8Array,
     expectedLen: number,
-    label: string,
     apply: (data: Uint8Array) => void,
-    skipReason?: string,
   ): Promise<void> => {
     begin(id);
-    if (skipReason) {
-      probes.push(
-        makeProbe(id, probeCommandLabel('wired', id, model), 'skipped', expectedLen, {
-          error: skipReason,
-        }),
-      );
-      return;
-    }
     const started = Date.now();
     let outcome;
     try {
@@ -172,7 +161,7 @@ export async function runWiredDiagnostics(
       const attempts = error instanceof WiredReadError ? error.attempts : 1;
       const received = error instanceof WiredReadError ? error.receivedBytes : null;
       probes.push(
-        makeProbe(id, probeCommandLabel('wired', id, model), 'fail', expectedLen, {
+        makeProbe(id, probeCommandLabel('wired', id), 'fail', expectedLen, {
           receivedBytes: received,
           attempts,
           elapsedMs: elapsedSince(started),
@@ -189,7 +178,7 @@ export async function runWiredDiagnostics(
       decodeError = truncateError(errorMessage(error), 300);
     }
     probes.push(
-      makeProbe(id, probeCommandLabel('wired', id, model), decodeError ? 'fail' : 'pass', expectedLen, {
+      makeProbe(id, probeCommandLabel('wired', id), decodeError ? 'fail' : 'pass', expectedLen, {
         receivedBytes: outcome.data.length,
         attempts: outcome.attempts,
         elapsedMs,
@@ -203,7 +192,7 @@ export async function runWiredDiagnostics(
   begin('signature');
   if (model.detected) {
     probes.push(
-      makeProbe('signature', probeCommandLabel('wired', 'signature', model), 'pass', 0, {
+      makeProbe('signature', probeCommandLabel('wired', 'signature'), 'pass', 0, {
         receivedBytes: 0,
         attempts: 0,
         elapsedMs: elapsedSince(detectionStarted),
@@ -211,7 +200,7 @@ export async function runWiredDiagnostics(
     );
   } else {
     probes.push(
-      makeProbe('signature', probeCommandLabel('wired', 'signature', model), 'skipped', 0, {
+      makeProbe('signature', probeCommandLabel('wired', 'signature'), 'skipped', 0, {
         receivedBytes: 0,
         attempts: 0,
         elapsedMs: elapsedSince(detectionStarted),
@@ -222,14 +211,13 @@ export async function runWiredDiagnostics(
   }
 
   const m = model.model;
-  await readProbe('battery', WIRED_READS.battery.header, 2, 'battery', (data) => {
+  await readProbe('battery', WIRED_READS.battery.header, 2, (data) => {
     snapshot.battery = decodeBattery(data);
   });
   await readProbe(
     'performance',
     WIRED_READS.performance.header,
     m.perfLen,
-    'performance',
     (data) => {
       snapshot.performance = decodePerformance(data, m);
       rawPerformance = data.slice();
@@ -239,7 +227,6 @@ export async function runWiredDiagnostics(
     'lightingColors',
     WIRED_READS.lightingColors.header,
     m.lightLen,
-    'lighting colors',
     (data) => {
       snapshot.lightingColors = decodeEffectColors(data, m);
     },
@@ -249,18 +236,17 @@ export async function runWiredDiagnostics(
     ['keyLayer1', 1],
     ['keyLayer2', 2],
   ] as const) {
-    await readProbe(id, wiredKeyLayerHeader(layer), m.keyTableLen, `key layer ${layer}`, (data) => {
+    await readProbe(id, wiredKeyLayerHeader(layer), m.keyTableLen, (data) => {
       snapshot.keyLayers[layer] = decodeKeyLayer(data, layer, m);
     });
   }
-  await readProbe('rgb', WIRED_READS.rgb.header, m.rgbLen, 'per-key RGB', (data) => {
+  await readProbe('rgb', WIRED_READS.rgb.header, m.rgbLen, (data) => {
     snapshot.rgb = summarizeRgb(data, m);
   });
   await readProbe(
     'macro',
     Uint8Array.from(WIRED_MACRO_HEADER),
     512,
-    'macro table (M HUB 0x82)',
     (data) => {
       snapshot.macro = summarizeMacroTable(data);
     },
@@ -288,7 +274,7 @@ export async function runReceiverDiagnostics(
 ): Promise<RunResult> {
   let model = resolveWirelessSignature(null);
   const snapshot = emptySnapshot();
-  const probes: ProbeResult[] = [];
+  const probes: SharedProbeResult[] = [];
   let rawPerformance: Uint8Array | null = null;
   let activeProbe: ProbeId | null = null;
 
@@ -354,7 +340,7 @@ export async function runReceiverDiagnostics(
   ): void => {
     const failure = outcome.error ?? decodeError;
     probes.push(
-      makeProbe(id, probeCommandLabel('receiver', id, model), failure ? 'fail' : 'pass', expectedLen, {
+      makeProbe(id, probeCommandLabel('receiver', id), failure ? 'fail' : 'pass', expectedLen, {
         receivedBytes: outcome.fullLength,
         packetsExpected: outcome.result?.count ?? null,
         packetsReceived: outcome.result ? outcome.result.packets.size : null,
@@ -442,7 +428,7 @@ export async function runReceiverDiagnostics(
     for (const entry of pending) {
       emit(entry.id);
       probes.push(
-        makeProbe(entry.id, probeCommandLabel('receiver', entry.id, model), 'skipped', entry.expected, {
+        makeProbe(entry.id, probeCommandLabel('receiver', entry.id), 'skipped', entry.expected, {
           error: skippedReason,
         }),
       );

@@ -13,7 +13,6 @@ export const RECEIVER_REPORT_ID = 0x13;
 /** Bytes in one receiver frame excluding the report ID. */
 export const RECEIVER_REPORT_LEN = 19;
 export const RECEIVER_CHUNK_LEN = 14;
-export const RECEIVER_MACRO_TABLE_LEN = 512;
 
 export const RECEIVER_PERFORMANCE_WRITE_COMMAND = 0x04;
 export const RECEIVER_PERFORMANCE_LEN = 128;

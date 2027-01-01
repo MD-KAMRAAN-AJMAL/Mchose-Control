@@ -23,7 +23,6 @@
   --ink-hover: #2a2d35;
   --muted: #6b7280;
   --accent: #0a5ae6;
-  --accent-bright: #0a5ae6;
   --accent-surface: #e8f0ff;
   --green: #1f8a5b;
   --green-surface: #e2f5ec;
@@ -483,7 +482,7 @@ button,
 }
 
 .footer-dot.accent {
-  background: var(--accent-bright);
+  background: var(--accent);
 }
 
 .footer-dot.muted {
@@ -542,7 +541,7 @@ button,
 }
 
 .footer-badge.accent {
-  color: var(--accent-bright);
+  color: var(--accent);
 }
 
 /* ── Cards & surfaces ──────────────────────────────────────────────────── */
@@ -1231,12 +1230,12 @@ button[disabled] {
 }
 
 .keycap:hover {
-  border-color: var(--accent-bright);
+  border-color: var(--accent);
   background: var(--panel-hover);
 }
 
 .keycap.remapped {
-  border-color: var(--accent-bright);
+  border-color: var(--accent);
 }
 
 .keycap.macro-key {
@@ -1245,7 +1244,7 @@ button[disabled] {
 
 .keycap.selected {
   background: var(--accent-surface);
-  border-color: var(--accent-bright);
+  border-color: var(--accent);
 }
 
 .keycap-label {
@@ -1268,7 +1267,7 @@ button[disabled] {
 .keycap-sub {
   font-size: 10px;
   font-weight: 600;
-  color: var(--accent-bright);
+  color: var(--accent);
   line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;

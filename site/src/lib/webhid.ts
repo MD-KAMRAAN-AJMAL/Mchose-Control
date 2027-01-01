@@ -187,12 +187,10 @@ export class ReceiverTransport implements ReceiverWriteIo {
       // 20-byte frame that still carries the leading 0x13, from collections
       // that do not split the report ID out. Ignore standard keyboard input
       // reports and wrong-length vendor noise.
-      const normalVendorReport =
-        event.reportId === RECEIVER_REPORT_ID && data.length === RECEIVER_REPORT_LEN;
       const bareVendorFrame = data.length === RECEIVER_REPORT_LEN;
       const unstrippedVendorFrame =
         data.length === RECEIVER_REPORT_LEN + 1 && data[0] === RECEIVER_REPORT_ID;
-      if (!normalVendorReport && !bareVendorFrame && !unstrippedVendorFrame) {
+      if (!bareVendorFrame && !unstrippedVendorFrame) {
         return;
       }
       const frame: ReceiverInputFrame = { reportId: event.reportId, data };
